@@ -5611,21 +5611,39 @@ const server = http.createServer(async (req, res) => {
       try {
         const { getScoreboard } = require('./lib/tennis-data');
         const out = [];
+        const seen = new Set(); // slams combinados (Wimbledon) aparecem em atp E wta scoreboard
         for (const tour of ['atp', 'wta']) {
           let sb = null;
           try { sb = await getScoreboard(tour); } catch (_) { sb = null; } // best-effort: um tour falhar não derruba o outro
           const events = (sb && Array.isArray(sb.events)) ? sb.events : [];
           for (const ev of events) {
-            const comp = ev?.competitions?.[0];
-            const cs = comp?.competitors || [];
-            if (cs.length < 2) continue;
-            const name = (c) => c?.athlete?.displayName || c?.athlete?.shortName || null;
-            const p1 = name(cs[0]); const p2 = name(cs[1]);
-            if (!p1 || !p2) continue;
-            const tournament = ev?.name || comp?.notes?.[0]?.headline || '';
-            out.push({ player1: p1, player2: p2, tournament, tour, startTime: ev?.date || null });
+            // ESPN tennis: eventos são TORNEIOS com groupings[] (Men's/Women's Singles...);
+            // fallback pra ev.competitions cobre schema drift (mesmo pattern do settle, bot.js).
+            const groupings = (Array.isArray(ev?.groupings) && ev.groupings.length)
+              ? ev.groupings
+              : [{ competitions: ev?.competitions || [] }];
+            for (const grp of groupings) {
+              const gslug = String(grp?.grouping?.slug || '');
+              if (gslug.includes('doubles')) continue; // prefill do lab: só singles (analyze não cobre duplas)
+              const gtour = gslug.startsWith('mens') ? 'atp' : (gslug.startsWith('womens') ? 'wta' : tour);
+              for (const comp of (grp?.competitions || [])) {
+                const state = comp?.status?.type?.state;
+                if (state === 'post') continue; // prefill é upcoming: só pre/in (ou state ausente)
+                const cs = comp?.competitors || [];
+                if (cs.length < 2) continue;
+                const name = (c) => c?.athlete?.displayName || c?.athlete?.shortName || c?.roster?.[0]?.athlete?.displayName || null;
+                const p1 = name(cs[0]); const p2 = name(cs[1]);
+                if (!p1 || !p2 || p1 === 'TBD' || p2 === 'TBD') continue; // rounds futuros sem jogadores definidos
+                const key = `${p1}|${p2}|${comp?.date || ''}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                const tournament = ev?.name || comp?.notes?.[0]?.headline || '';
+                out.push({ player1: p1, player2: p2, tournament, tour: gtour, startTime: comp?.date || ev?.date || null });
+              }
+            }
           }
         }
+        out.sort((a, b) => String(a.startTime || '9999').localeCompare(String(b.startTime || '9999')));
         sendJson(res, { ok: true, matches: out.slice(0, 40) });
       } catch (e) { log('WARN', 'TENNIS-LAB', `upcoming err: ${e.message}`); sendJson(res, { ok: false, error: 'upcoming_failed', matches: [] }, 200); }
     })();
