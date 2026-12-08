@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "game": "lol",
+  "fittedAt": "2026-12-08T16:20:58.664Z",
+  "method": "isotonic_pav",
+  "nCalibSamples": 3644,
+  "blocks": [
+    {
+      "pMin": 0.0207,
+      "pMax": 0.0477,
+      "yMean": 0.08,
+      "n": 25
+    },
+    {
+      "pMin": 0.0505,
+      "pMax": 0.1498,
+      "yMean": 0.1049,
+      "n": 143
+    },
+    {
+      "pMin": 0.1507,
+      "pMax": 0.1996,
+      "yMean": 0.1857,
+      "n": 140
+    },
+    {
+      "pMin": 0.2006,
+      "pMax": 0.2498,
+      "yMean": 0.1969,
+      "n": 193
+    },
+    {
+      "pMin": 0.2501,
+      "pMax": 0.2992,
+      "yMean": 0.2316,
+      "n": 190
+    },
+    {
+      "pMin": 0.3002,
+      "pMax": 0.3999,
+      "yMean": 0.3383,
+      "n": 532
+    },
+    {
+      "pMin": 0.4002,
+      "pMax": 0.4492,
+      "yMean": 0.3953,
+      "n": 296
+    },
+    {
+      "pMin": 0.4502,
+      "pMax": 0.5,
+      "yMean": 0.4755,
+      "n": 347
+    },
+    {
+      "pMin": 0.5,
+      "pMax": 0.5496,
+      "yMean": 0.5522,
+      "n": 297
+    },
+    {
+      "pMin": 0.55,
+      "pMax": 0.5994,
+      "yMean": 0.5589,
+      "n": 263
+    },
+    {
+      "pMin": 0.6002,
+      "pMax": 0.65,
+      "yMean": 0.6442,
+      "n": 267
+    },
+    {
+      "pMin": 0.6501,
+      "pMax": 0.6993,
+      "yMean": 0.7078,
+      "n": 243
+    },
+    {
+      "pMin": 0.7002,
+      "pMax": 0.7999,
+      "yMean": 0.765,
+      "n": 417
+    },
+    {
+      "pMin": 0.8004,
+      "pMax": 0.8493,
+      "yMean": 0.8211,
+      "n": 123
+    },
+    {
+      "pMin": 0.8511,
+      "pMax": 0.9427,
+      "yMean": 0.8431,
+      "n": 153
+    },
+    {
+      "pMin": 0.9512,
+      "pMax": 0.9712,
+      "yMean": 0.9333,
+      "n": 15
+    }
+  ],
+  "trainingNote": "Walk-forward surface-agnostic Elo; aplicar pós-trained model output."
+}

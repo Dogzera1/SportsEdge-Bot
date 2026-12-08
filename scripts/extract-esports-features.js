@@ -95,6 +95,10 @@ if (GAME === 'lol') {
   } catch (e) { console.warn(`[extract-es] OE load err: ${e.message}`); }
 }
 
+// match_results time is the series END (resolved_at); OE rows are per game, so the
+// series' own maps precede it and would leak the result. Cut 12h before the end.
+const OE_SERIES_BUFFER_MS = 12 * 60 * 60 * 1000;
+
 function oeStatsAt(team, tMs, sinceDays = 60, minGames = 5) {
   const arr = oeByTeam.get(String(team || '').toLowerCase().trim());
   if (!arr) return null;
@@ -305,21 +309,15 @@ function seasonSplit(dateIso) {
   return { season, split };
 }
 
-function getTeamStats(name, season, split) {
-  const k = String(name || '').toLowerCase().trim();
-  const entry = teamStatsMap.get(k);
+// Point-in-time gol.gg stats for training: the CURRENT split/season row is an aggregate
+// that includes the match being predicted (and later ones) → label leakage. Use only the
+// previous, already finished season. Runtime uses split-to-date stats (no future there).
+function getTeamStatsAsOf(name, season) {
+  const entry = teamStatsMap.get(String(name || '').toLowerCase().trim());
   if (!entry) return null;
-  // tenta split específico, depois ALL
-  if (entry[season]?.[split]) return entry[season][split];
-  if (entry[season]?.ALL) return entry[season].ALL;
-  // fallback: última season disponível
-  const seasons = Object.keys(entry).sort().reverse();
-  for (const s of seasons) {
-    if (entry[s].ALL) return entry[s].ALL;
-    const firstSplit = Object.values(entry[s])[0];
-    if (firstSplit) return firstSplit;
-  }
-  return null;
+  const prev = `S${Number(String(season).slice(1)) - 1}`;
+  if (!entry[prev]) return null;
+  return entry[prev].ALL || Object.values(entry[prev])[0] || null;
 }
 
 // Carrega matches ordenados. Dedup cross-source: sem ele a mesma partida entra
@@ -521,9 +519,9 @@ for (const r of rows) {
     let hasTeamStats = 0;
     if (GAME === 'lol' && teamStatsMap.size > 0) {
       const iso = new Date(t).toISOString().slice(0, 10);
-      const { season, split } = seasonSplit(iso);
-      const ts1 = getTeamStats(p1Raw, season, split);
-      const ts2 = getTeamStats(p2Raw, season, split);
+      const { season } = seasonSplit(iso);
+      const ts1 = getTeamStatsAsOf(p1Raw, season);
+      const ts2 = getTeamStatsAsOf(p2Raw, season);
       if (ts1 && ts2) {
         hasTeamStats = 1;
         gpmDiff = (ts1.gpm || 0) - (ts2.gpm || 0);
@@ -541,8 +539,8 @@ for (const r of rows) {
     // Oracle's Elixir rolling (só LoL)
     let oeGd15Diff = 0, oeObjDiff = 0, oeWrDiff = 0, oeDpmDiff = 0, hasOeStats = 0;
     if (GAME === 'lol' && oeByTeam.size > 0) {
-      const oe1 = oeStatsAt(p1Raw, t);
-      const oe2 = oeStatsAt(p2Raw, t);
+      const oe1 = oeStatsAt(p1Raw, t - OE_SERIES_BUFFER_MS);
+      const oe2 = oeStatsAt(p2Raw, t - OE_SERIES_BUFFER_MS);
       if (oe1 && oe2) {
         hasOeStats = 1;
         oeGd15Diff = (oe1.gd15 || 0) - (oe2.gd15 || 0);
@@ -554,8 +552,8 @@ for (const r of rows) {
     // OE roster (player-level) stats
     let avgKdaDiff = 0, maxKdaDiff = 0, starScoreDiff = 0, hasRosterStats = 0;
     if (GAME === 'lol' && oePlayersByTeam.size > 0) {
-      const r1 = rosterStatsAt(p1Raw, t);
-      const r2 = rosterStatsAt(p2Raw, t);
+      const r1 = rosterStatsAt(p1Raw, t - OE_SERIES_BUFFER_MS);
+      const r2 = rosterStatsAt(p2Raw, t - OE_SERIES_BUFFER_MS);
       if (r1 && r2) {
         hasRosterStats = 1;
         avgKdaDiff = r1.avgKda - r2.avgKda;
