@@ -20,7 +20,7 @@ try { require('./lib/model-persistence').syncFromPersistentToLib(); }
 catch (e) { console.error('[MODEL-PERSIST] boot sync err:', e.message); }
 const initDatabase = require('./lib/database');
 const { SPORTS, getSportById, getSportByToken, getTokenToSportMap, isLeagueRealOverride } = require('./lib/sports');
-const { log, calcKelly, calcKellyFraction, calcKellyWithP, isBelowMinStake, snapBelowMinStake, norm, fmtDate, fmtDateTime, fmtDuration, safeParse, cachedHttpGet, markPollHeartbeat, getPollHeartbeats, logSourceSilent, markCronHeartbeat, getCronHeartbeats, dumpCronHeartbeats, loadCronHeartbeats, checkLiveOddsDrift } = require('./lib/utils');
+const { log, calcKelly, calcKellyFraction, calcKellyWithP, isBelowMinStake, snapBelowMinStake, canonicalSportKey, getMaxStakeUnits, norm, fmtDate, fmtDateTime, fmtDuration, safeParse, cachedHttpGet, markPollHeartbeat, getPollHeartbeats, logSourceSilent, markCronHeartbeat, getCronHeartbeats, dumpCronHeartbeats, loadCronHeartbeats, checkLiveOddsDrift } = require('./lib/utils');
 const { adjustStakeUnits } = require('./lib/risk-manager');
 const { esportsPreFilter } = require('./lib/ml');
 const { formatLineShopDM, computeLineShop, checkBookmakerSpread } = require('./lib/line-shopping');
@@ -2878,7 +2878,7 @@ async function applyGlobalRisk(sport, desiredUnits, leagueSlug) {
   // com o teto ML ALTA (¼ Kelly maxStake=4u) — nenhum tip único passa de 4u. Zero impacto
   // real (tennis HG ≤2.4u, ML ≤4u); tampa runaway de boost-tiers. Override via
   // MAX_STAKE_UNITS / <SPORT>_MAX_STAKE_UNITS (têm precedência). P3: usa o cap existente.
-  const globalCap = parseFloat(process.env.MAX_STAKE_UNITS || '4');
+  const globalCap = getMaxStakeUnits();
   let cap = null;
   let capSource = null;
   if (Number.isFinite(perSportCap) && perSportCap > 0) { cap = perSportCap; capSource = 'env'; }
@@ -7338,9 +7338,10 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
       const _PMODEL_DEFAULTS = {
         football: 0.75, basket: 0.80, mma: 0.85,
         tennis: 0.90, lol: 0.90, cs2: 0.90, dota2: 0.90, valorant: 0.90,
-        darts: 0.85, snooker: 0.85, tt: 0.85,
+        darts: 0.85, snooker: 0.85, tabletennis: 0.85,
       };
-      const _sportKeyPm = String(sport || '').toLowerCase();
+      // canonical: tips gravam 'cs'/'tabletennis' (o 'tt' antigo nunca batia → caía em 0.90).
+      const _sportKeyPm = canonicalSportKey(sport);
       const _sportUpperPm = _sportKeyPm.toUpperCase();
       const _marketKeyPm = String(marketKey || '').toUpperCase().replace(/[^A-Z0-9]/g, '_');
       const _pmCandidates = [
@@ -7577,11 +7578,16 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
       } catch (e) { return _gateFailClosed('GLOBAL-RISK', e); }
     }
 
-    // Regra única ML/MT: stake final (pós todos os redutores) abaixo do mínimo apostável
-    // não vira real. MT shadow já está em market_tips_shadow (research preservado).
+    // Teto MT + regra única ML/MT de mínimo, DEPOIS de todos os multiplicadores (trust ×
+    // market × tier × applyGlobalRisk; vale também com MT_GLOBAL_RISK_DISABLED).
+    // Below-min não vira real; MT shadow já está em market_tips_shadow.
     const _mtFinal = require('./lib/market-tip-processor').finalizeMtStake(
       typeof stakeAdjusted === 'number' ? stakeAdjusted
         : parseFloat(String(stakeAdjusted || '1').replace('u', '').replace(',', '.')));
+    if (_mtFinal.capped) {
+      log('INFO', 'MT-STAKE-CAP', `${sport}/${marketKey}/${sideKey}: stake ${stakeAdjusted}u → ${_mtFinal.units}u (teto MT pós-mults)`);
+      stakeAdjusted = _mtFinal.units;
+    }
     if (_mtFinal.belowMin) {
       log('INFO', 'MT-STAKE-MIN',
         `${sport}/${marketKey}/${sideKey} ${match.team1} vs ${match.team2}: stake ${_mtFinal.units}u < mínimo — stake_below_min, sem promote real`);

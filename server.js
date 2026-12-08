@@ -20,7 +20,7 @@ catch (e) { console.error('[MODEL-PERSIST] boot sync err:', e.message); }
 const initDatabase = require('./lib/database');
 const { SPORTS, getSportById } = require('./lib/sports');
 const { ML_MARKETS, ML_MARKETS_LIST, isMlMarket } = require('./lib/constants');
-const { isBelowMinStake, log, sendJson, safeParse, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent } = require('./lib/utils');
+const { isBelowMinStake, canonicalSportKey, getMaxStakeUnits, log, sendJson, safeParse, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent } = require('./lib/utils');
 const dashboard = require('./lib/dashboard');
 const footballData  = require('./lib/football-data');
 const apiFootball   = require('./lib/api-football');
@@ -30094,10 +30094,11 @@ load();
         // /record-tip aceita t.stake string ("50u") direto do payload, baipassando
         // _applyKelly product cap (lib/utils.js MAX_KELLY_FRAC=0.15). Atacante OR bug
         // propagator injetando stake="50u" drenaria 25% bankroll por tip.
-        // SAGRADO SOFT: MAX_STAKE_UNITS (CLAUDE.md "Dinheiro CRÍTICO"). Default 15u.
-        // Override via env MAX_STAKE_UNITS (atenção: cap em prod só sobe com audit).
+        // SAGRADO SOFT: MAX_STAKE_UNITS (CLAUDE.md "Dinheiro CRÍTICO"). Mesmo teto do bot
+        // (getMaxStakeUnits, default 4u); antes o backstop defaultava 15u e deixava passar
+        // até 15u se applyGlobalRisk falhasse/fosse desligado.
         if (_stakeUnitsCurrent > 0) {
-          const _maxStakeUnits = Math.max(1, parseFloat(process.env.MAX_STAKE_UNITS || '15'));
+          const _maxStakeUnits = getMaxStakeUnits();
           if (_stakeUnitsCurrent > _maxStakeUnits) {
             log('WARN', 'RECORD-TIP', `stake clamp: ${_stakeUnitsCurrent}u → ${_maxStakeUnits}u (sport=${sport} p1=${p1} p2=${p2} — cap audit P0-3 2026-05-19)`);
             _stakeUnitsCurrent = _maxStakeUnits;
@@ -30740,7 +30741,7 @@ load();
           // 1X2_H+OVER+BTTS), default 8u dado footprint maior por match.
           const _CORR_DEFAULTS = { tennis: 6, lol: 8, cs2: 8, dota2: 8, valorant: 7, mma: 6, snooker: 5, darts: 5, football: 8 };
           const perSportKey = `CORRELATION_MAX_EXPOSURE_U_${String(sport).toUpperCase()}`;
-          const _defaultCap = _CORR_DEFAULTS[String(sport).toLowerCase()] ?? 6;
+          const _defaultCap = _CORR_DEFAULTS[canonicalSportKey(sport)] ?? 6;
           const capU = parseFloat(process.env[perSportKey] || process.env.CORRELATION_MAX_EXPOSURE_U || String(_defaultCap));
           const openRows = db.prepare(`
             SELECT stake FROM tips
@@ -30842,8 +30843,10 @@ load();
           // Live regime: cap +5pp pra acomodar bursts em odds live (ex: catch-up lines).
           const liveBonus = isLiveCap ? parseFloat(process.env.TIP_EV_MAX_LIVE_BONUS_PP || '5') : 0;
 
-          let evMax = PER_SPORT_MARKET_DEFAULTS[`${sport}_${_mtKindUpper}`]
-            ?? (PER_SPORT_DEFAULTS[sport] != null ? PER_SPORT_DEFAULTS[sport] : 35);
+          // canonical: tips CS gravam sport='cs', defaults usam 'cs2' (antes CS caía no 35).
+          const _sportCanon = canonicalSportKey(sport);
+          let evMax = PER_SPORT_MARKET_DEFAULTS[`${_sportCanon}_${_mtKindUpper}`]
+            ?? (PER_SPORT_DEFAULTS[_sportCanon] != null ? PER_SPORT_DEFAULTS[_sportCanon] : 35);
           // 2026-04-28: TIP_EV_MAX agora é TETO ADICIONAL (Math.min com per-sport
           // default), não substituto. Antes user setando TIP_EV_MAX=35 inflava
           // cap LoL/CS/Dota de 25→35, anulando proteção. Per-sport JSON override
