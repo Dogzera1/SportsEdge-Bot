@@ -5992,6 +5992,12 @@ function _isShadowDispatch(rec, sport, league = null) {
 
 // P2: odd-bucket blocks treat a real-money symptom; a shadow sport/league keeps collecting
 // research in the blocked bucket (same rule as isLeagueBlocked). Re-applies once it goes real.
+// Liga sem fonte de resultado (ESPN) → tip ficaria pending para sempre. Religar: env =true.
+function isFootballLeagueUnsettleable(league) {
+  if (process.env.FOOTBALL_UNSETTLEABLE_LEAGUES_ENABLED === 'true') return false;
+  return !require('./lib/espn-soccer').hasResultSource(league);
+}
+
 function isOddsBucketBlocked(sport, odd, league = null) {
   if (isBucketShadowed(sport, league)) return { blocked: false };
   return require('./lib/odds-bucket-gate').isBucketBlocked(sport, odd);
@@ -21257,6 +21263,11 @@ async function pollFootball(runOnce = false) {
         const fbCooldown = isFbLiveMatch ? FOOTBALL_LIVE_INTERVAL : FOOTBALL_PREGAME_INTERVAL;
         if (prev && (now - prev.ts < fbCooldown)) continue;
 
+        if (isFootballLeagueUnsettleable(match.league)) {
+          logRejection('football', `${match.team1} vs ${match.team2}`, 'no_result_source_league', { league: match.league });
+          analyzedFootball.set(key, { ts: now, tipSent: false, noEdge: true });
+          continue;
+        }
         const o = match.odds;
         if (!o?.h || !o?.d || !o?.a) continue;
         const isFbLive = match.status === 'live';
@@ -30223,6 +30234,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   async function _tryEmitPinnacleFollowTip({ sport, match, velEvt, side, allBooksSide, sideLabel, pinOdds, sideIdx }) {
     if (!/^(1|true|yes)$/i.test(String(process.env.PINNACLE_FOLLOWER_ENABLED || ''))) return;
     if (_matchStartedOrLive(match)) return;
+    if (sport === 'football' && isFootballLeagueUnsettleable(match.league)) return;
     if (!velEvt || velEvt.direction !== 'down') return;
     const minDrop = parseFloat(process.env.PINNACLE_FOLLOWER_MIN_DROP_PCT || '3');
     if (Math.abs(velEvt.velocityPct) < minDrop) return;
@@ -30337,6 +30349,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   async function _tryEmitSoftVsSharpTip({ sport, match, side, pinOdds, sideIdx, legs = 2, pinFetchedAt, allBooksSide, sideLabel }) {
     try {
       if (_matchStartedOrLive(match)) return;
+      if (sport === 'football' && isFootballLeagueUnsettleable(match.league)) return;
       const { pickSoftVsSharp } = require('./lib/soft-vs-sharp');
       const verdict = pickSoftVsSharp({ sport, pinOdds, sideIdx, legs, pinFetchedAt, books: allBooksSide });
       if (!verdict.ok) return;
