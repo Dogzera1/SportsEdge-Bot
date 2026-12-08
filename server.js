@@ -27086,7 +27086,7 @@ load();
       const updates = [];
       let resynced = 0;
       const { getSportUnitValue } = require('./lib/sport-unit');
-      const { parseTennisScore } = require('./lib/market-tips-shadow');
+      const { computeMtResultFromScore } = require('./lib/tennis-mt-settle');
       const _lastNameSrv = s => {
         const clean = String(s||'').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
           .replace(/[^a-z\s'-]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -27140,28 +27140,19 @@ load();
                 OR (REPLACE(REPLACE(REPLACE(REPLACE(lower(team1),' ',''),'-',''),'.',''),'''','') = ?
                    AND REPLACE(REPLACE(REPLACE(REPLACE(lower(team2),' ',''),'-',''),'.',''),'''','') = ?))
               AND winner IS NOT NULL AND final_score IS NOT NULL
-              AND resolved_at >= datetime(?, '-1 days')
+              AND resolved_at >= datetime(?, ?)
               AND resolved_at <= datetime(?, '+5 days')
             ORDER BY ABS(julianday(resolved_at) - julianday(?)) ASC LIMIT 1
-          `).get(n1, n2, n2, n1, tipSentAt, tipSentAt, tipSentAt);
-          const parsed = mr && mr.final_score ? parseTennisScore(mr.final_score) : null;
-          if (parsed && Number.isFinite(tipLine)) {
-            const mrT1Ln = _lastNameSrv(mr.team1 || '');
-            const t1Ln = _lastNameSrv(t.participant1);
-            const mrT1IsT1 = !!(mrT1Ln && t1Ln && mrT1Ln === t1Ln);
-            let gT1 = 0, gT2 = 0;
-            for (const st of parsed.sets) { gT1 += st.t1; gT2 += st.t2; }
-            if (!mrT1IsT1) { [gT1, gT2] = [gT2, gT1]; }
-            const margin = gT1 - gT2;
-            if (mtMarket === 'handicapGames') {
-              const sideIsT1 = mtSide === 'home' || mtSide === 'team1';
-              const covers = sideIsT1 ? (margin + tipLine > 0) : (-margin + tipLine > 0);
-              newResult = covers ? 'win' : 'loss';
-            } else if (mtMarket === 'totalGames') {
-              const total = gT1 + gT2;
-              const over = total > tipLine;
-              newResult = (mtSide === 'over') === over ? 'win' : 'loss';
-            }
+          `).get(n1, n2, n2, n1, tipSentAt, `-${require('./lib/constants').settleLookbackMinutes('tennis')} minutes`,
+            tipSentAt, tipSentAt);
+          // Forward-only (was -1d: the pair's previous match could settle the tip).
+          // Canonical tennis MT rule: void on retirement / walkover / incomplete score,
+          // push on a whole line, games oriented by the sets winner.
+          if (mr && mr.final_score && Number.isFinite(tipLine)
+              && (mtMarket === 'handicapGames' || mtMarket === 'totalGames')) {
+            const winLn = _lastNameSrv(mr.winner), t1Ln = _lastNameSrv(t.participant1);
+            newResult = computeMtResultFromScore({ market: mtMarket, side: mtSide, line: tipLine,
+              finalScore: mr.final_score, winnerIs1: !!(winLn && t1Ln && winLn === t1Ln) });
           }
         }
 
