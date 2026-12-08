@@ -5,10 +5,10 @@ const { createEloSystem } = require('../lib/elo-rating');
 
 function _seedDb() {
   const db = new Database(':memory:');
-  db.exec(`CREATE TABLE match_results (match_id TEXT, game TEXT, team1 TEXT, team2 TEXT, winner TEXT, final_score TEXT, league TEXT, resolved_at TEXT);`);
-  const ins = db.prepare(`INSERT INTO match_results VALUES (?,'lol',?,?,?,?,?,?)`);
-  ins.run('ps_1', 'A', 'B', 'A', '2-0', 'LCK', '2025-06-01 00:00:00');
-  ins.run('ps_2', 'A', 'C', 'A', '2-1', 'LCK', '2026-03-01 00:00:00');
+  db.exec(`CREATE TABLE match_results (game TEXT, team1 TEXT, team2 TEXT, winner TEXT, final_score TEXT, league TEXT, resolved_at TEXT);`);
+  const ins = db.prepare(`INSERT INTO match_results VALUES ('lol',?,?,?,?,?,?)`);
+  ins.run('A', 'B', 'A', '2-0', 'LCK', '2025-06-01 00:00:00');
+  ins.run('A', 'C', 'A', '2-1', 'LCK', '2026-03-01 00:00:00');
   return db;
 }
 
