@@ -25,20 +25,19 @@ Sistema autônomo multi-esporte de detecção e dispatch de apostas de valor (Va
 13. [Settlement](#settlement)
 14. [Crons / loops autônomos](#crons--loops-autônomos)
 15. [Detectores cross-book](#detectores-cross-book)
-16. [Polymarket integration](#polymarket-integration)
-17. [Auto-healer & health sentinel](#auto-healer--health-sentinel)
-18. [Banco de dados](#banco-de-dados)
-19. [HTTP endpoints (server.js)](#http-endpoints-serverjs)
-20. [Comandos Telegram](#comandos-telegram)
-21. [Dashboards](#dashboards)
-22. [Estrutura de pastas](#estrutura-de-pastas)
-23. [Variáveis de ambiente](#variáveis-de-ambiente)
-24. [Deployment (Railway)](#deployment-railway)
-25. [Desenvolvimento local](#desenvolvimento-local)
-26. [Testes](#testes)
-27. [Subprojetos](#subprojetos)
-28. [Memory & decisions log](#memory--decisions-log)
-29. [Troubleshooting](#troubleshooting)
+16. [Auto-healer & health sentinel](#auto-healer--health-sentinel)
+17. [Banco de dados](#banco-de-dados)
+18. [HTTP endpoints (server.js)](#http-endpoints-serverjs)
+19. [Comandos Telegram](#comandos-telegram)
+20. [Dashboards](#dashboards)
+21. [Estrutura de pastas](#estrutura-de-pastas)
+22. [Variáveis de ambiente](#variáveis-de-ambiente)
+23. [Deployment (Railway)](#deployment-railway)
+24. [Desenvolvimento local](#desenvolvimento-local)
+25. [Testes](#testes)
+26. [Subprojetos](#subprojetos)
+27. [Memory & decisions log](#memory--decisions-log)
+28. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -55,7 +54,7 @@ SportsEdge é um bot de Telegram autônomo que:
 - **Settla automaticamente** via match_results + propagation entre `tips` ↔ `market_tips_shadow`.
 - **Registra CLV** (closing line value) pra avaliar quality do edge a posteriori.
 - **Auto-cura** loops travados, isotonic stale, drawdown alto, regime change (CUSUM).
-- **Reporta** tudo em dashboards web (`/dashboard`, `/bi`, `/admin`, `/logs`).
+- **Reporta** tudo em dashboards web (`/dashboard`, `/admin`, `/logs`).
 
 **Status atual (Maio 2026):**
 - Banca total: ~R$1188 / R$1200 inicial (-0,98% em 30d, em recovery pós-leak audit 2026-05-04)
@@ -261,8 +260,7 @@ serverGet('/<sport>-matches')
     ├── API-Football (Soccer fixtures, H2H, standings)
     ├── football-data.co.uk (CSV histórico — fd_features)
     ├── gol.gg (LoL kills/objectives scraping)
-    ├── OracleElixir (LoL feature mining)
-    └── Stratz (Dota draft matchups)
+    └── OracleElixir (LoL feature mining)
     │
     ▼
 [Merge/dedup + normalize]
@@ -307,7 +305,6 @@ Modelos chamados:
 - Tennis Markov (Barnett-Clarke + sets + tiebreak)
 - Tennis fatigue decay (até -70 pts Elo)
 - Tennis injury risk (RET/W/O/bagels)
-- Dota draft matchup (lib/stratz-dota-scraper)
 - CS HLTV form + Elo
 - Football fd_features (CSV-driven xG/SoT/cards/etc.)
 ```
@@ -434,7 +431,7 @@ Auto-tune diário (cron 8h local) ajusta `kelly_mult` per-sport baseado em ROI+C
 | LoL series | `lib/lol-series-model.js` | Logistic+isotonic | Bo3/Bo5 series prob via map prob |
 | LoL map | `lib/lol-map-model.js` | Logistic+isotonic + GBDT | Patch meta, comp, regional strength, OE features |
 | LoL kills | `lib/lol-kills-model.js` + `lib/lol-kills-calibration.js` | Poisson player-level | Kills médios + std + opponent allow |
-| Dota map | `lib/dota-map-model.js` | Logistic+isotonic + momentum | Hero matchup (Stratz), draft, side, momentum (streak/wr_trend) |
+| Dota map | `lib/dota-map-model.js` | Logistic+isotonic + momentum | Hero matchup (OpenDota), draft, side, momentum (streak/wr_trend) |
 | CS map | `lib/cs-map-model.js` | Elo + HLTV form | Per-map CT advantage (Anubis 5%, Dust2 1%), team1IsCT shift |
 | Valorant | `lib/valorant-ml.js` | Logistic + Bayesian map→série | Map prob, side, momentum |
 
@@ -851,7 +848,6 @@ Tips que falharam match lookup repetidamente vão pra quarantine (counter `settl
 | `roi_drift_cusum` | 24h (9h local) | CUSUM regime change |
 | `clv_capture` | per match | Captura close line |
 | `mem_watchdog` | continuous | RSS monitoring (P95×1.3 baseline) |
-| `polymarket_watcher` | 5min | Cross-validation copy-trading |
 | `stale_line_detector` | 5min | Pinnacle moveu vs casa não |
 | `super_odd_detector` | 5min | Book>20% acima Pinnacle |
 | `arb_detector` | 5min | Arb 2-way esports + 3-way football |
@@ -893,20 +889,6 @@ Quando Pinnacle ausente (rare), detectores funcionam com **mediana** das casas c
 ### Bookmaker Delta BR
 
 `lib/bookmaker-delta.js` (mig 056) — calibra book BR vs Pinnacle. `/odd-sample` + `/admin/bookmaker-deltas`.
-
----
-
-## Polymarket integration
-
-Mini-Predex cross-validation copy-trading (2026-05-04, migs 084-086):
-
-- **Notify $1000+ DCA agg** — wallets com DCA agressivo
-- **Multi-wallet consensus** (≥3 sharps) — DM com tip context
-- **Auto-discovery sport sharps** — wallets recorrentes em sports
-- **Realized PnL via outcome resolution** (mig 086)
-- **BI dashboard `/pm`**
-
-`lib/polymarket-watcher.js` cron 5min.
 
 ---
 
@@ -1073,7 +1055,7 @@ GET /migrations-status   # check applied vs available
 
 ### Dashboards
 
-- `/dashboard` (legacy), `/bi` (PowerBI-style v3), `/admin/index.html`, `/admin/today.html`, `/admin/sport-detail.html`, `/admin/cron-status.html`, `/admin/forensics.html`, `/admin/quick-stats.html`
+- `/dashboard`, `/admin/analytics.html` (DuckDB metrics), `/admin/index.html`, `/admin/today.html`, `/admin/sport-detail.html`, `/admin/cron-status.html`, `/admin/forensics.html`, `/admin/quick-stats.html`
 - `/lol-ev-manual` (manual EV calc UI)
 
 ### Misc
@@ -1142,7 +1124,6 @@ GET /migrations-status   # check applied vs available
 ### Public
 
 - **`/dashboard.html`** (legacy v2) — clean UX, equity curve, hourly heatmap, shadow vs active, leaks card, blocklist card, live tips card, ML shadow per sport
-- **`/bi`** (v3 PowerBI-style 2026-05-03) — Chart.js + OKLCH light theme, standalone
 
 ### Admin
 
@@ -1251,7 +1232,6 @@ GET /migrations-status   # check applied vs available
 │   ├── hltv.js           # CS scoreboard
 │   ├── vlr.js            # Valorant
 │   ├── cuetracker.js     # Snooker WR
-│   ├── stratz-dota-scraper.js
 │   ├── thespike-valorant-scraper.js
 │   ├── tennis-abstract-scraper.js
 │   ├── understat-scraper.js
@@ -1264,7 +1244,6 @@ GET /migrations-status   # check applied vs available
 │   ├── grid.js           # Tournament structure
 │   ├── epoch.js          # Code epoch tracker (gates_runtime_state)
 │   ├── cashout-monitor.js
-│   ├── polymarket-watcher.js
 │   ├── book-deeplink.js  # Telegram inline button "Apostar"
 │   ├── sport-unit.js     # Per-sport tier-based unit_value
 │   ├── sports.js         # Sport metadata (canonical names, normSport)
@@ -1322,7 +1301,6 @@ GET /migrations-status   # check applied vs available
 │
 ├── public/               # HTML dashboards
 │   ├── dashboard.html
-│   ├── dashboard-bi.html
 │   ├── logs.html
 │   └── lol-ev-manual.html
 │
@@ -1665,7 +1643,6 @@ ROI_CUSUM_DISABLED=false
 ROI_CUSUM_K=0.5
 ROI_CUSUM_H=4
 TIME_OF_DAY_AUTO=true
-POLYMARKET_DISCOVERY_AUTO_APPLY=true
 ```
 
 ### HTTP / cache / DB

@@ -14362,7 +14362,6 @@ input[name=key], #adminKeyLogin { background: #0d1117; border: 1px solid #30363d
 <li><a href="/admin/sync-golgg-objectives?days=14" class="hk">/admin/sync-golgg-objectives</a></li>
 <li><a href="/admin/sync-oe-players?years=2026" class="hk">/admin/sync-oe-players</a></li>
 <li><a href="/admin/sync-sackmann?days=7" class="hk">/admin/sync-sackmann</a></li>
-<li><a href="/admin/sync-stratz-matchups" class="hk">/admin/sync-stratz-matchups</a></li>
 <li><a href="/admin/sync-thespike" class="hk">/admin/sync-thespike</a></li>
 <li><a href="/admin/sync-understat" class="hk">/admin/sync-understat</a></li>
 <li><a href="/admin/sync-tennis-abstract?players=Djokovic" class="hk">/admin/sync-tennis-abstract</a></li>
@@ -20975,35 +20974,6 @@ load();
           const r = await syncTeamStats(db, teams);
           log('INFO', 'THESPIKE-SYNC', `done: teams_ok=${r.teams_ok}/${r.total} errors=${r.errors}`);
         } catch (e) { log('ERROR', 'THESPIKE-SYNC', e.message); }
-      });
-    } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
-    return;
-  }
-
-  // ── STRATZ Dota: hero matchup table ──
-  // GET /admin/stratz-test?heroId=1
-  // POST /admin/sync-stratz-matchups → bulk all heroes (138)
-  if (p === '/admin/stratz-test') {
-    if (!requireAdmin(req, res)) return;
-    try {
-      const { fetchHeroMatchups } = require('./lib/stratz-dota-scraper');
-      const heroId = parseInt(parsed.query.heroId || '1', 10) || 1;
-      const r = await fetchHeroMatchups(heroId);
-      sendJson(res, r);
-    } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
-    return;
-  }
-  if (p === '/admin/sync-stratz-matchups' && (req.method === 'POST' || req.method === 'GET')) {
-    if (!requireAdmin(req, res)) return;
-    try {
-      const beforeCount = db.prepare(`SELECT COUNT(*) AS n FROM stratz_hero_matchups`).get().n;
-      sendJson(res, { ok: true, message: 'Sync STRATZ iniciado em bg (138 heroes ~3min)', beforeCount });
-      setImmediate(async () => {
-        try {
-          const { syncAllHeroMatchups } = require('./lib/stratz-dota-scraper');
-          const r = await syncAllHeroMatchups(db);
-          log('INFO', 'STRATZ-SYNC', `done: ${r.inserted} matchups, ${r.errors} errors, ${r.skipped} skipped`);
-        } catch (e) { log('ERROR', 'STRATZ-SYNC', e.message); }
       });
     } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
     return;
@@ -30986,35 +30956,6 @@ load();
           if (_bypassFiltersForShadow) {
             ctx.regime = process.env.ML_SHADOW_REGIME_TAG || 'ml_shadow_pure_v1';
           }
-          // Polymarket consensus pre-check (read-only — só anota contexto).
-          // Se ≥3 sharps tomaram lado MESMO/OPOSTO ao tip pick, registra signal pra
-          // forensics. Boost de EV opt-in via POLYMARKET_CONSENSUS_TIP_BOOST_PP (em pp).
-          // Reject contrarian opt-in via POLYMARKET_CONSENSUS_REJECT_CONTRARIAN=true.
-          try {
-            const pmw = require('./lib/polymarket-watcher');
-            const pmcCheck = pmw.preTipConsensusCheck(db, {
-              sport, participant1: p1, participant2: p2, tipParticipant,
-            });
-            if (pmcCheck && pmcCheck.signal) {
-              ctx.polymarket_consensus = {
-                signal: pmcCheck.signal,
-                n_wallets: pmcCheck.n_wallets,
-                size_usd: pmcCheck.total_size_usd,
-              };
-              if (pmcCheck.signal === 'contrarian') {
-                log('WARN', 'PMC', `${sport} ${p1} vs ${p2} pick=${tipParticipant} CONTRARIAN — sharps backing ${pmcCheck.consensus.directional_pick} (${pmcCheck.n_wallets} wallets, $${pmcCheck.total_size_usd})`);
-                // Shadow puro bypass: contrarian é signal pra estudo, shadow não rejeita.
-                if (/^(1|true|yes)$/i.test(String(process.env.POLYMARKET_CONSENSUS_REJECT_CONTRARIAN ?? 'false')) && !_bypassFiltersForShadow) {
-                  _emitSkip('polymarket_contrarian_consensus', {
-                    n_wallets: pmcCheck.n_wallets, size_usd: pmcCheck.total_size_usd,
-                  });
-                  return;
-                }
-              } else if (pmcCheck.signal === 'aligned') {
-                log('INFO', 'PMC', `${sport} ${p1} vs ${p2} pick=${tipParticipant} ALIGNED w/ ${pmcCheck.n_wallets} sharps ($${pmcCheck.total_size_usd})`);
-              }
-            }
-          } catch (_) { /* defensive */ }
           if (Object.keys(ctx).length > 0) {
             _tipContextJson = JSON.stringify(ctx).slice(0, 4000); // hard cap 4KB
           }
@@ -37281,24 +37222,6 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
       res.end(html);
     } catch(_) {
       res.writeHead(404); res.end('lol-live-dashboard.html not found');
-    }
-    return;
-  }
-
-  // 2026-05-03: PowerBI-style dashboard (Chart.js + impeccable design principles).
-  // Acessível em /bi ou /dashboard-bi. Coexiste com dashboard.html legacy.
-  if (p === '/bi' || p === '/dashboard-bi' || p === '/dashboard-bi.html') {
-    const htmlPath = path.join(__dirname, 'public', 'dashboard-bi.html');
-    try {
-      const html = fs.readFileSync(htmlPath, 'utf8');
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store, no-cache, must-revalidate',
-        'Pragma': 'no-cache'
-      });
-      res.end(html);
-    } catch(_) {
-      res.writeHead(404); res.end('Dashboard BI not found');
     }
     return;
   }

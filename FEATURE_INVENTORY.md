@@ -140,6 +140,5 @@ Effective stake = baseline × 6 multipliers. **Não adicionar 7º sem evidência
 
 | Feature | Arquivo | Status | Razão |
 |---|---|---|---|
-| **Polymarket consensus** | `lib/polymarket-watcher.js` | stub return null | Cobertura esports/tennis fraca, ROI duvidoso vs custo dev ~5-7d. Decisão 2026-05-12 audit "corrija gaps". Revisitar 30d se API estruturada surgir. |
 | **Social sentiment (Twitter/Reddit)** | (não existe) | not-implemented | Out-of-scope: infraestrutura grande (API keys, scraping rate-limits, NLP pipeline). Signal-to-noise ratio em esports/tennis curtos não justifica vs alternativas (news monitor já cobre lineup/injury). |
 | **Computer vision scoreboard** | (não existe) | not-implemented | Out-of-scope: requires CV pipeline + video ingestion. Scoreboards textuais já cobertos por Sofascore/ESPN/VLR/HLTV. Não é gap real, é overkill. |
