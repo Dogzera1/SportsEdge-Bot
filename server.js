@@ -12593,7 +12593,7 @@ setInterval(load, 10000);
       ? leagueInRaw.split('|').map(s => s.trim()).filter(Boolean).slice(0, 50)
       : null;
     try {
-      const conds = [`created_at >= datetime('now', '-${days} days')`];
+      const conds = [`created_at >= datetime('now', '-${days} days')`, `COALESCE(archived, 0) = 0`];
       const params = [];
       if (sport) { conds.push('sport = ?'); params.push(sport); }
       if (leagueFilter) { conds.push('lower(league) = lower(?)'); params.push(leagueFilter); }
@@ -12753,7 +12753,7 @@ setInterval(load, 10000);
     const leagueIn = leagueInRaw ? leagueInRaw.split('|').map(s => s.trim()).filter(Boolean).slice(0, 50) : [];
     const liveFilter = String(parsed.query.liveFilter || '').toLowerCase();
     try {
-      const conds = [`created_at >= datetime('now', '-${days} days')`];
+      const conds = [`created_at >= datetime('now', '-${days} days')`, `COALESCE(archived, 0) = 0`];
       if (!includeVoid) conds.push(`(result IS NULL OR result != 'void')`);
       if (liveFilter === 'pre') conds.push('(is_live IS NULL OR is_live = 0)');
       else if (liveFilter === 'live') conds.push('is_live = 1');
@@ -12942,7 +12942,7 @@ setInterval(load, 10000);
     const leagueInRaw = (parsed.query.leagueIn || '').trim();
     const leagueIn = leagueInRaw ? leagueInRaw.split('|').map(s => s.trim()).filter(Boolean).slice(0, 50) : [];
     try {
-      const conds = [`created_at >= datetime('now', '-${days} days')`, `result IN ('win','loss')`];
+      const conds = [`created_at >= datetime('now', '-${days} days')`, `result IN ('win','loss')`, `COALESCE(archived, 0) = 0`];
       const params = [];
       if (sport) { conds.push('sport = ?'); params.push(sport); }
       // liveFilter takes precedence over includeLive
@@ -13030,7 +13030,7 @@ setInterval(load, 10000);
     const minN = Math.max(1, parseInt(parsed.query.min_n || '2', 10) || 2);
     const includeVoid = parsed.query.includeVoid === '1';
     try {
-      const conds = [`created_at >= datetime('now', '-' || ? || ' days')`];
+      const conds = [`created_at >= datetime('now', '-' || ? || ' days')`, `COALESCE(archived, 0) = 0`];
       const params = [days];
       if (sport) {
         const { sportSet } = (typeof resolveSportSet === 'function')
