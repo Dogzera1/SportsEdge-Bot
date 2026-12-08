@@ -1285,7 +1285,6 @@ scripts/
 
 public/
   dashboard.html                  — Dashboard legacy v2 (Chart.js)
-  dashboard-bi.html               — BI v3 PowerBI-style 2026-05-03
   logs.html                       — Logs SSE + filters
   lol-ev-manual.html              — Calculadora EV manual
 
@@ -1438,7 +1437,6 @@ Em produção (Maio/2026, ~250-500 tips/mês total):
 
 ```
 /dashboard              — UI principal (legacy v2)
-/bi                     — UI BI v3 PowerBI-style
 /logs                   — Logs SSE + agentes
 /health                 — Health check
 /agents/orchestrator?workflow=daily_health

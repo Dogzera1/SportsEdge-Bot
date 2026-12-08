@@ -54,7 +54,7 @@ SportsEdge é um bot de Telegram autônomo que:
 - **Settla automaticamente** via match_results + propagation entre `tips` ↔ `market_tips_shadow`.
 - **Registra CLV** (closing line value) pra avaliar quality do edge a posteriori.
 - **Auto-cura** loops travados, isotonic stale, drawdown alto, regime change (CUSUM).
-- **Reporta** tudo em dashboards web (`/dashboard`, `/bi`, `/admin`, `/logs`).
+- **Reporta** tudo em dashboards web (`/dashboard`, `/admin`, `/logs`).
 
 **Status atual (Maio 2026):**
 - Banca total: ~R$1188 / R$1200 inicial (-0,98% em 30d, em recovery pós-leak audit 2026-05-04)
@@ -1055,7 +1055,7 @@ GET /migrations-status   # check applied vs available
 
 ### Dashboards
 
-- `/dashboard` (legacy), `/bi` (PowerBI-style v3), `/admin/index.html`, `/admin/today.html`, `/admin/sport-detail.html`, `/admin/cron-status.html`, `/admin/forensics.html`, `/admin/quick-stats.html`
+- `/dashboard`, `/admin/analytics.html` (DuckDB metrics), `/admin/index.html`, `/admin/today.html`, `/admin/sport-detail.html`, `/admin/cron-status.html`, `/admin/forensics.html`, `/admin/quick-stats.html`
 - `/lol-ev-manual` (manual EV calc UI)
 
 ### Misc
@@ -1124,7 +1124,6 @@ GET /migrations-status   # check applied vs available
 ### Public
 
 - **`/dashboard.html`** (legacy v2) — clean UX, equity curve, hourly heatmap, shadow vs active, leaks card, blocklist card, live tips card, ML shadow per sport
-- **`/bi`** (v3 PowerBI-style 2026-05-03) — Chart.js + OKLCH light theme, standalone
 
 ### Admin
 
@@ -1302,7 +1301,6 @@ GET /migrations-status   # check applied vs available
 │
 ├── public/               # HTML dashboards
 │   ├── dashboard.html
-│   ├── dashboard-bi.html
 │   ├── logs.html
 │   └── lol-ev-manual.html
 │

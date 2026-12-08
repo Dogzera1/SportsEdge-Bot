@@ -37226,24 +37226,6 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
     return;
   }
 
-  // 2026-05-03: PowerBI-style dashboard (Chart.js + impeccable design principles).
-  // Acessível em /bi ou /dashboard-bi. Coexiste com dashboard.html legacy.
-  if (p === '/bi' || p === '/dashboard-bi' || p === '/dashboard-bi.html') {
-    const htmlPath = path.join(__dirname, 'public', 'dashboard-bi.html');
-    try {
-      const html = fs.readFileSync(htmlPath, 'utf8');
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store, no-cache, must-revalidate',
-        'Pragma': 'no-cache'
-      });
-      res.end(html);
-    } catch(_) {
-      res.writeHead(404); res.end('Dashboard BI not found');
-    }
-    return;
-  }
-
   // ── Logs dashboard (migrado de scripts/logs-dashboard.js) ──
   // HTML servido sem admin; endpoints JSON exigem x-admin-key (enviado pelo JS da página).
   if (p === '/logs') {
