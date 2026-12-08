@@ -6016,6 +6016,13 @@ function _isShadowDispatch(rec, sport, league = null) {
   return isBucketShadowed(sport, league);
 }
 
+// P2: odd-bucket blocks treat a real-money symptom; a shadow sport/league keeps collecting
+// research in the blocked bucket (same rule as isLeagueBlocked). Re-applies once it goes real.
+function isOddsBucketBlocked(sport, odd, league = null) {
+  if (isBucketShadowed(sport, league)) return { blocked: false };
+  return require('./lib/odds-bucket-gate').isBucketBlocked(sport, odd);
+}
+
 // League blocklist — substring match case-insensitive. Persistido em DB (table
 // league_blocklist, migration 045). Seed adicional via env LEAGUE_BLOCKLIST.
 // Formato entry: "sport:substring" ou "*:substring" (qualquer sport), tudo lowercase.
@@ -12231,7 +12238,7 @@ async function autoAnalyzeMatch(token, match) {
           logRejection('lol', `${match.team1} vs ${match.team2}`, 'odds_out_of_range', { odd: tipOdd, min: MIN_ODDS, max: MAX_ODDS });
           filteredTipResult = null;
         } else {
-          const _bk = require('./lib/odds-bucket-gate').isBucketBlocked('lol', tipOdd);
+          const _bk = isOddsBucketBlocked('lol', tipOdd, match.league);
           if (_bk.blocked) {
             log('INFO', 'AUTO', `Gate bucket: ${match.team1} vs ${match.team2} → odd ${tipOdd} no bucket bloqueado ${_bk.bucket} (${_bk.source}) → rejeitado`);
             logRejection('lol', `${match.team1} vs ${match.team2}`, 'odds_bucket_block', { odd: tipOdd, bucket: _bk.bucket, source: _bk.source });
@@ -17996,7 +18003,7 @@ Máximo 200 palavras.`;
         await _sleep(2000); continue;
       }
       {
-        const _bk = require('./lib/odds-bucket-gate').isBucketBlocked('dota2', oddVal);
+        const _bk = isOddsBucketBlocked('dota2', oddVal, match.league);
         if (_bk.blocked) {
           log('INFO', 'AUTO-DOTA', `Gate bucket: odd ${oddVal} no bucket bloqueado ${_bk.bucket} (${_bk.source}) — pulando`);
           logRejection('dota2', `${match.team1} vs ${match.team2}`, 'odds_bucket_block', { odd: oddVal, bucket: _bk.bucket, source: _bk.source });
@@ -19068,7 +19075,7 @@ Máximo 220 palavras. Seja direto e fundamentado.`;
           await new Promise(r => setTimeout(r, 3000)); continue;
         }
         {
-          const _bk = require('./lib/odds-bucket-gate').isBucketBlocked('mma', tipOdd);
+          const _bk = isOddsBucketBlocked('mma', tipOdd, fight.league);
           if (_bk.blocked) {
             log('INFO', 'AUTO-MMA', `Gate bucket: odd ${tipOdd} no bucket bloqueado ${_bk.bucket} (${_bk.source})`);
             logRejection('mma', `${fight.team1} vs ${fight.team2}`, 'odds_bucket_block', { odd: tipOdd, bucket: _bk.bucket, source: _bk.source });
@@ -20818,7 +20825,7 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
           await new Promise(r => setTimeout(r, 3000)); continue;
         }
         {
-          const _bk = require('./lib/odds-bucket-gate').isBucketBlocked('tennis', tipOdd);
+          const _bk = isOddsBucketBlocked('tennis', tipOdd, match.league);
           if (_bk.blocked) {
             log('INFO', 'AUTO-TENNIS', `Gate bucket: odd ${tipOdd} no bucket bloqueado ${_bk.bucket} (${_bk.source})`);
             logRejection('tennis', `${match.team1} vs ${match.team2}`, 'odds_bucket_block', { odd: tipOdd, bucket: _bk.bucket, source: _bk.source });
@@ -22245,7 +22252,7 @@ Máximo 200 palavras.`;
           // sujeito ao gate (é o perfil que casou com o leak).
           const _fbHighConf = !!_fbHybridText && tipConf !== 'BAIXA';
           if (!_fbHighConf) {
-            const _bk = require('./lib/odds-bucket-gate').isBucketBlocked('football', tipOdd);
+            const _bk = isOddsBucketBlocked('football', tipOdd, match.league);
             if (_bk.blocked) {
               log('INFO', 'AUTO-FOOTBALL', `Gate bucket: odd ${tipOdd} no bucket bloqueado ${_bk.bucket} (${_bk.source})`);
               logRejection('football', `${match.team1} vs ${match.team2}`, 'odds_bucket_block', { odd: tipOdd, bucket: _bk.bucket, source: _bk.source });
@@ -23557,7 +23564,7 @@ async function pollCs(runOnce = false) {
           continue;
         }
         {
-          const _bk = require('./lib/odds-bucket-gate').isBucketBlocked('cs', pickOdd);
+          const _bk = isOddsBucketBlocked('cs', pickOdd, match.league);
           if (_bk.blocked) {
             log('INFO', 'AUTO-CS', `Gate bucket: ${match.team1} vs ${match.team2} → odd ${pickOdd} no bucket bloqueado ${_bk.bucket} (${_bk.source})`);
             logRejection('cs', `${match.team1} vs ${match.team2}`, 'odds_bucket_block', { odd: pickOdd, bucket: _bk.bucket, source: _bk.source });
@@ -24622,7 +24629,7 @@ Máximo 180 palavras.`;
           continue;
         }
         {
-          const _bk = require('./lib/odds-bucket-gate').isBucketBlocked('valorant', pickOdd);
+          const _bk = isOddsBucketBlocked('valorant', pickOdd, match.league);
           if (_bk.blocked) {
             log('INFO', 'AUTO-VAL', `Gate bucket: ${match.team1} vs ${match.team2} → odd ${pickOdd} no bucket bloqueado ${_bk.bucket} (${_bk.source})`);
             logRejection('valorant', `${match.team1} vs ${match.team2}`, 'odds_bucket_block', { odd: pickOdd, bucket: _bk.bucket, source: _bk.source });
@@ -25842,7 +25849,7 @@ async function runAutoBasket() {
 
       // Bucket gate
       try {
-        const _bk = require('./lib/odds-bucket-gate').isBucketBlocked('basket', pickOdd);
+        const _bk = isOddsBucketBlocked('basket', pickOdd, match.league);
         if (_bk.blocked) {
           log('INFO', 'AUTO-BASKET', `Gate bucket: odd ${pickOdd} bloqueado ${_bk.bucket} (${_bk.source})`);
           analyzedBasket.set(key, { ts: now, tipSent: false });
