@@ -3802,11 +3802,7 @@ async function getPinnacleFootballMatches() {
       return true;
     };
     const filteredMatchups = allMatchups.filter(filterFn);
-    const rows = [];
-    for (const m of filteredMatchups) {
-      const row = await pinnacle.extractMoneyline(m);
-      if (row) rows.push(row);
-    }
+    const rows = await pinnacle.extractMoneylines(filteredMatchups);
     const _fetchedAt = Date.now();
     const matches = rows.map(r => ({
       id: `pin_fb_${r.id}`,
