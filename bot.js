@@ -16937,7 +16937,8 @@ async function fetchEspnMmaFights() {
         const norm = s => String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]/g,'');
         const existingPairs = new Set();
         for (const f of fights) {
-          const n1 = norm(f.team1), n2 = norm(f.team2);
+          // ESPN fights carry name1/name2 (team1/team2 only on the Sofascore side).
+          const n1 = norm(f.name1 || f.team1), n2 = norm(f.name2 || f.team2);
           if (n1 && n2) {
             const k = [n1, n2].sort().join('|');
             existingPairs.add(k);

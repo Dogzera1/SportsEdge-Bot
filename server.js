@@ -4947,10 +4947,12 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
     if (tip.sport === 'mma') return 'mma';
     if (tip.sport === 'esports') {
       if (mid.startsWith('dota2_') || ev.includes('dota')) return 'dota2';
-      if (mid.startsWith('cs_') || ev.includes('cs:go') || ev.includes('counter-strike')) return 'cs';
+      if (mid.startsWith('cs_') || ev.includes('cs:go') || ev.includes('counter-strike')) return 'cs2';
       if (mid.startsWith('valorant_') || ev.includes('valorant')) return 'valorant';
       return 'lol';
     }
+    // match_results stores CS as game='cs2' while tips store sport='cs'.
+    if (tip.sport === 'cs') return 'cs2';
     return tip.sport;
   };
 
@@ -14131,11 +14133,11 @@ setInterval(load, 10000);
             const mid = String(tip.match_id || '');
             const ev = String(tip.event_name || '').toLowerCase();
             if (mid.startsWith('dota2_') || ev.includes('dota')) return 'dota2';
-            if (mid.startsWith('cs_') || ev.includes('cs:go') || ev.includes('counter-strike')) return 'cs';
+            if (mid.startsWith('cs_') || ev.includes('cs:go') || ev.includes('counter-strike')) return 'cs2';
             if (mid.startsWith('valorant_') || ev.includes('valorant')) return 'valorant';
             return 'lol';
           }
-          return s;
+          return s === 'cs' ? 'cs2' : s;
         })();
         if (tip.participant1 && tip.participant2 && tip.sent_at) {
           const t1 = `%${tip.participant1}%`;
