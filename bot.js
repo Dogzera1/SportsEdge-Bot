@@ -28340,8 +28340,12 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     } catch (e) { reportBug('MT-SHADOW-FORCE', e); }
   };
   const MT_SHADOW_FORCE_INTERVAL_MS = parseInt(process.env.MT_SHADOW_FORCE_INTERVAL_MS || '14400000', 10); // 4h default
-  setInterval(_wrapCron('shadow_settle_force', runShadowSettleForceBypass), MT_SHADOW_FORCE_INTERVAL_MS);
-  setTimeout(_wrapCron('shadow_settle_force', runShadowSettleForceBypass), 30 * 60 * 1000); // primeira run 30min pós-boot
+  // MT_SHADOW_FORCE_AUTO=false: force:true makes every >2h tip a zombie → voids (or settles against the
+  // previous meeting) shadow tips whose match hasn't been played yet (audit 2026-12-08).
+  if (process.env.MT_SHADOW_FORCE_AUTO !== 'false') {
+    setInterval(_wrapCron('shadow_settle_force', runShadowSettleForceBypass), MT_SHADOW_FORCE_INTERVAL_MS);
+    setTimeout(_wrapCron('shadow_settle_force', runShadowSettleForceBypass), 30 * 60 * 1000); // primeira run 30min pós-boot
+  }
 
   // Sprint 2.3 — Football MT auto-promote checker (cron 6h).
   // Quando football MT shadow acumula n≥30 settled com ROI≥+10% e CLV≥0,
