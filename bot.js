@@ -2401,8 +2401,13 @@ async function getRiskSnapshotCached() {
   return snap;
 }
 
-// Multiplicadores de stake por liga (tier-2/3 = mais variância, menor Kelly)
-// Configurável via LOL_LEAGUE_RISK_MULTIPLIERS no .env (JSON)
+// @DORMANT 2026-12-08 — multiplicadores de stake por liga LoL (LOL_LEAGUE_RISK_MULTIPLIERS).
+// Só valiam pra sport='esports'; desde o split as tips gravam lol/cs/dota2/valorant, então
+// applyGlobalRisk usa 1.0 pra todo mundo. NÃO religado: só reduz (≤1.0), os valores não
+// têm dado documentado, as chaves são slugs LoL (CS/Dota/Val cairiam todos no default 0.6,
+// LCK CL/EMEA Masters caem no 0.6 pelo strip de espaço) e o tier de stake já é coberto
+// por KELLY_TIER_MULT_<SPORT>_<TIER> (compor os dois conta o tier duas vezes). Decisão humana:
+// religar só pra lol ou deletar.
 const _leagueRiskMultipliers = (() => {
   try {
     const custom = process.env.LOL_LEAGUE_RISK_MULTIPLIERS;
@@ -2807,7 +2812,8 @@ async function applyGlobalRisk(sport, desiredUnits, leagueSlug) {
     drawdownMult = r.mult;
   }
 
-  // Ajuste por liga (tier-2/3 = stake reduzido proporcionalmente) — apenas esports/LoL
+  // Ajuste por liga: @DORMANT (ver _leagueRiskMultipliers) — 'esports' não é mais gravado,
+  // então é 1.0 em todos os sports; tier de stake vem de KELLY_TIER_MULT.
   const leagueMult = (sport === 'esports' && leagueSlug) ? getLeagueRiskMultiplier(leagueSlug) : 1.0;
 
   // Stake multiplier dinâmico (performance histórica): league ROI × streak × daily stop-loss
