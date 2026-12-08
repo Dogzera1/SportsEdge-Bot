@@ -5147,12 +5147,10 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
       //     non-atomic). Concurrent settle do mesmo sport duplicava deltas.
       //     Agora UPDATE += profitR direto (atomic single-row).
       db.transaction(() => {
-        db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ?, is_live = 0 WHERE id = ? AND result IS NULL`)
+        const upd = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ?, is_live = 0 WHERE id = ? AND result IS NULL`)
           .run(result, stakeR, profitR, tip.id);
-        if (!tip.is_shadow) {
-          db.prepare(`UPDATE bankroll SET current_banca = round(current_banca + ?, 2), updated_at = datetime('now') WHERE sport = ?`)
-            .run(profitR, sport);
-        }
+        // changes=0 → outro settle ganhou a corrida; não credita de novo.
+        require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport, delta: profitR, isShadow: tip.is_shadow });
       })();
 
       log('INFO', 'SETTLE-SWEEP', `${sport} tip=${tip.id} "${tip.tip_participant}" vs winner="${row.winner}" → ${result} [${matchMethod}] Δ=${profitR}`);
@@ -12410,7 +12408,7 @@ setInterval(load, 10000);
           }
           if (!row) return { ok: true, changes: 0 };
 
-          const r = db.prepare(`UPDATE tips SET result = NULL, settled_at = NULL, profit_reais = NULL WHERE id = ? AND sport = ?`).run(row.id, sport);
+          const r = db.prepare(`UPDATE tips SET result = NULL, settled_at = NULL, profit_reais = NULL WHERE id = ? AND sport = ? AND result IS NOT NULL`).run(row.id, sport);
           // Audit trail: registra reversão pra forensics. Mig 073 garante tabela.
           try {
             db.prepare(`
@@ -12471,7 +12469,8 @@ setInterval(load, 10000);
             }
           }
 
-          db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), is_live = 0 WHERE id = ? AND sport = ?`).run(result, id, sport);
+          const updRes = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), is_live = 0 WHERE id = ? AND sport = ? AND result IS NULL`).run(result, id, sport);
+          if (updRes.changes === 0) return { ok: false, error: 'tip já liquidada (concorrente)' };
 
           const { getSportUnitValue } = require('./lib/sport-unit');
           const bk = stmts.getBankroll.get(sport);
@@ -19649,15 +19648,9 @@ load();
             // Atualiza e segue (skip o resto do pipeline match_results)
             // Shadow tips: settled mas NÃO mexem em bankroll.
             const tx = db.transaction(() => {
-              db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ? WHERE id = ? AND result IS NULL`)
+              const upd = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ? WHERE id = ? AND result IS NULL`)
                 .run(result, stakeR, profitR, t.id);
-              if (profitR !== 0 && !t.is_shadow) {
-                // 2026-05-14: round(...,2) consistency — outros 10 UPDATE bankroll paths usam round().
-                // Sem round, float drift acumula em settle batch (candidate causa drift R$6.58
-                // memory project_bankroll_avg_bug_2026_05_12 root cause não identificado).
-                db.prepare(`UPDATE bankroll SET current_banca = round(current_banca + ?, 2), updated_at = datetime('now') WHERE sport = ?`)
-                  .run(profitR, t.sport);
-              }
+              require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport: t.sport, delta: profitR, isShadow: t.is_shadow });
             });
             tx();
             if (summary.samples.length < 10) {
@@ -19943,13 +19936,9 @@ load();
           // Atualiza tip + bankroll na mesma transaction.
           // Shadow tips: settled mas NÃO mexem em bankroll.
           const tx = db.transaction(() => {
-            db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ? WHERE id = ? AND result IS NULL`)
+            const upd = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ? WHERE id = ? AND result IS NULL`)
               .run(result, stakeR, profitR, t.id);
-            if (profitR !== 0 && !t.is_shadow) {
-              // 2026-05-14: round(...,2) consistency — outros 10 UPDATE bankroll paths usam round().
-              db.prepare(`UPDATE bankroll SET current_banca = round(current_banca + ?, 2), updated_at = datetime('now') WHERE sport = ?`)
-                .run(profitR, t.sport);
-            }
+            require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport: t.sport, delta: profitR, isShadow: t.is_shadow });
           });
           tx();
           if (summary.samples.length < 10) {
@@ -22912,7 +22901,7 @@ load();
       // 2026-05-15 audit P1: hoist db.prepare fora do loop (re-compile era O(N)
       // batched em transaction; better-sqlite3 cacheia SQL string mas overhead
       // de lookup permanece em batches grandes).
-      const voidStmt = db.prepare(`UPDATE tips SET result='void', settled_at=datetime('now'), profit_reais=0 WHERE id=?`);
+      const voidStmt = db.prepare(`UPDATE tips SET result='void', settled_at=datetime('now'), profit_reais=0 WHERE id=? AND (result IS NULL OR result != 'void')`);
       const auditStmt = db.prepare(`
         INSERT INTO tip_settlement_audit (tip_id, sport, prev_result, new_result, prev_profit_reais, new_profit_reais, actor, reason, source)
         VALUES (?, ?, ?, 'void', ?, 0, 'admin', ?, '/admin/void-tips-batch')
@@ -22929,7 +22918,7 @@ load();
         let skippedShadow = 0;
         for (const row of rows) {
           if (row.result === 'void') continue;
-          voidStmt.run(row.id);
+          if (voidStmt.run(row.id).changes === 0) continue;
           try { auditStmt.run(row.id, row.sport, row.result, row.profit_reais ?? null, reason); } catch (_) {}
           // is_shadow=1 → tip nunca creditou bankroll real; void apenas marca DB mas pula UPDATE bankroll.
           if (row.is_shadow === 1) {
@@ -23506,7 +23495,7 @@ load();
       // bankroll ficavam fora de tx.
       const profitToRevert = Number(row.profit_reais) || 0;
       db.transaction(() => {
-        const r = db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL WHERE id = ?`).run(id);
+        const r = db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL WHERE id = ? AND result IS NOT NULL`).run(id);
         // 2026-05-17 P2 fix: shadow tip nunca creditou bankroll real, pula UPDATE.
         if (r.changes > 0 && row.is_shadow !== 1 && profitToRevert !== 0) {
           db.prepare(`UPDATE bankroll SET current_banca = round(current_banca - ?, 2), updated_at = datetime('now') WHERE sport = ?`)
@@ -23539,7 +23528,7 @@ load();
       // Tips MT settled candidatas
       const mtSettled = db.prepare(`
         SELECT id, sport, match_id, market_type, participant1, participant2,
-          tip_participant, odds, result, profit_reais, sent_at, settled_at
+          tip_participant, odds, result, profit_reais, sent_at, settled_at, is_shadow
         FROM tips
         WHERE settled_at >= datetime('now', '-' || ? || ' days')
           AND result IN ('win','loss')
@@ -23584,7 +23573,7 @@ load();
       const reverts = [];
       if (apply) {
         // 2026-05-15 audit P1: hoist prepare fora do loop (era re-prepare per suspect).
-        const revertTipStmt = db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL WHERE id = ?`);
+        const revertTipStmt = db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL WHERE id = ? AND result IS NOT NULL`);
         const revertBankStmt = db.prepare(`UPDATE bankroll SET current_banca = round(current_banca - ?, 2), updated_at = datetime('now') WHERE sport = ?`);
         const auditRevertStmt = db.prepare(`
           INSERT INTO tip_settlement_audit (tip_id, sport, prev_result, new_result, prev_profit_reais, new_profit_reais, actor, reason, source)
@@ -23595,7 +23584,8 @@ load();
           const profitToRevert = Number(t.profit_reais) || 0;
           db.transaction(() => {
             const r = revertTipStmt.run(t.id);
-            if (r.changes > 0 && profitToRevert !== 0) {
+            // Shadow nunca creditou o bankroll → não debita no revert.
+            if (r.changes > 0 && t.is_shadow !== 1 && profitToRevert !== 0) {
               revertBankStmt.run(profitToRevert, t.sport);
             }
           })();
@@ -24611,21 +24601,25 @@ load();
         bankroll_delta: tip.is_shadow ? 0 : +((newProfit || 0) - (Number(tip.profit_reais) || 0)).toFixed(2),
       };
       if (dryRun) { sendJson(res, { ok: true, dry_run: true, change }); return; }
-      db.transaction(() => {
-        if (isRevertToPending) {
+      // Guarda de estado: o delta foi calculado sobre (result, profit_reais) lidos fora da tx;
+      // se outro caminho mudou a tip nesse meio-tempo, changes=0 e o bankroll não mexe.
+      const _applied = db.transaction(() => {
+        const upd = isRevertToPending
           // Reverte tip pra pending — usado quando settle foi prematuro (match_id futuro).
           // Aguarda /sync-basket-espn popular match_results pro game real → cron settle.
-          db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL WHERE id = ?`).run(tipId);
-        } else {
-          db.prepare(`UPDATE tips SET result = ?, profit_reais = ?, settled_at = COALESCE(settled_at, datetime('now')) WHERE id = ?`)
-            .run(targetResult, newProfit, tipId);
-        }
+          ? db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL
+              WHERE id = ? AND result IS ? AND profit_reais IS ?`).run(tipId, tip.result, tip.profit_reais)
+          : db.prepare(`UPDATE tips SET result = ?, profit_reais = ?, settled_at = COALESCE(settled_at, datetime('now'))
+              WHERE id = ? AND result IS ? AND profit_reais IS ?`).run(targetResult, newProfit, tipId, tip.result, tip.profit_reais);
+        if (upd.changes === 0) return false;
         // Bankroll só pra tip real. Reverte profit antigo + aplica novo (atomic).
-        if (!tip.is_shadow && Number.isFinite(Number(tip.profit_reais))) {
-          db.prepare(`UPDATE bankroll SET current_banca = round(current_banca + ?, 2), updated_at = datetime('now') WHERE sport = ?`)
-            .run(change.bankroll_delta, tip.sport);
+        if (Number.isFinite(Number(tip.profit_reais))) {
+          require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd,
+            { sport: tip.sport, delta: change.bankroll_delta, isShadow: tip.is_shadow });
         }
+        return true;
       })();
+      if (!_applied) { sendJson(res, { ok: false, error: 'tip mudou durante o resettle — releia e tente de novo' }, 409); return; }
       log('INFO', 'TIP-RESETTLE', `tip#${tipId} ${tip.sport} ${tip.participant1}/${tip.participant2} pick=${tip.tip_participant} ${change.prev.result}/${change.prev.profit_reais} → ${targetResult}/${newProfit} (Δbk=${change.bankroll_delta})`);
       sendJson(res, { ok: true, applied: change });
     } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
@@ -27135,7 +27129,7 @@ load();
       const tips = db.prepare(`
         SELECT t.id, t.sport, t.match_id, t.market_type, t.participant1, t.participant2,
           t.tip_participant, t.model_label, t.tip_reason, t.odds, t.stake, t.sent_at,
-          t.result AS prev_result, t.profit_reais AS prev_profit
+          t.result AS prev_result, t.profit_reais AS prev_profit, t.is_shadow
         FROM tips t
         WHERE ${conds.join(' AND ')}
       `).all(...params);
@@ -27255,13 +27249,13 @@ load();
         });
         if (apply) {
           db.transaction(() => {
-            db.prepare(`UPDATE tips SET result = ?, profit_reais = ?, stake_reais = ? WHERE id = ?`)
-              .run(newResult, newProfitR, stakeR, t.id);
-            if (bk) {
-              const nova = parseFloat((bk.current_banca + delta).toFixed(2));
-              db.prepare(`UPDATE bankroll SET current_banca = ?, updated_at = datetime('now') WHERE sport = ?`)
-                .run(nova, t.sport);
-            }
+            // Guarda no estado lido (result/profit) + delta atômico: antes gravava
+            // current_banca = bk(lido fora da tx) + delta, sem filtro shadow nem changes.
+            const upd = db.prepare(`UPDATE tips SET result = ?, profit_reais = ?, stake_reais = ?
+              WHERE id = ? AND result IS ? AND profit_reais IS ?`)
+              .run(newResult, newProfitR, stakeR, t.id, t.prev_result, t.prev_profit);
+            require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd,
+              { sport: t.sport, delta: parseFloat(delta.toFixed(2)), isShadow: t.is_shadow === 1 });
           })();
           resynced++;
           log('INFO', 'MT-REPROP',
@@ -27884,14 +27878,9 @@ load();
         const profitR = result === 'win' ? +(stakeR * (odds - 1)).toFixed(2) : -stakeR;
         if (apply) {
           db.transaction(() => {
-            db.prepare(`UPDATE tips SET result=?, settled_at=datetime('now'), stake_reais=?, profit_reais=? WHERE id=? AND result IS NULL`)
+            const upd = db.prepare(`UPDATE tips SET result=?, settled_at=datetime('now'), stake_reais=?, profit_reais=? WHERE id=? AND result IS NULL`)
               .run(result, stakeR, profitR, t.id);
-            // 2026-05-17 P2 fix: skip bankroll UPDATE pra shadow (consistent com
-            // outros settle paths + commit 21e33e1). Plus: round() defensive.
-            if (t.is_shadow !== 1) {
-              db.prepare(`UPDATE bankroll SET current_banca = round(current_banca + ?, 2), updated_at = datetime('now') WHERE sport = 'tennis'`)
-                .run(profitR);
-            }
+            require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport: 'tennis', delta: profitR, isShadow: t.is_shadow === 1 });
           })();
         }
         results.settled++;
@@ -28283,11 +28272,12 @@ load();
           for (const s of suspects) {
             // 2026-05-17 P2 fix: shadow tip não creditou bankroll real, pula estorno.
             // Também: usar delta-update (current_banca - ?) atomic em vez de read+write.
-            if (s.is_shadow !== 1 && Number.isFinite(s.profit_reais) && s.profit_reais !== 0) {
-              db.prepare(`UPDATE bankroll SET current_banca = round(current_banca - ?, 2), updated_at = datetime('now') WHERE sport = ?`)
-                .run(s.profit_reais, s.sport);
+            // Revert da tip PRIMEIRO, com guarda: se outro caminho já reabriu, não estorna 2×.
+            const upd = db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL, is_live = 0 WHERE id = ? AND result IS NOT NULL`).run(s.id);
+            if (upd.changes === 0) continue;
+            if (Number.isFinite(s.profit_reais)) {
+              require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport: s.sport, delta: -s.profit_reais, isShadow: s.is_shadow === 1 });
             }
-            db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL, is_live = 0 WHERE id = ?`).run(s.id);
             try {
               db.prepare(`
                 INSERT INTO tip_settlement_audit (tip_id, sport, prev_result, new_result, prev_profit_reais, new_profit_reais, actor, reason, source)
@@ -28377,11 +28367,18 @@ load();
         deltaBySport[t.sport] = (deltaBySport[t.sport] || 0) + profitR;
       }
       if (apply && updates.length) {
-        const updTip = db.prepare(`UPDATE tips SET stake_reais = ?, profit_reais = ?, is_live = 0 WHERE id = ?`);
-        const updBk = db.prepare(`UPDATE bankroll SET current_banca = current_banca + ?, updated_at = datetime('now') WHERE sport = ?`);
+        // profit_reais IS NULL na guarda: só credita o que ESTE request preencheu (2 backfills
+        // concorrentes creditavam o mesmo delta 2×). Delta por sport recontado dos changes reais.
+        const updTip = db.prepare(`UPDATE tips SET stake_reais = ?, profit_reais = ?, is_live = 0 WHERE id = ? AND profit_reais IS NULL`);
+        const updBk = db.prepare(`UPDATE bankroll SET current_banca = round(current_banca + ?, 2), updated_at = datetime('now') WHERE sport = ?`);
         const tx = db.transaction(() => {
-          for (const u of updates) updTip.run(u.stakeR, u.profitR, u.id);
-          for (const [sp, delta] of Object.entries(deltaBySport)) updBk.run(parseFloat(delta.toFixed(2)), sp);
+          for (const k of Object.keys(deltaBySport)) deltaBySport[k] = 0;
+          for (const u of updates) {
+            if (updTip.run(u.stakeR, u.profitR, u.id).changes > 0) deltaBySport[u.sport] += u.profitR;
+          }
+          for (const [sp, delta] of Object.entries(deltaBySport)) {
+            if (delta !== 0) updBk.run(parseFloat(delta.toFixed(2)), sp);
+          }
         });
         tx();
       }
