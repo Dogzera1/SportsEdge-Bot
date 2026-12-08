@@ -711,7 +711,7 @@ Quando Pinnacle ausente, detectores funcionam com **mediana** das casas como ref
 
 ## 7. Polymarket integration (mini-Predex)
 
-Removido em 2026-12: `lib/polymarket-watcher.js` era um stub @DORMANT que retornava null (o watcher nunca foi implementado). As tabelas das migs 084-087 ficam no schema, sem escritor.
+Removido em 2026-12: `lib/polymarket-watcher.js` era um stub @DORMANT que retornava null (o watcher nunca foi implementado). As tabelas das migs 084-087 (vazias, sem escritor) foram dropadas na mig 133.
 
 ---
 

@@ -835,6 +835,16 @@ let lastAnalysisAt = null; // ISO timestamp of last successful auto-analysis cyc
 
 // ── LoL Esports ──
 const LOL_BASE = 'https://esports-api.lolesports.com/persisted/gw';
+// /lol-matches hit Riot 3x per request with no cache or dedupe. Riot's CDN already serves
+// both endpoints with max-age=60, so short TTLs here add little staleness. Schedule is kept
+// at 30s (not minutes) because getLoLMatchesArush takes live series scores (gameWins) from
+// it; getLive only adds matches missing from the schedule. No odds in these payloads, so
+// isOddsFresh is unaffected. cachedHttpGet scopes the cache by x-api-key.
+const RIOT_SCHEDULE_TTL_MS = 30 * 1000;
+const RIOT_LIVE_TTL_MS = 15 * 1000;
+function riotGet(pathAndQuery, ttlMs) {
+  return cachedHttpGet(LOL_BASE + pathAndQuery, { provider: 'riot', ttlMs, headers: LOL_HEADERS });
+}
 const LOL_LEAGUES = new Set([
   // Ligas Tier 1
   'worlds', 'msi', 'lcs', 'lck', 'lec', 'lpl', 'cblol-brazil', 'lla', 'pcs',
@@ -2822,9 +2832,9 @@ async function getLoLMatchesArush() {
   try {
     // Busca schedule e getLive em paralelo
     const [srResult, glrResult, glrCNResult] = await Promise.allSettled([
-      httpGet(LOL_BASE + '/getSchedule?hl=en-US', LOL_HEADERS),
-      httpGet(LOL_BASE + '/getLive?hl=en-US', LOL_HEADERS),
-      httpGet(LOL_BASE + '/getLive?hl=zh-CN', LOL_HEADERS),
+      riotGet('/getSchedule?hl=en-US', RIOT_SCHEDULE_TTL_MS),
+      riotGet('/getLive?hl=en-US', RIOT_LIVE_TTL_MS),
+      riotGet('/getLive?hl=zh-CN', RIOT_LIVE_TTL_MS),
     ]);
 
     const evs = srResult.status === 'fulfilled'
@@ -2908,7 +2918,7 @@ async function getLoLMatches() {
     // ── 1. getLive primeiro — fonte mais confiável para matches ao vivo (especialmente LPL) ──
     const liveLeagues = new Set();
     try {
-      const glr = await httpGet(LOL_BASE + '/getLive?hl=en-US', LOL_HEADERS);
+      const glr = await riotGet('/getLive?hl=en-US', RIOT_LIVE_TTL_MS);
       const gld = safeParse(glr.body, {});
       const getLiveEvts = gld?.data?.schedule?.events || [];
       // Log bruto de TODOS os eventos do getLive para diagnóstico
@@ -2922,7 +2932,7 @@ async function getLoLMatches() {
 
     // ── 1b. Também busca getLive com hl=zh-CN (LPL às vezes só aparece com locale chinês) ──
     try {
-      const glrCN = await httpGet(LOL_BASE + '/getLive?hl=zh-CN', LOL_HEADERS);
+      const glrCN = await riotGet('/getLive?hl=zh-CN', RIOT_LIVE_TTL_MS);
       const gldCN = safeParse(glrCN.body, {});
       const getLiveCN = gldCN?.data?.schedule?.events || [];
       if (getLiveCN.length) {
@@ -2937,7 +2947,7 @@ async function getLoLMatches() {
 
     // ── 2. getSchedule — schedule completo ──
     try {
-      const sr = await httpGet(LOL_BASE + '/getSchedule?hl=en-US', LOL_HEADERS);
+      const sr = await riotGet('/getSchedule?hl=en-US', RIOT_SCHEDULE_TTL_MS);
       const sd = safeParse(sr.body, {});
       mainEvs = sd?.data?.schedule?.events || [];
       newerToken = sd?.data?.schedule?.pages?.newer;

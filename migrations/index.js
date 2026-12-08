@@ -3590,6 +3590,20 @@ const migrations = [
       }
     },
   },
+  {
+    id: '133_drop_dead_polymarket_tables',
+    up(db) {
+      // Created by migs 084-087 (+ polymarket_trades by a removed scratch script). The only
+      // code touching them, lib/polymarket-watcher.js, was a stub removed in cddee3f; all
+      // five tables are empty. Dropping a table drops its indexes too.
+      for (const name of [
+        'polymarket_consensus_alerts', 'polymarket_wallets', 'polymarket_market_resolutions',
+        'polymarket_paper_trades', 'polymarket_trades',
+      ]) {
+        db.exec(`DROP TABLE IF EXISTS ${name}`);
+      }
+    },
+  },
 ];
 
 function applyMigrations(db) {
