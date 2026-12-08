@@ -344,9 +344,10 @@ function norm(s) { return String(s || '').toLowerCase().trim(); }
 
 // ── Elo state ──
 const ELO_INIT = 1500;
-const K_BASE = 32, K_MIN = 12, K_SCALE = 50;
-function kFactor(games) { return K_BASE - (K_BASE - K_MIN) * Math.min(1, games / K_SCALE); }
-function eloExpected(a, b) { return 1 / (1 + Math.pow(10, (b - a) / 400)); }
+// Same K as the runtime feature Elo (lib/esports-runtime-features) — must match.
+const { FEATURE_ELO_K } = require('../lib/esports-runtime-features');
+const { eloExpected, kFactor: _eloKFactor } = require('../lib/elo-rating');
+const kFactor = (games) => _eloKFactor(games, FEATURE_ELO_K.kBase, FEATURE_ELO_K.kMin, FEATURE_ELO_K.kScale);
 
 // Team state: name → { elo, eloLeague:{leagueName→elo}, gamesAll, gamesLeague:{...}, recent:[...] }
 const teamState = new Map();
