@@ -2494,18 +2494,23 @@ const LOL_ALIASES = {
   'geng': ['gen', 'gengolden', 'gengaming'],
   't1': ['skt', 'skt1'],
   'hanwhajinbrion': ['brion', 'bro', 'hanjinbrion', 'jinbrion'],
-  'brochallengers': ['bro', 'brion', 'hanwhajinbrion'],
+  // Rosters Challengers (LCK CL) só casam com variante que carrega o sufixo:
+  // antes 'bro'/'dns' expandiam pro main E pro academy → tip do main settlava
+  // contra winner "BRO Challengers" (mesma classe do P0 LoL #4607).
+  'brochallengers': ['brocl', 'brionchallengers', 'hanjinbrionchallengers', 'okbrionchallengers'],
   'dnsoopers': ['dns', 'soopers'],
-  'dnschallengers': ['dns', 'dnsoopers'],
+  'dnschallengers': ['dnscl', 'dnsooperschallengers', 'sooperschallengers'],
   'fearx': ['fearxesports', 'fx'],
   // LCS
   'cloud9': ['c9'],
   'teamliquid': ['tl', 'liquid'],
   'flyquest': ['fly', 'fq'],
   '100thieves': ['100t'],
-  'digitalsports': ['dig', 'disguised', 'dsg'],
+  // 'dig' é a sigla da Dignitas; Disguised = 'dsg'. Antes 'dig' nas duas
+  // fazia Dignitas casar Disguised (ambas LTA North 2025) no win/loss.
+  'digitalsports': ['disguised', 'dsg'],
   'dignitas': ['dig', 'digs', 'team dignitas'],
-  'disguised': ['dsg', 'dig'],
+  'disguised': ['dsg'],
   'shopifyrebellion': ['sr', 'shopify', 'rebellion'],
   'sentinels': ['sen'],
   'lyongaming': ['lg', 'lyon'],
@@ -2618,7 +2623,11 @@ const FOOTBALL_ALIASES = {
   'athleticopr': ['athleticoparanaense'],
   'saopaulofc': ['saopaulo'],
   'saopaulo': ['saopaulofc'],
-  'internacional': ['inter'],
+  // "Inter" sozinho é ambíguo (Internacional BR × Internazionale IT; match_results
+  // da ESPN tem os dois) → sem alias de propósito: nameMatches cai em
+  // substring_weak → QUARANTINE manual, nunca win/loss. Só formas inequívocas.
+  'internacional': ['scinternacional'],
+  'internazionale': ['intermilan', 'intermilao', 'interdemilao', 'fcinternazionalemilano'],
   'cruzeiroec': ['cruzeiro'],
   'cruzeiro': ['cruzeiroec'],
   'bahiaec': ['bahia'],
