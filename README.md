@@ -1323,7 +1323,6 @@ GET /migrations-status   # check applied vs available
 ├── public/               # HTML dashboards
 │   ├── dashboard.html
 │   ├── dashboard-bi.html
-│   ├── dashboard-legacy.html
 │   ├── logs.html
 │   └── lol-ev-manual.html
 │

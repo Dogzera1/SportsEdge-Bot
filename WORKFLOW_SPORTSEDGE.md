@@ -1327,7 +1327,6 @@ scripts/
 public/
   dashboard.html                  — Dashboard legacy v2 (Chart.js)
   dashboard-bi.html               — BI v3 PowerBI-style 2026-05-03
-  dashboard-legacy.html           — old v1 archive
   logs.html                       — Logs SSE + filters
   lol-ev-manual.html              — Calculadora EV manual
 
