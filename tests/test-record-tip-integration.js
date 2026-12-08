@@ -138,6 +138,18 @@ module.exports = async function runTests(t) {
       t.assert(/odds/.test(JSON.stringify(r.body)), `expected odds mention, got ${JSON.stringify(r.body)}`);
     });
 
+    // ─── Test 4b: range de odds esports vale pra CS (sport 'cs' → canônico cs2) ──
+    await t.test('rejects POST /record-tip cs real com odds acima do teto CS (4.50) → 400', async () => {
+      const r = await httpJson(port, 'POST', '/record-tip?sport=cs', {
+        matchId: 'test_cs_odds_range_' + Date.now(),
+        eventName: 'Test League',
+        p1: 'CsA', p2: 'CsB', tipParticipant: 'CsA',
+        odds: 6.0, ev: 8.5,
+      }, AUTH);
+      t.assert(r.status === 400, `expected 400, got ${r.status} body=${JSON.stringify(r.body)}`);
+      t.assert(/odds fora faixa cs/.test(JSON.stringify(r.body)), `expected range msg, got ${JSON.stringify(r.body)}`);
+    });
+
     // ─── Test 5: /record-tip auth gate — sem x-admin-key → 401 ────────────
     await t.test('rejects POST /record-tip sem x-admin-key → 401', async () => {
       const r = await httpJson(port, 'POST', '/record-tip?sport=dota2', {

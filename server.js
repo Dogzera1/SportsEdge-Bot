@@ -33,6 +33,15 @@ const _tennisTierLabel = (eventName) => _TENNIS_TIER_LABELS[getLeagueTier('tenni
 // Overrides do EV cap do /record-tip. Parse no boot: JSON inválido = defaults per-sport + WARN 1x.
 const _TIP_EV_MAX_PER_SPORT = parseJsonEnv('TIP_EV_MAX_PER_SPORT');
 const _TIP_EV_MAX_PER_SPORT_MARKET = parseJsonEnv('TIP_EV_MAX_PER_SPORT_MARKET');
+// Range de odds do /record-tip (real) por sport canônico: prefixo de env + teto default
+// (tetos = defaults dos scanners em bot.js: LoL 4.00, CS 4.50, Dota 5.00, Val 4.50).
+const _ESPORTS_ODDS_RANGE = {
+  esports: { env: 'LOL', max: 4.00 },
+  lol: { env: 'LOL', max: 4.00 },
+  cs2: { env: 'CS', max: 4.50 },
+  dota2: { env: 'DOTA', max: 5.00 },
+  valorant: { env: 'VALORANT', max: 4.50 },
+};
 const sofascoreDarts = require('./lib/sofascore-darts');
 const pinnacleSnooker = require('./lib/pinnacle-snooker');
 const pinnacle = require('./lib/pinnacle');
@@ -30395,13 +30404,15 @@ load();
         // Guardrail: evita odds absurdas por bug de matching/mercado.
         // Shadow puro bypass — garante que tips com odds fora do range real
         // ainda sejam capturadas em shadow pra estudo (ex: leak severo em odd>4).
-        // 'lol' = sport pós-split (Abr/2026); 'esports' = legado. Antes só 'esports' → LoL
-        // real gravava sem o range de odds.
-        if ((sport === 'esports' || sport === 'lol') && !_bypassFiltersForShadow) {
-          const minOdds = parseFiniteNumber(process.env.LOL_MIN_ODDS) ?? 1.10;
-          const maxOdds = parseFiniteNumber(process.env.LOL_MAX_ODDS) ?? 4.00;
+        // Esports pós-split: lol/cs/dota2/valorant (+ 'esports' legado). Mesmas envs dos gates
+        // do bot (<SPORT>_MIN/MAX_ODDS); piso default 1.10 = backstop frouxo (não briga com os
+        // pisos 1.30 ML / 1.20 svs), teto default = teto do scanner do sport.
+        const _oddsRange = _ESPORTS_ODDS_RANGE[canonicalSportKey(sport)];
+        if (_oddsRange && !_bypassFiltersForShadow) {
+          const minOdds = parseFiniteNumber(process.env[`${_oddsRange.env}_MIN_ODDS`]) ?? 1.10;
+          const maxOdds = parseFiniteNumber(process.env[`${_oddsRange.env}_MAX_ODDS`]) ?? _oddsRange.max;
           if (oddsN < minOdds || oddsN > maxOdds) {
-            badRequest(res, `odds fora faixa esports (${minOdds}–${maxOdds})`);
+            badRequest(res, `odds fora faixa ${sport} (${minOdds}–${maxOdds})`);
             return;
           }
         }
