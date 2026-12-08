@@ -26,6 +26,10 @@ const footballData  = require('./lib/football-data');
 const apiFootball   = require('./lib/api-football');
 const { tennisSinglePlayerNameMatch, tennisPairMatchesPlayers } = require('./lib/tennis-match');
 const { nameMatches } = require('./lib/name-match');
+const { getLeagueTier } = require('./lib/league-tier');
+// Report-only tennis tier labels for /admin/tips-by-confidence and /admin/tips-by-format.
+const _TENNIS_TIER_LABELS = ['tier1_slam_masters', 'tier2_atp_wta_main', 'tier3_challenger_itf'];
+const _tennisTierLabel = (eventName) => _TENNIS_TIER_LABELS[getLeagueTier('tennis', eventName) - 1];
 const sofascoreDarts = require('./lib/sofascore-darts');
 const pinnacleSnooker = require('./lib/pinnacle-snooker');
 const pinnacle = require('./lib/pinnacle');
@@ -17547,13 +17551,6 @@ setInterval(load, 60000);
           avg_clv_pct: avgClv != null ? +avgClv.toFixed(2) : null,
         };
       }
-      function _isTier1Tennis(ev) {
-        const s = String(ev || '').toLowerCase();
-        return /grand slam|wimbledon|us open|french open|roland garros|australian open|atp finals|wta finals|masters 1000|atp 1000|wta 1000|indian wells|miami open|monte.?carlo|madrid open|italian open|rome open|cincinnati|shanghai|atp (rome|madrid|toronto|canada|montreal)\b|wta (rome|madrid|toronto|canada|montreal|cincinnati)\b/.test(s);
-      }
-      function _isChallenger(ev) {
-        return /challenger|itf|college/i.test(String(ev || ''));
-      }
 
       const byConf = { ALTA: [], MEDIA: [], BAIXA: [], UNKNOWN: [] };
       for (const r of rows) byConf[_norm(r.confidence)].push(r);
@@ -17585,14 +17582,9 @@ setInterval(load, 60000);
       // Per (confidence × tier) — tennis only meaningful
       if (sportFilter === 'tennis' || !sportFilter) {
         result.by_confidence_tier_tennis = {};
-        const tierFns = {
-          tier1_slam_masters: r => _isTier1Tennis(r.event_name) && !_isChallenger(r.event_name),
-          tier2_atp_wta_main: r => !_isTier1Tennis(r.event_name) && !_isChallenger(r.event_name),
-          tier3_challenger_itf: r => _isChallenger(r.event_name),
-        };
         for (const c of ['ALTA','MEDIA','BAIXA']) {
-          for (const [tname, tfn] of Object.entries(tierFns)) {
-            const list = byConf[c].filter(r => r.sport === 'tennis' && tfn(r));
+          for (const tname of _TENNIS_TIER_LABELS) {
+            const list = byConf[c].filter(r => r.sport === 'tennis' && _tennisTierLabel(r.event_name) === tname);
             if (list.length < minN) continue;
             result.by_confidence_tier_tennis[`${c}|${tname}`] = _stats(list);
           }
@@ -17685,13 +17677,6 @@ setInterval(load, 60000);
           avg_ev_pct: +avgEv.toFixed(1),
         };
       }
-      // Helpers tennis tier/format — DUPLICADOS de tips-by-confidence + calib v3 (P4: 3+ cópias,
-      // candidato a lib/tennis-tier.js; mantido local p/ consistência com o resto do arquivo).
-      function _isTier1Tennis(ev) {
-        const s = String(ev || '').toLowerCase();
-        return /grand slam|wimbledon|us open|french open|roland garros|australian open|atp finals|wta finals|masters 1000|atp 1000|wta 1000|indian wells|miami open|monte.?carlo|madrid open|italian open|rome open|cincinnati|shanghai/.test(s);
-      }
-      function _isChallenger(ev) { return /challenger|itf|college/i.test(String(ev || '')); }
       function _classifyFormat(r) {
         if (r.sport !== 'tennis') return 'na';
         const lg = String(r.event_name || '');
@@ -17707,10 +17692,7 @@ setInterval(load, 60000);
         if (mt.includes('TOTAL')) { if (/under/i.test(tp)) return 'under'; if (/over/i.test(tp)) return 'over'; return null; }
         return null;
       }
-      function _tier(r) {
-        if (_isChallenger(r.event_name)) return 'tier3_challenger_itf';
-        return _isTier1Tennis(r.event_name) ? 'tier1_slam_masters' : 'tier2_atp_wta_main';
-      }
+      const _tier = r => _tennisTierLabel(r.event_name);
 
       for (const r of rows) { r._fmt = _classifyFormat(r); r._dir = _dir(r); }
       const tennisRows = rows.filter(r => r._fmt === 'bo3' || r._fmt === 'bo5');
@@ -17729,7 +17711,7 @@ setInterval(load, 60000);
           const list = fr.filter(r => _norm(r.confidence) === c);
           if (list.length >= minN) result.by_format_confidence[`${f}|${c}`] = _stats(list);
         }
-        for (const t of ['tier1_slam_masters','tier2_atp_wta_main','tier3_challenger_itf']) {
+        for (const t of _TENNIS_TIER_LABELS) {
           const list = fr.filter(r => _tier(r) === t);
           if (list.length >= minN) result.by_format_tier_tennis[`${f}|${t}`] = _stats(list);
         }
