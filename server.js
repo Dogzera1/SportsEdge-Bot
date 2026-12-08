@@ -4993,8 +4993,10 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
             AND ((lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?))
               OR (lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?)))
             AND resolved_at BETWEEN datetime(?, ?) AND datetime(?, '+6 days')
-          ORDER BY resolved_at DESC LIMIT 1
+          ORDER BY resolved_at ${game === 'football' ? 'ASC' : 'DESC'} LIMIT 1
         `).get(game, t1, t2, t2, t1, _sentRef, _lowerOff, _sentRef);
+        // Football window is forward-only, so ASC = the game closest to sent_at; DESC
+        // took a later fixture of the pair (cup tie / second leg) within 6 days.
       }
 
       // Tentativa 3 (football): match normalizado + alias. Mesmo fix de
@@ -5009,6 +5011,7 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
             SELECT * FROM match_results
             WHERE game = 'football'
               AND resolved_at BETWEEN datetime(?, '-30 minutes') AND datetime(?, '+6 days')
+            ORDER BY resolved_at ASC
           `).all(sentRef, sentRef);
           const variants = (n) => {
             const norm = _norm(n);
@@ -10050,7 +10053,7 @@ setInterval(load, 10000);
                 AND ((lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?))
                   OR (lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?)))
                 AND resolved_at BETWEEN datetime(?, '-30 minutes') AND datetime(?, '+6 days')
-              ORDER BY resolved_at DESC LIMIT 1`)
+              ORDER BY ABS(julianday(resolved_at) - julianday(?)) ASC LIMIT 1`)
           : db.prepare(`
               SELECT * FROM match_results
               WHERE game = 'football'
@@ -10058,8 +10061,10 @@ setInterval(load, 10000);
                   OR (lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?)))
               ORDER BY resolved_at DESC LIMIT 1`);
 
+        // Closest game to sentAt, not the latest in the window: DESC picked a
+        // later fixture of the same pair (cup tie / second leg) within 6 days.
         row = sentAt
-          ? stmt.get(t1Like, t2Like, t2Like, t1Like, sentAt, sentAt)
+          ? stmt.get(t1Like, t2Like, t2Like, t1Like, sentAt, sentAt, sentAt)
           : stmt.get(t1Like, t2Like, t2Like, t1Like);
       }
 
@@ -10075,7 +10080,8 @@ setInterval(load, 10000);
             SELECT * FROM match_results
             WHERE game = 'football'
               AND resolved_at BETWEEN datetime(?, '-30 minutes') AND datetime(?, '+6 days')
-          `).all(sentAt, sentAt);
+            ORDER BY ABS(julianday(resolved_at) - julianday(?)) ASC
+          `).all(sentAt, sentAt, sentAt);
           const variants = (n) => {
             const norm = _norm(n);
             const alias = _TEAM_ALIASES[norm];
@@ -29897,9 +29903,12 @@ load();
         // Extensão 2026-04-28: void também em market_tips_shadow stuck. Critério
         // mesmo (sport, criação > cutoff, result IS NULL). Antes só cobria tabela
         // tips regular — MT shadow ficava acumulando pendings para sempre.
+        // Cutoff anchored on match_start_at (mig 115) when known: by created_at a
+        // tip emitted days ahead (Slam draw, football 7d) was voided before kickoff.
         const mtR = db.prepare(
           `UPDATE market_tips_shadow SET result = 'void', settled_at = datetime('now'), profit_units = 0
-           WHERE sport = ? AND result IS NULL AND created_at < datetime('now', ?)`
+           WHERE sport = ? AND result IS NULL
+             AND COALESCE(datetime(match_start_at), created_at) < datetime('now', ?)`
         ).run(sport, cutoffExpr);
         const idsLog = (realIds.length || shadowIds.length)
           ? ` real_ids=[${realIds.join(',')}] shadow_ids=[${shadowIds.join(',')}]`

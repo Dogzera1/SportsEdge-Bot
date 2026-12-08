@@ -26982,6 +26982,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       mma: parseInt(process.env.VOID_STUCK_H_MMA || '72', 10),
       football: parseInt(process.env.VOID_STUCK_H_FOOTBALL || '192', 10),
       tabletennis: parseInt(process.env.VOID_STUCK_H_TABLETENNIS || '24', 10),
+      // Basket was missing: a postponed game stayed pending forever. 48h after the
+      // game (match_end_at / MT match_start_at) covers NBA next-day reschedules.
+      basket: parseInt(process.env.VOID_STUCK_H_BASKET || '48', 10),
     };
     const adminKey = process.env.ADMIN_KEY || '';
     const results = [];
