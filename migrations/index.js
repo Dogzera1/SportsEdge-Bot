@@ -3590,6 +3590,42 @@ const migrations = [
       }
     },
   },
+  {
+    id: '133_fix_generic_tip_participant',
+    up(db) {
+      // The football AI path recorded the model's label ("Casa"/"Fora") as
+      // tip_participant; settle name-matches it against the winner, so it could
+      // only ever be a loss. Rewrite it to the team name using the recorded pick
+      // (tip_context_json.pick_side, else market_type 1X2_H/1X2_A, else the label
+      // itself). Data-only and idempotent: result/profit are NOT touched and
+      // nothing is settled. Draw labels ("Empate") are the 1X2_D convention, kept.
+      const rows = db.prepare(`
+        SELECT id, market_type, tip_participant, participant1, participant2,
+               CASE WHEN json_valid(tip_context_json)
+                    THEN json_extract(tip_context_json, '$.pick_side') END AS pick_side
+        FROM tips
+        WHERE lower(trim(tip_participant)) IN ('casa', 'fora', 'home', 'away', 'mandante', 'visitante')
+      `).all();
+      const upd = db.prepare('UPDATE tips SET tip_participant = ? WHERE id = ? AND tip_participant = ?');
+      const HOME = new Set(['h', 't1', 'team1', 'home']);
+      const AWAY = new Set(['a', 't2', 'team2', 'away']);
+      let fixed = 0;
+      for (const r of rows) {
+        const label = String(r.tip_participant).trim().toLowerCase();
+        const pick = String(r.pick_side || '').toLowerCase();
+        const mkt = String(r.market_type || '').toUpperCase();
+        const isHome = HOME.has(pick) || (!pick && (mkt === '1X2_H'
+          || (mkt !== '1X2_A' && ['casa', 'home', 'mandante'].includes(label))));
+        const isAway = AWAY.has(pick) || (!pick && (mkt === '1X2_A'
+          || (mkt !== '1X2_H' && ['fora', 'away', 'visitante'].includes(label))));
+        if (isHome === isAway) continue; // no usable pick
+        const name = isHome ? r.participant1 : r.participant2;
+        if (!name) continue;
+        fixed += upd.run(name, r.id, r.tip_participant).changes;
+      }
+      if (rows.length) console.log(`[mig 133] tip_participant generic label → team name: ${fixed}/${rows.length}`);
+    },
+  },
 ];
 
 function applyMigrations(db) {

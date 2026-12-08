@@ -22073,7 +22073,12 @@ Máximo 200 palavras.`;
         }
 
         const tipMarket = tipMatchEff[1].toUpperCase();
-        const tipTeam   = tipMatchEff[2].trim();
+        // 1X2_H/1X2_A: the pick IS the home/away team. The AI writes its own label
+        // ("Casa"/"Fora", or a variant spelling) in the selection field; recording
+        // that as tip_participant made settle's name-match an automatic loss.
+        const tipTeam   = tipMarket === '1X2_H' ? match.team1
+          : tipMarket === '1X2_A' ? match.team2
+          : tipMatchEff[2].trim();
         let   tipOdd    = parseFloat(tipMatchEff[3]);
         let   tipEV     = parseFloat(tipMatchEff[4]);
         const tipStake  = tipMatchEff[5];
