@@ -3884,6 +3884,7 @@ async function getPinnacleCsMatches() {
       if (/\d+,\s*\w+\s+\d+/.test(p1) || /\d+,\s*\w+\s+\d+/.test(p2)) return false;
       return true;
     });
+    const _fetchedAt = Date.now(); // soft-vs-sharp exige idade da âncora sharp
     const matches = rows.map(r => ({
       id: `pin_cs_${r.id}`,
       team1: r.team1,
@@ -3891,7 +3892,7 @@ async function getPinnacleCsMatches() {
       league: r.league,
       status: r.status === 'live' ? 'live' : 'upcoming',
       time: r.startTime,
-      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle' }
+      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt }
     }));
     _csPinnacleCache = { data: matches, ts: Date.now() };
     log('INFO', 'ODDS', `Pinnacle CS2: ${matches.length} partidas cacheadas`);
@@ -7550,7 +7551,7 @@ const server = http.createServer(async (req, res) => {
         primary._alternative = { t1: altCandidate.t1, t2: altCandidate.t2, bookmaker: altCandidate.bookmaker };
       }
       if (filteredCandidates.length > 1) {
-        primary._allOdds = filteredCandidates.map(c => ({ t1: c.t1, t2: c.t2, bookmaker: c.bookmaker }));
+        primary._allOdds = filteredCandidates.map(c => ({ t1: c.t1, t2: c.t2, bookmaker: c.bookmaker, _fetchedAt: c._fetchedAt }));
         log('INFO', 'ODDS', `Dota ${t1} vs ${t2} → primary=${primary.bookmaker} (${filteredCandidates.map(c => `${c.bookmaker}:${c.t1}/${c.t2}`).join(' | ')})`);
       }
       sendJson(res, primary);
@@ -7650,14 +7651,14 @@ const server = http.createServer(async (req, res) => {
             const mapMl = await pinnacle.getMatchupMoneylineByPeriod(pinMatchupId, mapNumber).catch(() => null);
             if (mapMl?.oddsHome && mapMl?.oddsAway) {
               const [th, ta] = pinEntry._swap ? [mapMl.oddsAway, mapMl.oddsHome] : [mapMl.oddsHome, mapMl.oddsAway];
-              return { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', mapMarket: true, mapRequested: mapNumber };
+              return { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', mapMarket: true, mapRequested: mapNumber, _fetchedAt: Date.now() };
             }
           }
           if (!mapNumber) {
             const seriesMl = await pinnacle.getMatchupMoneylineByPeriod(pinMatchupId, 0).catch(() => null);
             if (seriesMl?.oddsHome && seriesMl?.oddsAway) {
               const [th, ta] = pinEntry._swap ? [seriesMl.oddsAway, seriesMl.oddsHome] : [seriesMl.oddsHome, seriesMl.oddsAway];
-              return { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', seriesOnly: true };
+              return { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', seriesOnly: true, _fetchedAt: Date.now() };
             }
             // Cache fallback
             if (pinEntry.t1 && pinEntry.t2) {
@@ -7692,7 +7693,7 @@ const server = http.createServer(async (req, res) => {
         primary._alternative = { t1: sxCandidate.t1, t2: sxCandidate.t2, bookmaker: sxCandidate.bookmaker };
       }
       if (filteredCandidates.length > 1) {
-        primary._allOdds = filteredCandidates.map(c => ({ t1: c.t1, t2: c.t2, bookmaker: c.bookmaker }));
+        primary._allOdds = filteredCandidates.map(c => ({ t1: c.t1, t2: c.t2, bookmaker: c.bookmaker, _fetchedAt: c._fetchedAt }));
         log('INFO', 'ODDS', `LoL ${t1} vs ${t2} → primary=${primary.bookmaker} (${filteredCandidates.map(c => `${c.bookmaker}:${c.t1}/${c.t2}`).join(' | ')})`);
       }
       sendJson(res, primary);
