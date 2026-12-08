@@ -22165,7 +22165,12 @@ Máximo 200 palavras.`;
         }
 
         const tipMarket = tipMatchEff[1].toUpperCase();
-        const tipTeam   = tipMatchEff[2].trim();
+        // 1X2_H/1X2_A: the pick IS the home/away team. The AI writes its own label
+        // ("Casa"/"Fora", or a variant spelling) in the selection field; recording
+        // that as tip_participant made settle's name-match an automatic loss.
+        const tipTeam   = tipMarket === '1X2_H' ? match.team1
+          : tipMarket === '1X2_A' ? match.team2
+          : tipMatchEff[2].trim();
         let   tipOdd    = parseFloat(tipMatchEff[3]);
         let   tipEV     = parseFloat(tipMatchEff[4]);
         const tipStake  = tipMatchEff[5];
@@ -27069,6 +27074,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       mma: parseInt(process.env.VOID_STUCK_H_MMA || '72', 10),
       football: parseInt(process.env.VOID_STUCK_H_FOOTBALL || '192', 10),
       tabletennis: parseInt(process.env.VOID_STUCK_H_TABLETENNIS || '24', 10),
+      // Basket was missing: a postponed game stayed pending forever. 48h after the
+      // game (match_end_at / MT match_start_at) covers NBA next-day reschedules.
+      basket: parseInt(process.env.VOID_STUCK_H_BASKET || '48', 10),
     };
     const adminKey = process.env.ADMIN_KEY || '';
     const results = [];
@@ -31422,19 +31430,9 @@ async function checkCLV(caches = {}) {
         else regime = 'out'; // muito passado ou muito distante
 
         if (regime === 'out') {
-          // 2026-05-01: throttle log + terminal write quando too_late >120min.
-          // Antes: Calvin Hemery vs Mmoh logava too_late_164→166→178min em ciclos
-          // consecutivos sem dropar — overhead + ruído. Agora 1 log/h por tip e
-          // após 2h passou-do-match marca close_odds=open (clv_pct=0) via
-          // /admin/set-tip-clv pra que tip.clv_odds != null no próximo ciclo,
-          // caindo no early-skip logic na linha abaixo.
-          if (timeToMatch !== null && timeToMatch < -120 * 60 * 1000 && !tip.clv_odds && tip.id) {
-            try {
-              await serverPost('/admin/set-tip-clv', {
-                tip_id: tip.id, clv_odds: tip.odds, terminal: true,
-              }).catch(() => null);
-            } catch (_) {}
-          }
+          // Throttled log (1/h per tip). A missed close stays NULL: the former
+          // "terminal" write of clv_odds = open odds (clv_pct = 0) 2h after the
+          // match fabricated CLV for real tips.
           if (sport === 'tennis' || sport === 'football') {
             const reason = timeToMatch < 0 ? `too_late_${Math.round(-timeToMatch/60000)}min` : `too_early_${Math.round(timeToMatch/3600000)}h`;
             global._clvSkipLogged = global._clvSkipLogged || new Map();

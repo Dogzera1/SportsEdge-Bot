@@ -5013,8 +5013,10 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
             AND ((lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?))
               OR (lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?)))
             AND resolved_at BETWEEN datetime(?, ?) AND datetime(?, '+6 days')
-          ORDER BY resolved_at DESC LIMIT 1
+          ORDER BY resolved_at ${game === 'football' ? 'ASC' : 'DESC'} LIMIT 1
         `).get(game, t1, t2, t2, t1, _sentRef, _lowerOff, _sentRef);
+        // Football window is forward-only, so ASC = the game closest to sent_at; DESC
+        // took a later fixture of the pair (cup tie / second leg) within 6 days.
       }
 
       // Tentativa 3 (football): match normalizado + alias. Mesmo fix de
@@ -5029,6 +5031,7 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
             SELECT * FROM match_results
             WHERE game = 'football'
               AND resolved_at BETWEEN datetime(?, '-30 minutes') AND datetime(?, '+6 days')
+            ORDER BY resolved_at ASC
           `).all(sentRef, sentRef);
           const variants = (n) => {
             const norm = _norm(n);
@@ -10068,7 +10071,7 @@ setInterval(load, 10000);
                 AND ((lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?))
                   OR (lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?)))
                 AND resolved_at BETWEEN datetime(?, '-30 minutes') AND datetime(?, '+6 days')
-              ORDER BY resolved_at DESC LIMIT 1`)
+              ORDER BY ABS(julianday(resolved_at) - julianday(?)) ASC LIMIT 1`)
           : db.prepare(`
               SELECT * FROM match_results
               WHERE game = 'football'
@@ -10076,8 +10079,10 @@ setInterval(load, 10000);
                   OR (lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?)))
               ORDER BY resolved_at DESC LIMIT 1`);
 
+        // Closest game to sentAt, not the latest in the window: DESC picked a
+        // later fixture of the same pair (cup tie / second leg) within 6 days.
         row = sentAt
-          ? stmt.get(t1Like, t2Like, t2Like, t1Like, sentAt, sentAt)
+          ? stmt.get(t1Like, t2Like, t2Like, t1Like, sentAt, sentAt, sentAt)
           : stmt.get(t1Like, t2Like, t2Like, t1Like);
       }
 
@@ -10093,7 +10098,8 @@ setInterval(load, 10000);
             SELECT * FROM match_results
             WHERE game = 'football'
               AND resolved_at BETWEEN datetime(?, '-30 minutes') AND datetime(?, '+6 days')
-          `).all(sentAt, sentAt);
+            ORDER BY ABS(julianday(resolved_at) - julianday(?)) ASC
+          `).all(sentAt, sentAt, sentAt);
           const variants = (n) => {
             const norm = _norm(n);
             const alias = _TEAM_ALIASES[norm];
@@ -11990,7 +11996,8 @@ setInterval(load, 10000);
       const winner = best.winner;
       const score = best.final_score || '';
       const _walkoverRe = /\b(ret|retir|w\.?o\.?|walkover|abandoned|cancell?ed|no\s*contest|w\/o|wd\b|withdrew|disqualif|\bdq\b|\bnc\b|overturned|forfeit|forfeited)\b/i;
-      const isWalkover = score && _walkoverRe.test(score);
+      const isWalkover = score && (_walkoverRe.test(score)
+        || require('./lib/market-tips-shadow').tennisMatchNotCompleted(score));
       const nameMatched = tennisSinglePlayerNameMatch(tip.tip_participant, winner);
       const result = isWalkover ? 'void' : (nameMatched ? 'win' : 'loss');
       const settleResult = db.transaction(() => {
@@ -19834,8 +19841,10 @@ load();
           }
           if (!matches.length) { summary.skipped++; continue; }
           const m = matches[0];
-          // Walkover detection
-          const isWalkover = _walkoverRe.test(String(m.final_score || ''));
+          // Walkover detection (+ tennis structurally incomplete score, e.g. "6-2 3-1"
+          // with no RET token: void every market, same rule as the token).
+          const isWalkover = _walkoverRe.test(String(m.final_score || ''))
+            || (t.sport === 'tennis' && require('./lib/market-tips-shadow').tennisMatchNotCompleted(m.final_score));
 
           if (isWalkover) {
             result = 'void';
@@ -19852,11 +19861,13 @@ load();
             const isDraw = (mt === '1X2_D' || mt === 'DRAW');
             const isBtts = (mt === 'BTTS_YES' || mt === 'BTTS_NO');
             let isWin = false;
+            let isPush = false;
             if (isOu) {
               const sm = String(m.final_score || '').match(/^\s*(\d+)\s*-\s*(\d+)\s*$/);
               if (!sm) { summary.skipped++; continue; }
               const total = (parseInt(sm[1], 10) || 0) + (parseInt(sm[2], 10) || 0);
               const line = parseFloat(ouMatch[2]);
+              isPush = total === line; // whole-number line: both sides used to lose
               isWin = ouMatch[1] === 'OVER' ? total > line : total < line;
             } else if (isDraw) {
               const winnerN = _norm(m.winner);
@@ -19877,8 +19888,8 @@ load();
               if (!tipN || !winnerN) { summary.skipped++; continue; }
               isWin = winnerN === tipN || winnerN.includes(tipN) || tipN.includes(winnerN);
             }
-            result = isWin ? 'win' : 'loss';
-            profitR = isWin ? +(stakeR * (odds - 1)).toFixed(2) : -stakeR;
+            result = isPush ? 'void' : (isWin ? 'win' : 'loss');
+            profitR = isPush ? 0 : (isWin ? +(stakeR * (odds - 1)).toFixed(2) : -stakeR);
             summary.settled++;
           } else if (isTennisHg || isTennisTg) {
             // Tennis MT: parse score "6-4 7-5" → totalGames + per-side games.
@@ -19899,7 +19910,9 @@ load();
               // Sintoma: Cobolli vs Zverev "6-1 6-4" (Zverev won), tip "Zverev -2.5"
               // settled loss porque t1Games=12 (Zverev positional) era atribuído a
               // Cobolli (participant1). Fix: alinhar via winnerIsT1.
-              const posT1Won = t1Games > t2Games;
+              // Positional winner = more SETS, not more games ("7-6 3-6 7-6").
+              if (parsed.t1Sets === parsed.t2Sets) { summary.skipped++; continue; }
+              const posT1Won = parsed.t1Sets > parsed.t2Sets;
               if (posT1Won !== winnerIsT1) {
                 [t1Games, t2Games] = [t2Games, t1Games];
               }
@@ -19911,9 +19924,10 @@ load();
                 if (!lineMatch) { summary.skipped++; continue; }
                 const side = lineMatch[1];
                 const line = parseFloat(lineMatch[2]);
+                const isPush = totalGames === line; // whole-number line push
                 const isWin = side === 'OVER' ? totalGames > line : totalGames < line;
-                result = isWin ? 'win' : 'loss';
-                profitR = isWin ? +(stakeR * (odds - 1)).toFixed(2) : -stakeR;
+                result = isPush ? 'void' : (isWin ? 'win' : 'loss');
+                profitR = isPush ? 0 : (isWin ? +(stakeR * (odds - 1)).toFixed(2) : -stakeR);
                 summary.settled++;
               } else {
                 // HG: tip_participant: "Player Name +3.5" or "-3.5"
@@ -27835,7 +27849,7 @@ load();
         }
         if (!mr) { results.skipped++; continue; }
         // Walkover
-        if (/\b(walkover|w\/o|retired|retirement|abandoned|cancelled|canceled|disqualifi|ret\b)\b/i.test(String(mr.final_score || ''))) {
+        if (require('./lib/market-tips-shadow').tennisMatchNotCompleted(mr.final_score)) {
           if (apply) {
             db.prepare(`UPDATE tips SET result='void', settled_at=datetime('now'), profit_reais=0 WHERE id=?`).run(t.id);
             results.voided++;
@@ -27849,7 +27863,8 @@ load();
         let gT1 = parsed.sets.reduce((s,st)=>s+st.t1,0), gT2 = parsed.sets.reduce((s,st)=>s+st.t2,0);
         // Winner-frame swap (mesma lógica do fix)
         const winnerIsT1 = _norm(mr.winner) === _norm(t.participant1) || _norm(mr.winner).includes(_norm(t.participant1));
-        const posT1Won = gT1 > gT2;
+        if (parsed.t1Sets === parsed.t2Sets) { results.skipped++; continue; }
+        const posT1Won = parsed.t1Sets > parsed.t2Sets; // sets, not games ("7-6 3-6 7-6")
         if (posT1Won !== winnerIsT1) { [gT1, gT2] = [gT2, gT1]; }
         // Parse line do match_id (lnPx.x ou lnNx.x ou ln0), fallback model_label / tip_participant.
         // 2026-05-07 (audit P2): regex aceita N|P opcional pra cobrir ln=0 (bare zero
@@ -29905,9 +29920,12 @@ load();
         // Extensão 2026-04-28: void também em market_tips_shadow stuck. Critério
         // mesmo (sport, criação > cutoff, result IS NULL). Antes só cobria tabela
         // tips regular — MT shadow ficava acumulando pendings para sempre.
+        // Cutoff anchored on match_start_at (mig 115) when known: by created_at a
+        // tip emitted days ahead (Slam draw, football 7d) was voided before kickoff.
         const mtR = db.prepare(
           `UPDATE market_tips_shadow SET result = 'void', settled_at = datetime('now'), profit_units = 0
-           WHERE sport = ? AND result IS NULL AND created_at < datetime('now', ?)`
+           WHERE sport = ? AND result IS NULL
+             AND COALESCE(datetime(match_start_at), created_at) < datetime('now', ?)`
         ).run(sport, cutoffExpr);
         const idsLog = (realIds.length || shadowIds.length)
           ? ` real_ids=[${realIds.join(',')}] shadow_ids=[${shadowIds.join(',')}]`
@@ -36020,7 +36038,10 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
         // tip do perdedor virava loss fantasma.
         const _scoreStr = String(score || '').trim();
         const _walkoverRe = /\b(ret|retir|w\.?o\.?|walkover|abandoned|cancell?ed|no\s*contest|w\/o|wd\b|withdrew|disqualif|\bdq\b|\bnc\b|overturned|forfeit|forfeited)\b/i;
-        const _isWalkover = _scoreStr && _walkoverRe.test(_scoreStr);
+        // Tennis: a structurally incomplete set-by-set score ("6-2 3-1", no RET token)
+        // is a retirement too. Set-count strings ("2-1 completed") parse to null → false.
+        const _isWalkover = _scoreStr && (_walkoverRe.test(_scoreStr)
+          || (sport === 'tennis' && require('./lib/market-tips-shadow').tennisMatchNotCompleted(_scoreStr)));
         // HARD GUARD: MT-promoted tips (match_id LIKE '%::mt::%' OR market_type non-ML)
         // jamais passam pelo /settle name-match — esse endpoint só sabe casar winner
         // com tip_participant, o que falha pra HANDICAP/TOTAL/TIEBREAK e marca loss
@@ -36038,7 +36059,6 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
         }
         // Usa transaction para garantir atomicidade: SELECT + UPDATE acontecem juntos,
         // evitando que dois ciclos de settlement processem o mesmo tip simultaneamente.
-        const tipsNeedingClv = [];
         const settleResult = db.transaction(() => {
           // 2026-05-03: removido filtro is_shadow=0. Confundia sport-level shadow
           // mode (VALORANT_SHADOW/CS_SHADOW — tips ML normais sem DM) com MT-shadow
@@ -36231,14 +36251,6 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
                 _isWalkover ? 'walkover_void' : (mapVoidReason || `name_match_${matchMethod}`),
                 '/settle');
             } catch (_) { /* audit non-blocking */ }
-            // CLV: gravar odds de fecho se ainda não tiver (captura retroativa)
-            if (!tip.clv_odds && tip.odds) {
-              tipsNeedingClv.push({
-                id: tip.id, matchId: tip.match_id, sport, odds: tip.odds,
-                p1: tip.participant1, p2: tip.participant2,
-                tipParticipant: tip.tip_participant,
-              });
-            }
             // 2026-05-03: shadow tips (is_shadow=1) acumulam result+profit_reais
             // pra ROI/CLV tracking, mas NÃO afetam bankroll (shadow = track-only).
             // Antes do fix, shadow tips ficavam pending eternamente e bankroll
@@ -36279,97 +36291,6 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
         }
         _emitSettleMetric('ok', sport, settled);
         sendJson(res, { ok: true, settled, bancaDelta: parseFloat(bancaDelta.toFixed(2)) });
-
-        // CLV retroativo: busca odds de fecho para tips que não tinham clv_odds
-        // Executa fora da transaction, sem bloquear a resposta
-        if (tipsNeedingClv.length > 0) {
-          setImmediate(async () => {
-            for (const t of tipsNeedingClv) {
-              try {
-                // Tenta buscar odds atuais para os mesmos times (serão as closing odds ou próximas disso)
-                const game = t.sport === 'esports' ? 'lol' : (t.sport === 'dota2' ? 'dota2' : t.sport);
-                const oddsUrl = `/odds?team1=${encodeURIComponent(t.p1 || '')}&team2=${encodeURIComponent(t.p2 || '')}&game=${game}`;
-                const currentOdds = await new Promise((resolve) => {
-                  const req = http.get({ hostname: '127.0.0.1', port: PORT, path: oddsUrl, timeout: 8000 }, (res) => {
-                    let d = ''; res.on('data', c => d += c);
-                    res.on('end', () => { try { resolve(JSON.parse(d)); } catch(_) { resolve(null); } });
-                  });
-                  req.on('error', () => resolve(null));
-                  req.end();
-                }).catch(() => null);
-
-                // Skip cache-fallback responses — Pinnacle removeu o match mas oddsCache
-                // ainda tem valor antigo (frequentemente == open). Audit 2026-05-01 mostrou
-                // 6/6 tips LPL com clv_odds=open_odds via este path — clv falsificado
-                // sugeria avgCLV=0% mesmo com modelo errado, mascarando leak.
-                if (currentOdds?.fallback === 'pinnacle-cache') {
-                  log('DEBUG', 'CLV', `${t.sport} ${t.p1} vs ${t.p2}: skip retroactive (pinnacle-cache fallback, not real close)`);
-                  continue;
-                }
-                if (currentOdds?.t1 && currentOdds?.t2) {
-                  // CLV = odds de fecho do time APOSTADO. Determina via tip_participant match p1 ou p2.
-                  // Usa mesmo matcher do settlement (nameMatches com aliases pra LoL,
-                  // tennisSinglePlayerNameMatch pra tennis) pra evitar false negatives tipo
-                  // "RNG" vs "Royal Never Give Up" ou "Djokovic" vs "Novak Djokovic".
-                  let isT1 = null;
-                  if (t.sport === 'tennis') {
-                    const m1 = tennisSinglePlayerNameMatch(t.tipParticipant || '', t.p1 || '');
-                    const m2 = tennisSinglePlayerNameMatch(t.tipParticipant || '', t.p2 || '');
-                    if (m1 && !m2) isT1 = true;
-                    else if (m2 && !m1) isT1 = false;
-                    // 2026-05-06: ambos m1+m2 pode acontecer com sobrenomes idênticos
-                    // (Cerundolo F. vs J.M. Cerundolo). Tentar disambiguar via initial;
-                    // se ainda ambíguo, abortar grava CLV (evita closing odd invertida).
-                    else if (m1 && m2) {
-                      const { tennisAmbiguousSurnameMatch } = require('./lib/tennis-match');
-                      const ambig = tennisAmbiguousSurnameMatch(t.p1 || '', t.p2 || '');
-                      if (ambig) {
-                        log('DEBUG', 'CLV-RETRO', `tennis ${t.tipParticipant}: ambiguous surname p1=${t.p1} p2=${t.p2} — skip CLV`);
-                        continue; // próximo tip do for; NÃO return (mataria loop inteiro)
-                      }
-                      // não ambíguo: fica com primeiro match (defensivo)
-                      isT1 = true;
-                    }
-                  } else {
-                    const aliases = (t.sport === 'esports' || t.sport === 'lol') ? LOL_ALIASES : null;
-                    const r1 = nameMatches(t.tipParticipant || '', t.p1 || '', { aliases });
-                    const r2 = nameMatches(t.tipParticipant || '', t.p2 || '', { aliases });
-                    const m1 = r1?.match && r1.method !== 'substring_weak';
-                    const m2 = r2?.match && r2.method !== 'substring_weak';
-                    if (m1 && !m2) isT1 = true;
-                    else if (m2 && !m1) isT1 = false;
-                    else if (m1 && m2) {
-                      // Ambos casaram (ex: "SK" contido em "SK Gaming" e "SK Telecom") —
-                      // fica com maior score. Empate → skip (evita guess errado).
-                      const s1 = r1.score || 0, s2 = r2.score || 0;
-                      if (s1 > s2) isT1 = true;
-                      else if (s2 > s1) isT1 = false;
-                    }
-                  }
-                  if (isT1 === null) {
-                    // Último fallback: norm+includes (comportamento legado)
-                    const tipN = norm(t.tipParticipant || '');
-                    const p1n = norm(t.p1 || ''), p2n = norm(t.p2 || '');
-                    if (tipN && p1n && (tipN === p1n || tipN.includes(p1n) || p1n.includes(tipN))) isT1 = true;
-                    else if (tipN && p2n && (tipN === p2n || tipN.includes(p2n) || p2n.includes(tipN))) isT1 = false;
-                  }
-                  if (isT1 === null) {
-                    log('DEBUG', 'CLV', `${t.sport}: tipParticipant '${t.tipParticipant}' não bate com p1='${t.p1}' p2='${t.p2}' — skip`);
-                    continue;
-                  }
-                  const closingOdd = parseFloat(isT1 ? currentOdds.t1 : currentOdds.t2);
-                  if (closingOdd > 1) {
-                    // 2026-05-03 FIX: usar id direto (precisa) em vez de match+sport
-                    // que escrevia em ambas tips ML opostas do mesmo match.
-                    stmts.updateTipCLVById.run(closingOdd, t.id);
-                    const clvPct = ((parseFloat(t.odds) / closingOdd - 1) * 100).toFixed(1);
-                    log('INFO', 'CLV', `${t.sport} ${t.p1} vs ${t.p2} (bet ${t.tipParticipant}): closing=${closingOdd} tip=${t.odds} CLV=${clvPct}%`);
-                  }
-                }
-              } catch (_) {}
-            }
-          });
-        }
       } catch(e) {
         try {
           const m = require('./lib/metrics');
