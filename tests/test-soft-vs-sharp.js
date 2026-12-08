@@ -1,59 +1,69 @@
 'use strict';
-// Unit tests for lib/soft-vs-sharp (money-affecting: gates a real tip emit vs a soft book).
+// Unit tests for lib/soft-vs-sharp (money-affecting: picks the soft book/price of a tip).
 // Runner convention: module.exports = function(t) { t.test(name, fn); t.assert(cond,msg) }
 
-const { evaluateSoftVsSharp } = require('../lib/soft-vs-sharp');
+const { pickSoftVsSharp } = require('../lib/soft-vs-sharp');
 
 const NOW = Date.parse('2026-05-30T12:00:00Z');
-const FRESH = new Date(NOW - 5 * 60000).toISOString();   // 5min old → within 15min window
-const STALE = new Date(NOW - 30 * 60000).toISOString();  // 30min old → past window
-const ENV = { SOFT_VS_SHARP_ENABLED: 'true', SOFT_VS_SHARP_MIN_EV: '3', SOFT_VS_SHARP_MAX_AGE_MIN: '15' };
-const evt = (over = {}) => ({ mode: 'pinnacle', superBook: 'betano', superOdd: 2.10, evPct: 6.5, pinImpliedPct: 50.0, side: 't1', matchLabel: 'A vs B', ...over });
+const iso = (minAgo) => new Date(NOW - minAgo * 60000).toISOString();
+const ENV = { SOFT_VS_SHARP_ENABLED: 'true', SOFT_VS_SHARP_BOOKS: 'auge', SOFT_VS_SHARP_MIN_EV: '3', SOFT_VS_SHARP_MAX_AGE_MIN: '15' };
+// Symmetric 2-way Pinnacle 1.95/1.95 → fair 0.5 for either side.
+const PIN = [1.95, 1.95];
+const run = (books, over = {}) => pickSoftVsSharp({ sport: 'tennis', pinOdds: PIN, sideIdx: 0, books, env: ENV, nowMs: NOW, ...over });
 
 module.exports = function (t) {
-  t.test('disabled by default (no env) → disabled', () => {
-    const r = evaluateSoftVsSharp({ superEvt: evt(), capturedAt: FRESH, env: {}, nowMs: NOW });
-    t.assert(r.ok === false && r.reason === 'disabled', JSON.stringify(r));
+  t.test('disabled without SOFT_VS_SHARP_ENABLED', () => {
+    const r = run([{ bookmaker: 'auge', odd: 2.2, _capturedAt: iso(1) }], { env: { SOFT_VS_SHARP_BOOKS: 'auge' } });
+    t.assert(!r.ok && r.reason === 'disabled', JSON.stringify(r));
   });
-  t.test('null event → no_event', () => {
-    const r = evaluateSoftVsSharp({ superEvt: null, capturedAt: FRESH, env: ENV, nowMs: NOW });
-    t.assert(r.ok === false && r.reason === 'no_event', JSON.stringify(r));
+  t.test('no whitelist configured → no_books_configured', () => {
+    const r = run([{ bookmaker: 'auge', odd: 2.2, _capturedAt: iso(1) }], { env: { SOFT_VS_SHARP_ENABLED: 'true' } });
+    t.assert(!r.ok && r.reason === 'no_books_configured', JSON.stringify(r));
   });
-  t.test('crossbook mode → no_sharp_anchor (requires Pinnacle anchor)', () => {
-    const r = evaluateSoftVsSharp({ superEvt: evt({ mode: 'crossbook' }), capturedAt: FRESH, env: ENV, nowMs: NOW });
-    t.assert(r.ok === false && r.reason === 'no_sharp_anchor', JSON.stringify(r));
+  t.test('football needs all 3 sharp legs', () => {
+    const r = run([{ bookmaker: 'auge', odd: 2.2, _capturedAt: iso(1) }], { legs: 3 });
+    t.assert(!r.ok && r.reason === 'incomplete_sharp_market', JSON.stringify(r));
   });
-  t.test('EV below min → ev_below_min', () => {
-    const r = evaluateSoftVsSharp({ superEvt: evt({ evPct: 1.0 }), capturedAt: FRESH, env: ENV, nowMs: NOW });
-    t.assert(r.ok === false && r.reason === 'ev_below_min', JSON.stringify(r));
+  t.test('non-whitelisted book is never picked even with higher EV', () => {
+    const r = run([{ bookmaker: 'Betano', odd: 2.6, _capturedAt: iso(1) }, { bookmaker: 'auge', odd: 2.2, _capturedAt: iso(1) }]);
+    t.assert(r.ok && r.book === 'auge' && r.odd === 2.2, JSON.stringify(r));
   });
-  t.test('odd too high → odd_out_of_range', () => {
-    const r = evaluateSoftVsSharp({ superEvt: evt({ superOdd: 5.5 }), capturedAt: FRESH, env: ENV, nowMs: NOW });
-    t.assert(r.ok === false && r.reason === 'odd_out_of_range', JSON.stringify(r));
+  t.test('modest EV (+5%) emits — no ratio pre-filter', () => {
+    const r = run([{ bookmaker: 'auge', odd: 2.10, _capturedAt: iso(1) }]);
+    t.assert(r.ok && Math.abs(r.evPct - 5) < 1e-6 && Math.abs(r.fairP - 0.5) < 1e-9, JSON.stringify(r));
   });
-  t.test('odd too low → odd_out_of_range', () => {
-    const r = evaluateSoftVsSharp({ superEvt: evt({ superOdd: 1.10 }), capturedAt: FRESH, env: ENV, nowMs: NOW });
-    t.assert(r.ok === false && r.reason === 'odd_out_of_range', JSON.stringify(r));
+  t.test('EV below min → no_eligible_book', () => {
+    const r = run([{ bookmaker: 'auge', odd: 2.04, _capturedAt: iso(1) }]);
+    t.assert(!r.ok && r.reason === 'no_eligible_book' && r.rejected.ev_below_min === 1, JSON.stringify(r));
   });
-  t.test('bad fair prob (pinImpliedPct 0) → bad_fair_prob', () => {
-    const r = evaluateSoftVsSharp({ superEvt: evt({ pinImpliedPct: 0 }), capturedAt: FRESH, env: ENV, nowMs: NOW });
-    t.assert(r.ok === false && r.reason === 'bad_fair_prob', JSON.stringify(r));
+  t.test('per-sport MIN_EV override wins over global', () => {
+    const r = run([{ bookmaker: 'auge', odd: 2.10, _capturedAt: iso(1) }], { env: { ...ENV, SOFT_VS_SHARP_MIN_EV_TENNIS: '8' } });
+    t.assert(!r.ok && r.minEv === 8, JSON.stringify(r));
   });
-  t.test('stale captured_at → stale', () => {
-    const r = evaluateSoftVsSharp({ superEvt: evt(), capturedAt: STALE, env: ENV, nowMs: NOW });
-    t.assert(r.ok === false && r.reason === 'stale', JSON.stringify(r));
+  t.test('missing capture time is rejected (no fail-open)', () => {
+    const r = run([{ bookmaker: 'auge', odd: 2.2 }]);
+    t.assert(!r.ok && r.rejected.no_capture_time === 1, JSON.stringify(r));
   });
-  t.test('unparseable captured_at → captured_at_unparseable (money safety)', () => {
-    const r = evaluateSoftVsSharp({ superEvt: evt(), capturedAt: 'not-a-date', env: ENV, nowMs: NOW });
-    t.assert(r.ok === false && r.reason === 'captured_at_unparseable', JSON.stringify(r));
+  t.test('stale top book does not hide a fresh eligible book', () => {
+    const r = run([{ bookmaker: 'auge-old', odd: 2.6, _capturedAt: iso(60) }, { bookmaker: 'auge', odd: 2.2, _capturedAt: iso(2) }]);
+    t.assert(r.ok && r.book === 'auge' && r.rejected.stale === 1, JSON.stringify(r));
   });
-  t.test('absent captured_at (live source) → emit', () => {
-    const r = evaluateSoftVsSharp({ superEvt: evt(), capturedAt: null, env: ENV, nowMs: NOW });
-    t.assert(r.ok === true && r.reason === 'emit' && Math.abs(r.fairP - 0.5) < 1e-9, JSON.stringify(r));
+  t.test('naive timestamp is UTC (not local time)', () => {
+    const naive = new Date(NOW - 30 * 60000).toISOString().slice(0, 19).replace('T', ' ');
+    const r = run([{ bookmaker: 'auge', odd: 2.2, _capturedAt: naive }]);
+    t.assert(!r.ok && r.rejected.stale === 1, JSON.stringify(r));
   });
-  t.test('fresh + EV ok → emit with fairP/odd/evPct/book', () => {
-    const r = evaluateSoftVsSharp({ superEvt: evt(), capturedAt: FRESH, env: ENV, nowMs: NOW });
-    t.assert(r.ok === true && r.reason === 'emit', JSON.stringify(r));
-    t.assert(Math.abs(r.fairP - 0.5) < 1e-9 && r.odd === 2.10 && r.evPct === 6.5 && r.book === 'betano', JSON.stringify(r));
+  t.test('capture far in the future → clock_skew', () => {
+    const r = run([{ bookmaker: 'auge', odd: 2.2, _capturedAt: iso(-30) }]);
+    t.assert(!r.ok && r.rejected.clock_skew === 1, JSON.stringify(r));
+  });
+  t.test('odd outside 1.20-5.00 rejected', () => {
+    const r = run([{ bookmaker: 'auge', odd: 5.5, _capturedAt: iso(1) }]);
+    t.assert(!r.ok && r.rejected.odd_out_of_range === 1, JSON.stringify(r));
+  });
+  t.test('3-way football fair uses devig of all legs', () => {
+    const r = pickSoftVsSharp({ sport: 'football', pinOdds: [2.9, 3.05, 2.56], sideIdx: 1, legs: 3,
+      books: [{ bookmaker: 'auge', odd: 3.6, _capturedAt: NOW - 60000 }], env: ENV, nowMs: NOW });
+    t.assert(r.ok && r.fairP > 0.29 && r.fairP < 0.33, JSON.stringify(r));
   });
 };

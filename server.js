@@ -2043,6 +2043,7 @@ async function fetchLoLOddsFromPinnacle() {
         startTime: r.startTime,
         isLive,           // flag explícito para roteamento live vs upcoming
         source: 'pinnacle',
+        _fetchedAt: Date.now(), // lets bot isOddsFresh reject the cache fallback once it ages
       };
       _markOddsCacheWrite(key);
       cached++;
@@ -3790,7 +3791,8 @@ async function getPinnacleFootballMatches() {
     // 2026-05-15: explicit diagnostic — audit log mostrou "0 partidas" 50× sem
     // distinção entre "Pinnacle Guest sem soccer" vs "filter rejeita tudo".
     // Quebrar fetchSportMatchOdds em 2 etapas pra log raw + filtered counts.
-    const allMatchups = await pinnacle.listSportMatchups(29);
+    const allMatchups = await pinnacle.listSportMatchupsByLeague(29,
+      name => FOOTBALL_PINNACLE_LEAGUE_PATTERNS.some(rx => rx.test(name)));
     const filterFn = (m) => {
       const name = String(m?.league?.name || '');
       if (!FOOTBALL_PINNACLE_LEAGUE_PATTERNS.some(rx => rx.test(name))) return false;
@@ -3813,7 +3815,11 @@ async function getPinnacleFootballMatches() {
       sport_key: 'soccer',
       status: r.status === 'live' ? 'live' : 'upcoming',
       time: r.startTime,
-      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt }
+      // h/d/a = 1X2 shape the football scanner + soft-vs-sharp devig require; t1/t2 kept for 2-way readers.
+      odds: {
+        t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt,
+        ...(r.oddsDraw ? { h: String(r.oddsT1), d: String(r.oddsDraw), a: String(r.oddsT2) } : {}),
+      }
     }));
     _footballPinnacleCache = { data: matches, ts: Date.now() };
     // 2026-05-15: log level adaptativo. raw=0 sustained = Pinnacle Guest API
@@ -7637,7 +7643,8 @@ const server = http.createServer(async (req, res) => {
               return {
                 t1: pinEntry._swap ? pinEntry.t2 : pinEntry.t1,
                 t2: pinEntry._swap ? pinEntry.t1 : pinEntry.t2,
-                bookmaker: 'Pinnacle', seriesOnly: true, fallback: 'pinnacle-cache'
+                bookmaker: 'Pinnacle', seriesOnly: true, fallback: 'pinnacle-cache',
+                _fetchedAt: pinEntry._fetchedAt,
               };
             }
           }
@@ -22195,15 +22202,25 @@ load();
   // Casa BR pode propositadamente inflar odd 30-60s pós-tip pra aceitar nossa aposta,
   // depois reverter — book CLV negativo sustentado + win_rate baixo quando reversão
   // ocorreu = padrão de latência artificial. Detect via aggregate per best_book.
-  // GET /admin/clv-by-book?days=30&min_n=10
+  // GET /admin/clv-by-book?days=30&min_n=10[&sport=tennis][&model_label=soft-vs-sharp][&by_bucket=1][&include_shadow=1]
+  // include_shadow=1 é research-only (P2): mede o svs enquanto roda em shadow, nunca alimenta decisão.
   if (p === '/admin/clv-by-book') {
     if (!requireAdmin(req, res)) return;
     try {
       const days = Math.max(1, Math.min(120, parseInt(parsed.query.days || '30', 10) || 30));
       const minN = Math.max(1, parseInt(parsed.query.min_n || '10', 10) || 10);
+      const sportQ = parsed.query.sport ? String(parsed.query.sport).toLowerCase() : null;
+      const modelQ = parsed.query.model_label ? String(parsed.query.model_label) : null;
+      const byBucket = parsed.query.by_bucket === '1';
+      const includeShadow = parsed.query.include_shadow === '1';
+      const bucketExpr = `CASE WHEN odds < 1.6 THEN '1.4-1.6' WHEN odds < 2.0 THEN '1.6-2.0' WHEN odds < 2.5 THEN '2.0-2.5'
+        WHEN odds < 4.0 THEN '2.5-4.0' ELSE '>4.0' END`;
+      const groupCols = `COALESCE(best_book, 'Pinnacle'), sport, UPPER(COALESCE(market_type, 'ML'))${byBucket ? `, ${bucketExpr}` : ''}`;
       const rows = db.prepare(`
         SELECT
           COALESCE(best_book, 'Pinnacle') AS book,
+          sport, UPPER(COALESCE(market_type, 'ML')) AS market,
+          ${byBucket ? `${bucketExpr} AS odd_bucket,` : ''}
           COUNT(*) AS n,
           AVG(clv_pct) AS avg_clv_pct,
           SUM(CASE WHEN result = 'win' THEN 1 ELSE 0 END) AS wins,
@@ -22212,15 +22229,17 @@ load();
           SUM(CASE WHEN clv_pct < -2 THEN 1 ELSE 0 END) AS n_clv_neg,
           AVG(odds) AS avg_odds_open
         FROM tips
-        WHERE COALESCE(is_shadow, 0) = 0
+        WHERE (? = 1 OR COALESCE(is_shadow, 0) = 0)
           AND COALESCE(archived, 0) = 0
           AND clv_pct IS NOT NULL
           AND result IN ('win', 'loss')
           AND sent_at >= datetime('now', '-' || ? || ' days')
-        GROUP BY COALESCE(best_book, 'Pinnacle')
+          AND (? IS NULL OR sport = ?)
+          AND (? IS NULL OR model_label = ?)
+        GROUP BY ${groupCols}
         HAVING n >= ?
         ORDER BY avg_clv_pct ASC
-      `).all(days, minN);
+      `).all(includeShadow ? 1 : 0, days, sportQ, sportQ, modelQ, modelQ, minN);
       // Anotar suspicious: avg_clv_pct < -3% + loss_rate_after_clv_neg > 50% =
       // padrão latência (book inflou pre, reverteu, tip perdeu).
       const enriched = rows.map(r => {
@@ -22230,6 +22249,9 @@ load();
         const suspicious = (r.avg_clv_pct < -3) && (lossAfterNegRate != null && lossAfterNegRate > 55);
         return {
           book: r.book,
+          sport: r.sport,
+          market: r.market,
+          ...(byBucket ? { odd_bucket: r.odd_bucket } : {}),
           n: r.n,
           avg_clv_pct: r.avg_clv_pct != null ? +r.avg_clv_pct.toFixed(2) : null,
           hit_rate_pct: hitRate,
@@ -22244,6 +22266,8 @@ load();
         ok: true,
         days,
         min_n: minN,
+        filters: { sport: sportQ, model_label: modelQ, by_bucket: byBucket },
+        source: includeShadow ? 'real+shadow (research-only, P2: não usar pra decisão)' : 'real',
         n_books: enriched.length,
         suspicious_count: enriched.filter(r => r.suspicious_latency_pattern).length,
         books: enriched,
@@ -39471,8 +39495,11 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
       try {
         const daysRaw = parseInt(parsed.query.days);
         const days = Number.isFinite(daysRaw) ? Math.max(1, Math.min(60, daysRaw)) : 7;
+        const lastSyncBefore = _tennisEspnAnyWindowSyncLastMs;
         const upserted = await syncTennisEspnCompletedRecentSpan(days);
-        sendJson(res, { ok: true, source: 'espn', days_back: days, upserted });
+        // Sync stamps the global throttle clock only when it actually runs.
+        const throttled = _tennisEspnAnyWindowSyncLastMs === lastSyncBefore;
+        sendJson(res, { ok: true, source: 'espn', days_back: days, upserted, throttled });
       } catch (e) {
         sendJson(res, { ok: false, error: e.message }, 500);
       }

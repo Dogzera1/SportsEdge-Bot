@@ -22406,12 +22406,14 @@ Máximo 200 palavras.`;
         // n=98 fb ML; EV 10-20% sweet spot ROI +20.11% gap +2.33pp (calib quase
         // fechado). Whitelist top5 + UCL/UEL + Brasileirão A → projeção n=32
         // ROI +24%. Brasileirão B (n=18 ROI -25%) fora. Default OFF; ativa via
-        // FOOTBALL_ML_PROMOTE_FILTER=true. REQUER FOOTBALL_SHADOW=false (caso
-        // contrário server rota via _autoRouteToShadow + isBucketShadowed).
+        // FOOTBALL_ML_PROMOTE_FILTER=true. Só promove com FOOTBALL_SHADOW=false
+        // (guard abaixo); server auto-shadow continua respeitado via _isShadowDispatch.
         // null = filter inativo (flow normal). true = promove. false = força shadow.
         const _fbMlPromoteFilter = (() => {
           if (!_isFootballMlEquivalent) return null;
           if (!/^(true|1|yes|on)$/i.test(String(process.env.FOOTBALL_ML_PROMOTE_FILTER ?? 'false'))) return null;
+          // Never promote over FOOTBALL_SHADOW=true (server /record-tip doesn't re-apply the env).
+          if (fbConfig?.shadowMode) return null;
           const lg = String(match.league || '');
           // Exclude false-positives no substring match (Russian Premier League etc).
           // Mirror lib/league-rollup.js football exclude.
@@ -22465,7 +22467,7 @@ Máximo 200 palavras.`;
         // em vez de fbConfig.shadowMode (env sport-level). Server pode rotar tip pra
         // shadow via _autoRouteToShadow (ml_disabled, SHADOW_LEAGUES, ml_bucket_blocked)
         // — helper pega rec.autoShadowed que env-check ignorava.
-        if (_fbMlPromoteFilter !== true && _isShadowDispatch(recFb, 'football')) {
+        if (_isShadowDispatch(recFb, 'football')) {
           analyzedFootball.set(key, { ts: now, tipSent: true });
           log('INFO', 'AUTO-FOOTBALL', `[SHADOW] ${tipTeam} @ ${tipOdd} | ${_recordMarketType} | EV:${tipEV}% | ${tipConf} (DB log only)${recFb?.autoShadowed ? ' (auto-shadow)' : ''}${_fbMlPromoteFilter === false ? ' (promote-filter-miss)' : ''}`);
           continue;
@@ -30041,7 +30043,8 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         stake,
         confidence: 'BAIXA', // sharp follower é sinal probabilístico, não modelo
         isLive: !!match.is_live || match.status === 'live',
-        market_type: 'ML',
+        // Football draw must be 1X2_D: settle's ML branch name-matches 'Empate' vs winner 'Draw' → always loss.
+        market_type: side === 'd' ? '1X2_D' : 'ML',
         modelP1: null, modelP2: null,
         modelPPick: fairP,
         modelLabel: 'pinnacle-follower',
@@ -30077,79 +30080,101 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     }
   }
 
-  // Soft-vs-sharp follower (Path 2, 2026-05-30): emite tip REAL quando uma casa SOFT
-  // paga acima da linha SHARP (Pinnacle) de-vigada. Reusa o detectSuperOdd (já devig +
-  // EV=soft×fair−1); lib/soft-vs-sharp aplica o gate de EV estático + freshness re-check
-  // no _capturedAt da entrada soft (gap: o cron nunca checava a idade do preço, e o feed
-  // BR pode ficar dias stale). Default OFF (SOFT_VS_SHARP_ENABLED). Shadow-safe: is_shadow
-  // por isBucketShadowed → só tennis (real) emite real; lol/football vão pra shadow.
-  const _softVsSharpLastEmit = new Map(); // sport|matchKey|side → ts (cooldown 30min)
-  async function _tryEmitSoftVsSharpTip({ sport, match, superEvt, allBooksSide, sideLabel }) {
-    if (!superEvt) return;
-    if (_matchStartedOrLive(match)) return;
-    // Resolve a hora de captura da casa escolhida (BR aggregator carimba _capturedAt; fontes live não).
-    let capturedAt = null;
-    if (Array.isArray(allBooksSide)) {
-      const hit = allBooksSide.find(b => String(b.bookmaker || '') === String(superEvt.superBook || ''));
-      if (hit && hit._capturedAt != null) capturedAt = hit._capturedAt;
+  // Soft-vs-sharp (Path 2; rewrite 2026-12-08): emite tip quando uma casa SOFT da
+  // whitelist (SOFT_VS_SHARP_BOOKS) paga acima da linha SHARP (Pinnacle) de-vigada.
+  // lib/soft-vs-sharp escolhe a melhor casa elegível (whitelist + freshness + EV por
+  // casa). Default OFF (SOFT_VS_SHARP_ENABLED). is_shadow por isBucketShadowed.
+  const _softVsSharpLastEmit = new Map(); // sport|match|side → ts (cooldown 30min)
+  const _softVsSharpAlertAt = new Map();  // alert key → ts (admin DM throttle)
+  function _softVsSharpAlert(key, text) {
+    log('ERROR', 'SOFT-VS-SHARP', text);
+    if (Date.now() - (_softVsSharpAlertAt.get(key) || 0) < 30 * 60 * 1000) return;
+    _softVsSharpAlertAt.set(key, Date.now());
+    const tk = resolveAlertsToken();
+    if (tk) for (const adminId of ADMIN_IDS) sendDM(tk, adminId, `⚠️ *SOFT VS SHARP — erro*\n\n${text}`).catch(() => {});
+  }
+
+  // Soft books lidos direto (betby: auge) — só quando o svs está ligado e a casa está na whitelist.
+  async function _softBookEntries(sport, match) {
+    if (!/^(1|true|yes)$/i.test(String(process.env.SOFT_VS_SHARP_ENABLED || ''))) return [];
+    const wanted = String(process.env.SOFT_VS_SHARP_BOOKS || '').toLowerCase();
+    const { findMatchOdds, BRANDS } = require('./lib/betby-odds');
+    const out = [];
+    for (const brand of Object.keys(BRANDS)) {
+      if (!wanted.includes(brand)) continue;
+      try {
+        const e = await findMatchOdds(brand, sport, match.team1, match.team2, match.time);
+        if (e) out.push(e);
+      } catch (err) {
+        _softVsSharpAlert(`feed:${brand}`, `${brand} odds indisponível: ${err.message}`);
+      }
     }
-    const { evaluateSoftVsSharp } = require('./lib/soft-vs-sharp');
-    const verdict = evaluateSoftVsSharp({ superEvt, capturedAt });
-    if (!verdict.ok) return;
+    return out;
+  }
 
-    const cdKey = `${sport}|${superEvt.matchKey}|${superEvt.side}`;
-    const cooldownMs = 30 * 60 * 1000;
-    if (Date.now() - (_softVsSharpLastEmit.get(cdKey) || 0) < cooldownMs) return;
-    _softVsSharpLastEmit.set(cdKey, Date.now());
-
-    const shadow = isBucketShadowed(sport, match.league) ? 1 : 0;
-    const baseMid = String(match.id || `${match.team1}_${match.team2}_${Date.now()}`).replace(/[^\w-]/g, '_');
-    const matchId = `${baseMid}::softvssharp::${superEvt.side}`;
-    const stake = String(process.env.SOFT_VS_SHARP_STAKE || '1');
-    const _gates = [
-      { gate: 'soft_vs_sharp_ev', passed: true, value: +verdict.evPct.toFixed(2), threshold: parseFloat(process.env.SOFT_VS_SHARP_MIN_EV || '3') },
-      { gate: 'sharp_anchor', passed: true, value: 'pinnacle', threshold: 'devigged Pinnacle fair' },
-      { gate: 'soft_freshness', passed: true, value: capturedAt || 'live', threshold: `<= ${parseFloat(process.env.SOFT_VS_SHARP_MAX_AGE_MIN || '15')}min` },
-      { gate: 'odd_range', passed: true, value: verdict.odd, threshold: '1.20-5.00' },
-      { gate: 'cooldown_clear', passed: true, value: cdKey, threshold: '30min per (sport, match, side)' },
-    ];
+  async function _tryEmitSoftVsSharpTip({ sport, match, side, pinOdds, sideIdx, legs = 2, allBooksSide, sideLabel }) {
     try {
+      if (_matchStartedOrLive(match)) return;
+      const { pickSoftVsSharp } = require('./lib/soft-vs-sharp');
+      const verdict = pickSoftVsSharp({ sport, pinOdds, sideIdx, legs, books: allBooksSide });
+      if (!verdict.ok) return;
+
+      const baseMid = String(match.id || `${match.team1}_${match.team2}_${String(match.time || '').slice(0, 10)}`)
+        .replace(/[^\w-]/g, '_');
+      const cdKey = `${sport}|${baseMid}|${side}`;
+      if (Date.now() - (_softVsSharpLastEmit.get(cdKey) || 0) < 30 * 60 * 1000) return;
+      _softVsSharpLastEmit.set(cdKey, Date.now());
+
+      const pinOdd = Number(pinOdds[sideIdx]);
+      const stake = String(process.env.SOFT_VS_SHARP_STAKE || '1');
       const rec = await serverPost('/record-tip', {
-        matchId, eventName: match.league || sport,
+        matchId: `${baseMid}::softvssharp::${side}`, eventName: match.league || sport,
         p1: match.team1, p2: match.team2,
         tipParticipant: sideLabel,
         odds: String(verdict.odd),
         ev: verdict.evPct.toFixed(2),
         stake,
         confidence: 'BAIXA', // sinal de mispricing soft-vs-sharp, não modelo
-        isLive: !!match.is_live || match.status === 'live',
-        market_type: 'ML',
+        isLive: false,
+        market_type: side === 'd' ? '1X2_D' : 'ML',
         modelP1: null, modelP2: null,
         modelPPick: verdict.fairP,
         modelLabel: 'soft-vs-sharp',
-        isShadow: shadow,
-        tipReason: `Soft vs sharp: ${verdict.book} @ ${verdict.odd} vs Pinnacle fair ${(verdict.fairP * 100).toFixed(1)}% (EV +${verdict.evPct.toFixed(1)}%). Casa soft paga acima da linha sharp de-vigada.`,
-        pickSide: superEvt.side,
-        gates_evaluated: _gates,
+        isShadow: isBucketShadowed(sport, match.league) ? 1 : 0,
+        tipReason: `Soft vs sharp: ${verdict.book} @ ${verdict.odd} (preço de ${verdict.ageMin}min) vs Pinnacle fair `
+          + `${(verdict.fairP * 100).toFixed(1)}% (EV +${verdict.evPct.toFixed(1)}%).`,
+        // best_book/best_odd/pinnacle_odd persistidos via line-shop → CLV/ROI por casa.
+        lineShopOdds: { bookmaker: verdict.book, [side]: verdict.odd, _allOdds: [{ bookmaker: 'Pinnacle', [side]: pinOdd }] },
+        pickSide: side,
+        gates_evaluated: [
+          { gate: 'soft_vs_sharp_ev', passed: true, value: +verdict.evPct.toFixed(2), threshold: verdict.minEv },
+          { gate: 'sharp_anchor', passed: true, value: pinOdd, threshold: `devigged Pinnacle ${legs}-way` },
+          { gate: 'soft_freshness', passed: true, value: verdict.ageMin, threshold: `<= ${verdict.maxAgeMin}min` },
+          { gate: 'book_whitelist', passed: true, value: verdict.book, threshold: process.env.SOFT_VS_SHARP_BOOKS || '' },
+        ],
       }, sport);
-      if (rec?.tipId && !_isShadowDispatch(rec, sport, match.league)) {
-        log('INFO', 'SOFT-VS-SHARP',
-          `${sport} ${match.team1} vs ${match.team2} (${sideLabel}): ${verdict.book} @ ${verdict.odd} EV=${verdict.evPct.toFixed(1)}% [tip#${rec.tipId}]`);
-        if (ADMIN_IDS.size) {
-          const tk = resolveAlertsToken();
-          if (tk) {
-            const msg = `🎯 *SOFT VS SHARP — ${sport.toUpperCase()}*\n\n` +
-              `*${match.team1} vs ${match.team2}* (${sideLabel})\n\n` +
-              `Pinnacle fair: ${(verdict.fairP * 100).toFixed(1)}%\n` +
-              `*Tip*: ${verdict.book} @ ${verdict.odd}\n` +
-              `EV: *+${verdict.evPct.toFixed(1)}%* | Stake: ${stake}u\n\n` +
-              `_Casa soft paga acima da linha sharp de-vigada. Aposte antes do book ajustar._`;
-            for (const adminId of ADMIN_IDS) sendDM(tk, adminId, msg).catch(() => {});
-          }
+      if (!rec?.tipId) {
+        if (!rec?.skipped) {
+          _softVsSharpAlert(`record:${sport}`, `record-tip falhou (${sport} ${match.team1} vs ${match.team2}): `
+            + `${rec?.error || rec?.reason || 'sem resposta'}${rec?.__status ? ` [HTTP ${rec.__status}]` : ''}`);
         }
+        return;
+      }
+      if (_isShadowDispatch(rec, sport, match.league)) return;
+      log('INFO', 'SOFT-VS-SHARP',
+        `${sport} ${match.team1} vs ${match.team2} (${sideLabel}): ${verdict.book} @ ${verdict.odd} EV=${verdict.evPct.toFixed(1)}% [tip#${rec.tipId}]`);
+      const tk = resolveAlertsToken();
+      if (tk) {
+        const msg = `🎯 *SOFT VS SHARP — ${sport.toUpperCase()}*\n\n` +
+          `*${match.team1} vs ${match.team2}* (${sideLabel})\n\n` +
+          `Pinnacle fair: ${(verdict.fairP * 100).toFixed(1)}%\n` +
+          `*Tip*: ${verdict.book} @ ${verdict.odd}\n` +
+          `EV: *+${verdict.evPct.toFixed(1)}%* | Stake: ${stake}u\n\n` +
+          `_Casa soft paga acima da linha sharp de-vigada. Aposte antes do book ajustar._`;
+        for (const adminId of ADMIN_IDS) sendDM(tk, adminId, msg).catch(() => {});
       }
     } catch (e) {
-      log('WARN', 'SOFT-VS-SHARP', `record-tip falhou: ${e.message}`);
+      _softVsSharpAlert(`exc:${sport}`, `${sport} ${match?.team1} vs ${match?.team2}: ${e.message}`);
     }
   }
 
@@ -30185,8 +30210,13 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       try {
         const fb = await fetchJson('/football-matches');
         for (const m of (fb || [])) {
-          const all = m.odds?._allOdds;
-          if (!Array.isArray(all) || all.length < 2) continue;
+          // Pinnacle-only matches carry the anchor in m.odds (no _allOdds); soft books join live.
+          const all = Array.isArray(m.odds?._allOdds) ? m.odds._allOdds.slice() : [];
+          if (m.odds?.d && /pinnacle/i.test(m.odds.bookmaker || '') && !all.some(b => /pinnacle/i.test(b.bookmaker || ''))) {
+            all.push({ bookmaker: 'Pinnacle', h: m.odds.h, d: m.odds.d, a: m.odds.a });
+          }
+          all.push(...await _softBookEntries('football', m));
+          if (all.length < 2) continue;
           const pin = all.find(b => /pinnacle/i.test(b.bookmaker));
           const others = pin ? all.filter(b => !/pinnacle/i.test(b.bookmaker)) : all.slice();
           const crossBookMode = !pin && all.length >= 3;
@@ -30290,9 +30320,10 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
             }
             // Path 2: soft-vs-sharp +EV emit (default off, shadow-safe)
             await _tryEmitSoftVsSharpTip({
-              sport: 'football', match: m, superEvt, allBooksSide,
+              sport: 'football', match: m, side, allBooksSide, legs: 3,
+              pinOdds: pin ? [pin.h, pin.d, pin.a] : null, sideIdx: ['h', 'd', 'a'].indexOf(side),
               sideLabel: side === 'h' ? m.team1 : side === 'a' ? m.team2 : 'Empate',
-            }).catch(() => {});
+            });
             // Stale line: Pinnacle anchor ou cross-book
             const staleArgs = pin
               ? { sport: 'football', team1: m.team1, team2: m.team2, side, pinOdd, brBooks }
@@ -30354,8 +30385,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         for (const m of (lolMatches || []).slice(0, 30)) {
           if (!m.team1 || !m.team2) continue;
           const o = await fetchJson('/odds?team1=' + encodeURIComponent(m.team1) + '&team2=' + encodeURIComponent(m.team2) + '&game=lol').catch(() => null);
-          const all = o?._allOdds;
-          if (!Array.isArray(all) || all.length < 2) continue;
+          // Pinnacle-only response has no _allOdds; soft books join live.
+          const all = Array.isArray(o?._allOdds) ? o._allOdds.slice()
+            : (o?.t1 && /pinnacle/i.test(o.bookmaker || '') ? [{ bookmaker: 'Pinnacle', t1: o.t1, t2: o.t2 }] : []);
+          all.push(...await _softBookEntries('lol', m));
+          if (all.length < 2) continue;
           const pin = all.find(b => /pinnacle/i.test(b.bookmaker));
           if (!pin) continue;
           const others = all.filter(b => !/pinnacle/i.test(b.bookmaker));
@@ -30391,13 +30425,12 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
               sod.persistEvent(db, superEvt);
               superOdds++;
             }
-            // Path 2: soft-vs-sharp +EV emit (default off, shadow-safe). LoL is shadowed
-            // (tennis-only flip) → is_shadow=1; _allOdds has no _capturedAt → freshness no-op.
+            // Path 2: soft-vs-sharp +EV emit (default off, shadow-safe)
             await _tryEmitSoftVsSharpTip({
-              sport: 'lol', match: m, superEvt,
+              sport: 'lol', match: m, side, pinOdds: [pin.t1, pin.t2], sideIdx: side === 't1' ? 0 : 1,
               allBooksSide: all.map(b => ({ bookmaker: b.bookmaker, odd: parseFloat(b[side]), _capturedAt: b._capturedAt })).filter(x => Number.isFinite(x.odd)),
               sideLabel: side === 't1' ? m.team1 : m.team2,
-            }).catch(() => {});
+            });
             const evt = checkStaleLines({ sport: 'lol', team1: m.team1, team2: m.team2, side, pinOdd, brBooks });
             // Velocity LoL (silent — só count, accumula data)
             const velEvtLol = vel.checkVelocity(slDet._ringBuf, { sport: 'lol', team1: m.team1, team2: m.team2, side });
@@ -30419,6 +30452,25 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         }
       } catch (_) {}
 
+      // CS: só soft-vs-sharp (Pinnacle em m.odds vs soft books lidos direto). Sem
+      // super-odd/arb/velocity aqui — CS não tinha feed multi-book no stale-line.
+      try {
+        const csMatches = await fetchJson('/cs-matches');
+        for (const m of (csMatches || [])) {
+          if (!m.team1 || !m.team2 || !/pinnacle/i.test(m.odds?.bookmaker || '') || _matchStartedOrLive(m)) continue;
+          const soft = await _softBookEntries('cs', m);
+          if (!soft.length) continue;
+          for (const side of ['t1', 't2']) {
+            await _tryEmitSoftVsSharpTip({
+              sport: 'cs', match: m, side, pinOdds: [m.odds.t1, m.odds.t2], sideIdx: side === 't1' ? 0 : 1,
+              allBooksSide: soft.map(b => ({ bookmaker: b.bookmaker, odd: parseFloat(b[side]), _capturedAt: b._capturedAt }))
+                .filter(x => Number.isFinite(x.odd)),
+              sideLabel: side === 't1' ? m.team1 : m.team2,
+            });
+          }
+        }
+      } catch (e) { log('WARN', 'STALE-LINE', `cs soft-vs-sharp: ${e.message}`); }
+
       // Tennis (ATP Madrid Masters via Supabase): cross-validation Pinnacle vs BR books
       try {
         const tnMatches = await fetchJson('/tennis-matches');
@@ -30429,8 +30481,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         // in-memory (sem I/O por match) — 200 custa ~nada.
         for (const m of (tnMatches || []).slice(0, 200)) {
           if (!m.team1 || !m.team2) continue;
-          const all = m.odds?._allOdds;
-          if (!Array.isArray(all) || all.length < 2) continue;
+          const all = Array.isArray(m.odds?._allOdds) ? m.odds._allOdds.slice() : [];
+          all.push(...await _softBookEntries('tennis', m));
+          // Pinnacle tennis lives in m.odds (see _pinTn below): one soft book is enough to compare.
+          const _hasPinTn = /pinnacle/i.test(m.odds?.bookmaker || '');
+          if (all.length < (_hasPinTn ? 1 : 2)) continue;
           const pin = all.find(b => /pinnacle/i.test(b.bookmaker || ''));
           const others = pin ? all.filter(b => !/pinnacle/i.test(b.bookmaker || '')) : all.slice();
           // Path 2 fix 2026-05-30: Pinnacle tennis vive em m.odds.t1/t2 (bookmaker=Pinnacle), NÃO em
@@ -30484,10 +30539,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
               }
             }
             // Path 2: soft-vs-sharp +EV emit (default off, shadow-safe)
+            const _pinPairTn = pin ? [pin.t1, pin.t2] : (_pinTn ? [_pinTn.t1, _pinTn.t2] : null);
             await _tryEmitSoftVsSharpTip({
-              sport: 'tennis', match: m, superEvt: superEvtTn, allBooksSide,
+              sport: 'tennis', match: m, side, pinOdds: _pinPairTn, sideIdx: side === 't1' ? 0 : 1, allBooksSide,
               sideLabel: side === 't1' ? m.team1 : m.team2,
-            }).catch(() => {});
+            });
             // Stale line + velocity
             const staleArgsTn = pin
               ? { sport: 'tennis', team1: m.team1, team2: m.team2, side, pinOdd, brBooks }
