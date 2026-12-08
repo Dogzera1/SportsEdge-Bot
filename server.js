@@ -9377,7 +9377,7 @@ td:last-child { text-align: right; color: #d2a8ff; }
   <a href="/admin/repair" style="color:#d2a8ff">repair</a> ·
   <a href="/admin/run-settle" style="color:#d2a8ff">run-settle</a> ·
   <a href="/admin/settle-market-tips-shadow" style="color:#d2a8ff">settle-shadow</a> ·
-  <a href="/dashboard.html" style="color:#d2a8ff">← dashboard</a>
+  <a href="/dashboard" style="color:#d2a8ff">← dashboard</a>
 </div>
 <div class="grid">
   <div><h2>Counters (totais)</h2><table id="counters"></table></div>
@@ -14293,7 +14293,7 @@ input[name=key], #adminKeyLogin { background: #0d1117; border: 1px solid #30363d
   <button onclick="adminLogout()" class="logout" id="logoutBtn" style="display:none">Logout</button>
   <span class="auth-status off" id="authStatus">não autenticado</span>
 </div>
-<div class="note">Login one-time via cookie HttpOnly. <strong>Não há mais ADMIN_KEY em localStorage</strong> (XSS-immune). <a href="/dashboard.html">← Dashboard principal</a></div>
+<div class="note">Login one-time via cookie HttpOnly. <strong>Não há mais ADMIN_KEY em localStorage</strong> (XSS-immune). <a href="/dashboard">← Dashboard principal</a></div>
 <div class="grid">
 
 <div class="card"><h2>📊 Status & Health</h2>
@@ -14380,7 +14380,7 @@ input[name=key], #adminKeyLogin { background: #0d1117; border: 1px solid #30363d
 
 </div>
 <div class="section-meta" style="margin-top:24px;text-align:center">
-<a href="/dashboard.html">← Dashboard principal</a> · <a href="/logs.html">📜 logs</a> · <a href="/health/metrics.html">📊 metrics</a>
+<a href="/dashboard">← Dashboard principal</a> · <a href="/logs">📜 logs</a> · <a href="/health/metrics.html">📊 metrics</a>
 </div>
 <script>
 // 2026-05-06: cookie auth — substitui localStorage XSS-vulnerável.
@@ -20373,6 +20373,7 @@ load();
         `odds > 1`,
         `result IN ('win','loss')`,
         `sent_at >= datetime('now', '-${days} days')`,
+        `COALESCE(is_shadow, 0) = 0 AND (archived IS NULL OR archived = 0)`, // BI KPIs are real-only (P2)
       ];
       const params = [];
       if (sport) { conds.push('sport = ?'); params.push(sport); }
@@ -20462,7 +20463,8 @@ load();
     try {
       const days = Math.min(180, Math.max(7, parseInt(parsed.query.days || '30', 10) || 30));
       const sport = parsed.query.sport || null;
-      const conds = [`ev IS NOT NULL`, `result IN ('win','loss')`, `sent_at >= datetime('now', '-${days} days')`];
+      const conds = [`ev IS NOT NULL`, `result IN ('win','loss')`, `sent_at >= datetime('now', '-${days} days')`,
+        `COALESCE(is_shadow, 0) = 0 AND (archived IS NULL OR archived = 0)`]; // real-only (P2)
       const params = [];
       if (sport) { conds.push('sport = ?'); params.push(sport); }
       // BUG FIX 2026-04-30: tabela `tips` não tem coluna clv_pct (que existe em
@@ -34532,7 +34534,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
     const phase = (parsed.query.phase || '').trim().toLowerCase();
     const phaseFilter = phase === 'live' ? 'AND is_live = 1' : phase === 'pregame' ? 'AND is_live = 0' : '';
     const sinceRaw = (parsed.query.since || '').trim();
-    const sinceValid = /^\d{4}-\d{2}-\d{2}/.test(sinceRaw);
+    const sinceValid = /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?$/.test(sinceRaw); // full match: interpolated into SQL
     const sinceFilter = sinceValid ? `AND sent_at >= '${sinceRaw}'` : '';
     try {
       const rows = db.prepare(`
@@ -34542,6 +34544,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
           AND result IN ('win','loss','push')
           AND settled_at IS NOT NULL
           AND settled_at >= datetime('now', ?)
+          AND COALESCE(is_shadow, 0) = 0 AND (archived IS NULL OR archived = 0)
           ${phaseFilter}
           ${sinceFilter}
       `).all(sport, `-${days} days`);
@@ -34643,7 +34646,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
     const daysRaw = parseInt(parsed.query.days);
     const days = Number.isFinite(daysRaw) ? Math.max(7, Math.min(365, daysRaw)) : 60;
     const sinceRaw = (parsed.query.since || '').trim();
-    const sinceValid = /^\d{4}-\d{2}-\d{2}/.test(sinceRaw);
+    const sinceValid = /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?$/.test(sinceRaw); // full match: interpolated into SQL
     const sinceFilter = sinceValid ? `AND sent_at >= '${sinceRaw}'` : '';
     try {
       const rows = db.prepare(`
@@ -40760,8 +40763,10 @@ server.headersTimeout = parseInt(process.env.HTTP_HEADERS_TIMEOUT_MS || '125000'
 server.requestTimeout = parseInt(process.env.HTTP_REQUEST_TIMEOUT_MS || '60000', 10) || 60000;
 
 server.maxConnections = 1000; // Explicit cap on concurrent connections
-server.listen(PORT, '0.0.0.0', () => {
-  log('INFO', 'SERVER', `SportsEdge API em http://0.0.0.0:${PORT}`);
+// Cloud needs 0.0.0.0; local runs set BIND_HOST=127.0.0.1 (admin API off the LAN).
+const BIND_HOST = process.env.BIND_HOST || '0.0.0.0';
+server.listen(PORT, BIND_HOST, () => {
+  log('INFO', 'SERVER', `SportsEdge API em http://${BIND_HOST}:${PORT}`);
   log('INFO', 'SERVER', `Esportes: LoL (Riot API + LoLEsports)`);
   log('INFO', 'SERVER', `HTTP timeouts: keepAlive=${server.keepAliveTimeout}ms headers=${server.headersTimeout}ms request=${server.requestTimeout}ms`);
 

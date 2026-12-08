@@ -229,7 +229,7 @@ const SERVER = '127.0.0.1';
 const PORT = (() => {
   const sp = parseInt(process.env.SERVER_PORT, 10);
   const p = parseInt(process.env.PORT, 10);
-  const result = Number.isFinite(sp) ? sp : Number.isFinite(p) ? p : 8080;
+  const result = Number.isFinite(sp) ? sp : Number.isFinite(p) ? p : 3000;
   if (!Number.isFinite(result) || result < 1024 || result > 65535) {
     throw new Error(`Invalid PORT: SERVER_PORT=${process.env.SERVER_PORT} PORT=${process.env.PORT} resolved=${result}`);
   }
@@ -1171,7 +1171,7 @@ function _bridgeBotMetricsToServer() {
         && Object.keys(snap.gauges).length === 0
         && Object.keys(polls).length === 0
         && Object.keys(crons).length === 0) return;
-    const port = process.env.SERVER_PORT || process.env.PORT || 3000;
+    const port = PORT;
     const http = require('http');
     const payload = JSON.stringify({
       snapshot: snap,
@@ -2122,7 +2122,10 @@ function _recordServerError(method, path, err) {
   if (_serverGetErrors.length > SERVER_GET_ERRORS_MAX) _serverGetErrors.length = SERVER_GET_ERRORS_MAX;
 }
 
+// Match lists aggregate several upstream feeds (football per-league Pinnacle fetch takes ~20s cold).
+const _SLOW_GET_RE = /^\/(football|tennis)-matches/;
 function serverGet(path, sport, extraHeaders) {
+  const timeoutMs = _SLOW_GET_RE.test(path) ? 60000 : 15000;
   return new Promise((resolve, reject) => {
     const sep = path.includes('?') ? '&' : '?';
     const sportParam = sport ? `${sep}sport=${sport}` : '';
@@ -2130,7 +2133,7 @@ function serverGet(path, sport, extraHeaders) {
       hostname: SERVER,
       port: PORT,
       path: path + sportParam,
-      timeout: 15000,
+      timeout: timeoutMs,
       headers: extraHeaders || undefined,
     }, res => {
       let d = '';
@@ -2162,7 +2165,7 @@ function serverGet(path, sport, extraHeaders) {
     // async slot e múltiplos hangs em CLV-capture/settle empilhavam handles
     // travando event loop. Espelha pattern de serverPost.
     req.on('timeout', () => {
-      const err = new Error(`HTTP timeout (15s) on ${SERVER}:${PORT}${path}`);
+      const err = new Error(`HTTP timeout (${timeoutMs / 1000}s) on ${SERVER}:${PORT}${path}`);
       _recordServerError('GET', path + sportParam, err);
       req.destroy(err);
     });
@@ -4773,6 +4776,23 @@ async function _settleCompletedTipsInner() {
         : sport === 'mma'
           ? Math.min(365, Math.max(30, parseInt(process.env.MMA_UNSETTLED_DAYS || '90', 10) || 90))
           : 30;
+      // 2026-05-03: pre-sync basket (NBA shadow). Runs before the empty-unsettled `continue`:
+      // no tips → no sync → no history → model stuck in cold start (2026-12-08). ESPN scoreboard popula
+      // match_results + atualiza basket_elo. Sem isso /basket-result retorna
+      // resolved:false. Usa key=ADMIN_KEY pra autorizar /sync-basket-espn.
+      if (sport === 'basket') {
+        try {
+          const syncDays = Math.max(2, Math.min(7, parseInt(process.env.BASKET_SYNC_DAYS_BACK || '3', 10) || 3));
+          const adminHdr = process.env.ADMIN_KEY ? { 'x-admin-key': process.env.ADMIN_KEY } : undefined;
+          const r = await serverGet(`/sync-basket-espn?days=${syncDays}`, 'basket', adminHdr).catch(() => null);
+          if (r?.ok && (r.inserted || 0) > 0) {
+            log('INFO', 'SETTLE', `basket pre-sync: ${r.inserted} results upserted + ${r.elo_updated || 0} elo (espn ${syncDays}d)`);
+          } else if (r && !r.ok) {
+            log('WARN', 'SETTLE', `basket pre-sync falhou: ${r.error || 'unknown'}`);
+          }
+        } catch (e) { log('WARN', 'SETTLE', `basket pre-sync: ${e.message}`); }
+      }
+
       const unsettled = await serverGet(`/unsettled-tips?days=${unsettledDays}`, sport);
       if (!Array.isArray(unsettled) || !unsettled.length) continue;
 
@@ -5114,22 +5134,6 @@ async function _settleCompletedTipsInner() {
             log('INFO', 'SETTLE', `football pre-sync: ${r.inserted} results upserted (${primary} ${syncDays}d)`);
           }
         } catch (e) { log('WARN', 'SETTLE', `football pre-sync: ${e.message}`); }
-      }
-
-      // 2026-05-03: pre-sync basket (NBA shadow). ESPN scoreboard popula
-      // match_results + atualiza basket_elo. Sem isso /basket-result retorna
-      // resolved:false. Usa key=ADMIN_KEY pra autorizar /sync-basket-espn.
-      if (sport === 'basket') {
-        try {
-          const syncDays = Math.max(2, Math.min(7, parseInt(process.env.BASKET_SYNC_DAYS_BACK || '3', 10) || 3));
-          const adminHdr = process.env.ADMIN_KEY ? { 'x-admin-key': process.env.ADMIN_KEY } : undefined;
-          const r = await serverGet(`/sync-basket-espn?days=${syncDays}`, 'basket', adminHdr).catch(() => null);
-          if (r?.ok && (r.inserted || 0) > 0) {
-            log('INFO', 'SETTLE', `basket pre-sync: ${r.inserted} results upserted + ${r.elo_updated || 0} elo (espn ${syncDays}d)`);
-          } else if (r && !r.ok) {
-            log('WARN', 'SETTLE', `basket pre-sync falhou: ${r.error || 'unknown'}`);
-          }
-        } catch (e) { log('WARN', 'SETTLE', `basket pre-sync: ${e.message}`); }
       }
 
       // 2026-05-03: track match_ids cobertos por /settle neste cycle (uma única
@@ -5756,7 +5760,7 @@ async function runAutoHealerCycle() {
   let sentinel = null;
   try {
     const dashboard = require('./lib/dashboard');
-    sentinel = await dashboard.runHealthSentinel(`http://127.0.0.1:${process.env.PORT || 8080}`, db);
+    sentinel = await dashboard.runHealthSentinel(`http://127.0.0.1:${PORT}`, db);
   } catch (e) {
     log('WARN', 'AUTO-HEALER', `health-sentinel falhou: ${e.message}`);
     return;
@@ -6429,7 +6433,7 @@ async function runBankrollGuardianCycle() {
   let result = null;
   try {
     const ext = require('./lib/agents-extended');
-    result = await ext.runBankrollGuardian(`http://127.0.0.1:${process.env.PORT || 8080}`, db);
+    result = await ext.runBankrollGuardian(`http://127.0.0.1:${PORT}`, db);
   } catch (e) {
     log('WARN', 'BANKROLL-GUARDIAN', `falhou: ${e.message}`);
     return;
@@ -6532,7 +6536,7 @@ async function runNewsMonitorCycle() {
   let result = null;
   try {
     const ext = require('./lib/agents-extended');
-    result = await ext.runNewsMonitor(`http://127.0.0.1:${process.env.PORT || 8080}`, db);
+    result = await ext.runNewsMonitor(`http://127.0.0.1:${PORT}`, db);
   } catch (e) {
     log('WARN', 'NEWS-MONITOR', `falhou: ${e.message}`);
     _hbErr('error', e.message);
@@ -6605,7 +6609,7 @@ async function runPreMatchFinalCheckCycle() {
   let result = null;
   try {
     const ext = require('./lib/agents-extended');
-    result = await ext.runPreMatchFinalCheck(`http://127.0.0.1:${process.env.PORT || 8080}`, db, { windowMin: 30 });
+    result = await ext.runPreMatchFinalCheck(`http://127.0.0.1:${PORT}`, db, { windowMin: 30 });
   } catch (e) {
     log('WARN', 'PRE-MATCH-CHECK', `falhou: ${e.message}`);
     _hbErr('error', e.message);
@@ -6643,7 +6647,7 @@ async function runIaHealthCycle() {
   try {
     const ext = require('./lib/agents-extended');
     const dashboard = require('./lib/dashboard');
-    result = await ext.runIaHealthMonitor(`http://127.0.0.1:${process.env.PORT || 8080}`, dashboard.getClassifiedBuffer);
+    result = await ext.runIaHealthMonitor(`http://127.0.0.1:${PORT}`, dashboard.getClassifiedBuffer);
   } catch (e) {
     log('WARN', 'IA-HEALTH', `falhou: ${e.message}`);
     _hbErr('error', e.message);
@@ -6689,7 +6693,7 @@ async function runLiveStormCycle() {
   let result = null;
   try {
     const ext = require('./lib/agents-extended');
-    result = await ext.runLiveStormManager(`http://127.0.0.1:${process.env.PORT || 8080}`);
+    result = await ext.runLiveStormManager(`http://127.0.0.1:${PORT}`);
   } catch (e) {
     log('WARN', 'LIVE-STORM', `falhou: ${e.message}`);
     return;
@@ -9860,7 +9864,7 @@ async function checkLiveScoutGaps() {
   let scout = null;
   try {
     const dashboard = require('./lib/dashboard');
-    scout = await dashboard.runLiveScout(`http://127.0.0.1:${process.env.PORT || 8080}`);
+    scout = await dashboard.runLiveScout(`http://127.0.0.1:${PORT}`);
   } catch (e) {
     log('WARN', 'LIVE-SCOUT-ALERT', `runLiveScout falhou: ${e.message}`);
     return;
@@ -14161,7 +14165,7 @@ async function handleAdmin(token, chatId, command, callerSport = 'esports') {
     if (!ADMIN_IDS.has(String(chatId))) { await send(token, chatId, '❌ Admin only.'); return; }
     try {
       const minRatio = parts[1] ? parseFloat(parts[1]) : 1.10;
-      const port = process.env.PORT || 8080;
+      const port = PORT;
       const r = await new Promise((res) => {
         require('http').get(`http://127.0.0.1:${port}/admin/br-edges-now?minRatio=${minRatio}`, {
           headers: process.env.ADMIN_KEY ? { 'x-admin-key': process.env.ADMIN_KEY } : {},
@@ -14183,7 +14187,7 @@ async function handleAdmin(token, chatId, command, callerSport = 'esports') {
     if (!ADMIN_IDS.has(String(chatId))) { await send(token, chatId, '❌ Admin only.'); return; }
     try {
       const days = Math.max(1, Math.min(30, parseInt(parts[1] || '7', 10) || 7));
-      const port = process.env.PORT || 8080;
+      const port = PORT;
       // 2026-05-08: removido query.key (header x-admin-key já era passado,
       // query.key duplo gerava DEPRECATED warn em prod logs).
       const r = await new Promise((res) => {
@@ -14578,7 +14582,7 @@ async function handleAdmin(token, chatId, command, callerSport = 'esports') {
       await runBankrollGuardianCycle();
       // Mostra estado atual após o run
       const ext = require('./lib/agents-extended');
-      const result = await ext.runBankrollGuardian(`http://127.0.0.1:${process.env.PORT || 8080}`, db);
+      const result = await ext.runBankrollGuardian(`http://127.0.0.1:${PORT}`, db);
       let txt = `🛡️ *GUARDIAN RUN COMPLETO*\n\n`;
       txt += `Sports avaliados: ${result?.summary?.sports_evaluated || 0}\n`;
       txt += `Alerts: ${result?.summary?.alerts || 0} (crítico: ${result?.summary?.critical || 0}, warning: ${result?.summary?.warning || 0})\n\n`;
@@ -16590,9 +16594,9 @@ async function fetchEspnTennisEvent(tour, opts = {}) {
     const name0 = String(ev0?.name || '');
     return {
       eventName: events.map(e => e.name).filter(Boolean).join(' | ') || name0,
-      surface: name0.toLowerCase().includes('monte') || name0.toLowerCase().includes('clay') ? 'saibro'
-        : name0.toLowerCase().includes('wimbledon') || name0.toLowerCase().includes('halle') || name0.toLowerCase().includes('queen') ? 'grama'
-        : 'dura',
+      // Only trust the ESPN name when it is a single event: with several concurrent events,
+      // events[0]'s surface would be applied to every match (caller falls back to match.league).
+      surface: events.length === 1 ? detectSurface(name0) : null,
       recentResults: recentResults.slice(-80),
       scheduledMatches
     };
@@ -21048,7 +21052,9 @@ async function pollFootball(runOnce = false) {
       const matches = await serverGet('/football-matches').catch(e => { _fetchErrFootball = e?.message || 'fetch_failed'; return []; });
       markPollHeartbeat('football', _fetchErrFootball ? { lastError: _fetchErrFootball } : { matches: Array.isArray(matches) ? matches.length : 0, hadLive: Array.isArray(matches) && matches.some(m => m.status === 'live') });
       if (!Array.isArray(matches) || !matches.length) {
-        if (!runOnce) setTimeout(loop, 60 * 60 * 1000);
+        if (_fetchErrFootball) log('WARN', 'AUTO-FOOTBALL', `fetch /football-matches falhou: ${_fetchErrFootball}`);
+        // Fetch error → retry soon; genuinely empty list → hourly.
+        if (!runOnce) setTimeout(loop, (_fetchErrFootball ? 10 : 60) * 60 * 1000);
         return [];
       }
       const hasFootballDataOrg = !!(process.env.FOOTBALL_DATA_TOKEN || process.env.FOOTBALL_DATA_KEY);
@@ -27430,7 +27436,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     const today = now.toISOString().slice(0, 10);
     if (_lastDbBackupDay === today) return;
     const { shouldRunDaily: _srdBackup } = require('./lib/cron-stagger');
-    if (!_srdBackup('db_backup', hourUtc, now)) return;
+    // Catch-up: a machine that sleeps through the hour slot would never back up.
+    const overdue = require('./scripts/backup-db').lastBackupAgeMs() > 26 * 60 * 60 * 1000;
+    if (!overdue && !_srdBackup('db_backup', hourUtc, now)) return;
     _lastDbBackupDay = today;
     _dbBackupRunning = true;
     try {
@@ -28790,7 +28798,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     _lastTennisCalibRefitDay = today;
     try {
       const http = require('http');
-      const port = process.env.PORT || 3000;
+      const port = PORT;
       // 2026-05-21 audit: train=90 eval=30 → window [-120,-30] vazio pós
       // retention shadow ~90d (memory project_audit_logs_2026_05_19). Endpoint
       // defaults JÁ foram 45/14 desde 2026-05-11 fix mas cron URL hardcoded
@@ -29032,7 +29040,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     const trainDays = parseInt(process.env.ESPORTS_CALIB_TRAIN_DAYS ?? '45', 10);
     const evalDays = parseInt(process.env.ESPORTS_CALIB_EVAL_DAYS ?? '14', 10);
     const http = require('http');
-    const port = process.env.PORT || 3000;
+    const port = PORT;
     const results = [];
     for (const sport of sports) {
       try {
@@ -30097,11 +30105,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   // Soft books lidos direto (betby: auge) — só quando o svs está ligado e a casa está na whitelist.
   async function _softBookEntries(sport, match) {
     if (!/^(1|true|yes)$/i.test(String(process.env.SOFT_VS_SHARP_ENABLED || ''))) return [];
-    const wanted = String(process.env.SOFT_VS_SHARP_BOOKS || '').toLowerCase();
+    const wanted = new Set(String(process.env.SOFT_VS_SHARP_BOOKS || '').toLowerCase().split(',').map(s => s.trim()));
     const { findMatchOdds, BRANDS } = require('./lib/betby-odds');
     const out = [];
     for (const brand of Object.keys(BRANDS)) {
-      if (!wanted.includes(brand)) continue;
+      if (!wanted.has(brand)) continue;
       try {
         const e = await findMatchOdds(brand, sport, match.team1, match.team2, match.time);
         if (e) out.push(e);
@@ -30191,7 +30199,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       const arb = require('./lib/arb-detector');
       const vel = require('./lib/velocity-tracker');
       const http = require('http');
-      const port = process.env.PORT || 3000;
+      const port = PORT;
       const fetchJson = (path) => new Promise((res, rej) => {
         const req = http.get('http://localhost:' + port + path, (r) => {
           let body = '';
@@ -30660,7 +30668,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     try {
       const baselineLib = require('./lib/baseline-shadow');
       const http = require('http');
-      const port = process.env.PORT || 3000;
+      const port = PORT;
       const fetchJson = (path) => new Promise((resolve, reject) => {
         const req = http.get('http://localhost:' + port + path, (r) => {
           let body = '';
@@ -30945,7 +30953,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     setInterval(async () => {
       try {
         const { collectSnapshot } = require('./lib/dota-snapshot-collector');
-        const r = await collectSnapshot(`http://127.0.0.1:${process.env.PORT || 8080}`, db);
+        const r = await collectSnapshot(`http://127.0.0.1:${PORT}`, db);
         if (r?.captured > 0) log('DEBUG', 'DOTA-SNAP', `Captured ${r.captured} snapshots`);
       } catch (e) { log('WARN', 'DOTA-SNAP', e.message); }
     }, 60 * 1000);

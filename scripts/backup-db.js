@@ -81,7 +81,7 @@ async function runBackup(opts = {}) {
 
   const backupDir = opts.dest
     ? path.dirname(path.resolve(opts.dest))
-    : path.resolve(__dirname, '..', 'backups');
+    : _defaultBackupDir();
   if (!_ensureBackupDir(backupDir)) {
     return { ok: false, reason: 'backup_dir_create_fail', backupDir };
   }
@@ -195,4 +195,26 @@ if (require.main === module) {
   });
 }
 
-module.exports = { runBackup };
+// DB_BACKUP_DIR: put backups off the DB's disk (e.g. a OneDrive folder) when running locally.
+function _defaultBackupDir() {
+  return process.env.DB_BACKUP_DIR
+    ? path.resolve(process.env.DB_BACKUP_DIR)
+    : path.resolve(__dirname, '..', 'backups');
+}
+
+/** Age (ms) of the newest standard-format backup; Infinity when none exists. */
+function lastBackupAgeMs() {
+  try {
+    const dir = _defaultBackupDir();
+    let newest = 0;
+    for (const f of fs.readdirSync(dir)) {
+      if (!/^sportsedge_\d{8}-\d{4}\.db$/.test(f)) continue;
+      newest = Math.max(newest, fs.statSync(path.join(dir, f)).mtimeMs);
+    }
+    return newest ? Date.now() - newest : Infinity;
+  } catch (_) {
+    return Infinity; // dir missing → no backup yet
+  }
+}
+
+module.exports = { runBackup, lastBackupAgeMs };

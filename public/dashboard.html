@@ -1181,9 +1181,7 @@
     &nbsp;·&nbsp;
     <a href="/health/metrics.html" style="color:var(--text-faint);text-decoration:underline">📊 health metrics</a>
     &nbsp;·&nbsp;
-    <a href="/logs.html" style="color:var(--text-faint);text-decoration:underline">📜 logs</a>
-    &nbsp;·&nbsp;
-    <a href="/dashboard-legacy.html" style="color:var(--text-faint);text-decoration:underline">versão antiga</a>
+    <a href="/logs" style="color:var(--text-faint);text-decoration:underline">📜 logs</a>
     &nbsp;·&nbsp;
     <span id="footerMeta">—</span>
   </div>
@@ -1193,13 +1191,7 @@
 // ─────────────────────────────────────────────────────────────
 // Config + state
 // ─────────────────────────────────────────────────────────────
-const BASE = (function() {
-  const o = window.location.origin;
-  if (o.includes('localhost') || o.includes('127.0.0.1')) {
-    return 'http://127.0.0.1:' + (window.location.port || '8080');
-  }
-  return o;
-})();
+const BASE = window.location.origin;
 
 // 2026-04-28: filter persistence helpers. localStorage com TTL 7d evita
 // reset a cada F5. URL hash tem precedência (compartilhar links).
@@ -1298,13 +1290,7 @@ async function apiFetch(path, timeoutMs = 15000) {
 // ADMIN_KEY_DECLINED=1 em sessionStorage persistente → bloqueava todas chamadas
 // futuras mesmo após reload. Fix: input field sempre visível quando sem key.
 function getAdminKey() {
-  try {
-    const urlKey = new URLSearchParams(location.search).get('key') || '';
-    if (urlKey) {
-      sessionStorage.setItem('ADMIN_KEY', urlKey);
-      return urlKey;
-    }
-  } catch (_) { /* URL parse defensive */ }
+  // No ?key= in the URL: it leaks into browser history and logs.
   return sessionStorage.getItem('ADMIN_KEY') || '';
 }
 function setAdminKey(k) {
@@ -2038,8 +2024,8 @@ async function loadUpcoming(gen = refreshGen) {
     return `
       <div class="live-row">
         <div style="color:var(--text-faint);font-size:11px">⏳</div>
-        <div class="live-teams">${m.team1}<span class="vs">vs</span>${m.team2}</div>
-        <div class="live-score">${m.sport} · ${m.league || '—'} · ${when}${bk}</div>
+        <div class="live-teams">${escHtml(m.team1)}<span class="vs">vs</span>${escHtml(m.team2)}</div>
+        <div class="live-score">${escHtml(m.sport)} · ${escHtml(m.league || "—")} · ${when}${bk}</div>
         ${oddsStr}
       </div>
     `;
@@ -2310,7 +2296,7 @@ async function loadPipelineHealth(gen = refreshGen) {
               <code style="background:rgba(255,255,255,0.05);padding:2px 6px;border-radius:3px;font-size:12px">${envLine}</code>
               ${copyBtn(envLine)}
             </div>
-            <span class="kpi-meta" style="font-size:11px">${a.reason}</span>
+            <span class="kpi-meta" style="font-size:11px">${escHtml(a.reason)}</span>
           </div>
         </div>`;
       }
@@ -2322,7 +2308,7 @@ async function loadPipelineHealth(gen = refreshGen) {
               <code style="background:rgba(255,255,255,0.05);padding:2px 6px;border-radius:3px;font-size:12px">${a.cmd.replace(/</g, '&lt;')}</code>
               ${copyBtn(a.cmd)}
             </div>
-            <span class="kpi-meta" style="font-size:11px">${a.reason.replace(/</g, '&lt;')}</span>
+            <span class="kpi-meta" style="font-size:11px">${escHtml(a.reason)}</span>
           </div>
         </div>`;
       }
@@ -2334,7 +2320,7 @@ async function loadPipelineHealth(gen = refreshGen) {
               <code style="background:rgba(255,255,255,0.05);padding:2px 6px;border-radius:3px;font-size:12px">${a.cmd}</code>
               ${copyBtn(a.cmd)}
             </div>
-            <span class="kpi-meta" style="font-size:11px">${a.reason}</span>
+            <span class="kpi-meta" style="font-size:11px">${escHtml(a.reason)}</span>
           </div>
         </div>`;
       }
@@ -2378,7 +2364,7 @@ async function loadLeagueBlocklist(gen = refreshGen) {
       if (b.clv_pct != null) stats.push(`CLV ${b.clv_pct.toFixed(1)}%`);
       if (b.n_tips != null) stats.push(`n=${b.n_tips}`);
       const statsStr = stats.length ? ` · ${stats.join(' · ')}` : '';
-      const reasonStr = b.reason ? ` — ${b.reason.replace(/</g, '&lt;').slice(0, 60)}` : '';
+      const reasonStr = b.reason ? ` — ${escHtml(b.reason.slice(0, 60))}` : '';
       rows.push(`
         <div style="padding:8px 12px;border-left:3px solid ${color};background:rgba(0,0,0,0.15);margin-bottom:6px;border-radius:4px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
@@ -2885,8 +2871,8 @@ async function loadLive(gen = refreshGen) {
     return `
       <div class="live-row">
         <div class="live-dot"></div>
-        <div class="live-teams">${m.team1}<span class="vs">vs</span>${m.team2}</div>
-        <div class="live-score">${score ? score + ' · ' : ''}${m.sport} · ${m.league || '—'}${bk}</div>
+        <div class="live-teams">${escHtml(m.team1)}<span class="vs">vs</span>${escHtml(m.team2)}</div>
+        <div class="live-score">${score ? score + ' · ' : ''}${escHtml(m.sport)} · ${escHtml(m.league || "—")}${bk}</div>
         ${oddsStr}
       </div>
     `;
@@ -3227,7 +3213,7 @@ async function loadTipsByLeague(gen = refreshGen) {
       </div>`;
   }).join('');
   const filterHint = tipsLeagueFilter
-    ? `<span style="margin-left:8px;color:#3b82f6;cursor:pointer;font-size:0.8em" onclick="filterTipsByLeague('${escapeQ(tipsLeagueFilter)}')">✕ limpar filtro: <b>${tipsLeagueFilter}</b></span>`
+    ? `<span style="margin-left:8px;color:#3b82f6;cursor:pointer;font-size:0.8em" onclick="filterTipsByLeague('${escapeQ(tipsLeagueFilter)}')">✕ limpar filtro: <b>${escHtml(tipsLeagueFilter)}</b></span>`
     : '';
   el.innerHTML = `
     <div class="card-meta" style="margin-bottom:6px;font-size:0.8em;display:flex;align-items:center">
@@ -4375,7 +4361,7 @@ async function loadShadowReadinessDetail(sport) {
 async function loadReadinessCorrections(sport) {
   const container = document.getElementById('readinessCorrectionsList');
   if (!container) return;
-  const data = await apiFetch('/admin/readiness-corrections?days=60');
+  const data = await adminFetchJson("/admin/readiness-corrections?days=60").catch(() => null);
   if (!data || data.error) {
     container.innerHTML = '<div class="card-meta" style="opacity:0.7">Sem acesso ao histórico de correções (admin only)</div>';
     return;

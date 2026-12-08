@@ -1333,6 +1333,7 @@ button { cursor: pointer; }
 </style>
 </head>
 <body>
+<div style="position:fixed;bottom:0;left:0;right:0;z-index:9999;background:#7c2d12;color:#fff;font:12px/1.6 monospace;text-align:center;pointer-events:none">SHADOW / RESEARCH — sinais não validados, não são recomendação de aposta</div>
 
 <header class="topbar">
   <div class="brand">
@@ -2101,7 +2102,7 @@ let pollTimer = null;
 function startPolling() {
   stopPolling();
   fetchData();
-  pollTimer = setInterval(fetchData, STATE.pollMs);
+  pollTimer = setInterval(() => { if (!document.hidden) fetchData(); }, STATE.pollMs);
 }
 function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
 

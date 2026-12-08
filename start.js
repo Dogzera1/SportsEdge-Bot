@@ -231,7 +231,8 @@ function spawnChild(name, file) {
   const flags = [`--max-old-space-size=${BOT_HEAP_MB}`];
   if (exposeGc) flags.unshift('--expose-gc');
   flags.push(file);
-  const child = spawn('node', flags, {
+  // Same node binary as the launcher: PATH `node` may be another major (native better-sqlite3 ABI).
+  const child = spawn(process.execPath, flags, {
     stdio: ['inherit', 'pipe', 'pipe'],
     env: process.env
   });
@@ -294,7 +295,7 @@ function spawnServerWithPortRetry() {
   const srvFlags = [`--max-old-space-size=${SERVER_HEAP_MB}`];
   if (exposeGc) srvFlags.unshift('--expose-gc');
   srvFlags.push('server.js');
-  const srv = spawn('node', srvFlags, { stdio: 'inherit', env });
+  const srv = spawn(process.execPath, srvFlags, { stdio: 'inherit', env });
 
   // 2026-05-06: bot spawn delay 3s→10s. Antes, com server crashing+port-retry,
   // bot subia em 3s com env stale (PORT/SERVER_PORT do parent já mutado mid-flight),
