@@ -4941,6 +4941,36 @@ function lolCompScoreFromDraft(stmts, t1Champs, t2Champs) {
   return { compScore: null, t1N: blueN, t2N: redN, rolesDetail };
 }
 
+// The ESPN soccer scoreboard omits linescores, so football halves come from the
+// per-event summary — fetched only for synced events that a pending 1H shadow tip
+// (1h_ml/1h_totals/1h_btts) may settle against and that have no halves yet.
+// Returns how many rows got halves.
+async function _fetchFootballHalvesForPending1H(matches) {
+  const pending = db.prepare(`
+    SELECT DISTINCT team1, team2 FROM market_tips_shadow
+    WHERE sport = 'football' AND result IS NULL AND market IN ('1h_ml', '1h_totals', '1h_btts')
+  `).all();
+  if (!pending.length) return 0;
+  const { pairOrientation } = require('./lib/football-poisson-trained');
+  const { getEventPeriods } = require('./lib/espn-soccer');
+  const hasPeriods = db.prepare(`
+    SELECT 1 FROM match_results
+    WHERE match_id = ? AND game = 'football' AND json_valid(result_meta_json)
+      AND json_type(result_meta_json, '$.periods') = 'array'
+  `);
+  let saved = 0;
+  for (const m of matches) {
+    const matchId = `espn_${m.eventId}`;
+    if (!pending.some(p => pairOrientation(p.team1, p.team2, m.home, m.away))) continue;
+    if (hasPeriods.get(matchId)) continue;
+    const periods = await getEventPeriods(m.eventId, m.leagueSlug);
+    if (!periods) continue;
+    stmts.mergeMatchResultPeriods.run(JSON.stringify(periods), matchId, 'football');
+    saved++;
+  }
+  return saved;
+}
+
 // ── Settle sweep helper: reusado por HTTP handler e cron interno ──
 function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
   const clampedDays = Math.max(1, Math.min(60, parseInt(days, 10) || 14));
@@ -10776,6 +10806,7 @@ setInterval(load, 10000);
               matchId, 'basket',
               m.home, m.away, m.winner, m.score, league, m.startIso
             );
+            if (m.periods) stmts.mergeMatchResultPeriods.run(JSON.stringify(m.periods), matchId, 'basket');
             try { stmts.insertMatchResultSource.run(matchId, 'basket', 'espn', m.home, m.away, m.winner, m.score); } catch (_) {}
             inserted++;
             if (updateElo) {
@@ -33850,6 +33881,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
               matchId, 'football',
               m.home, m.away, m.winner, m.score, league, m.startIso
             );
+            if (m.periods) stmts.mergeMatchResultPeriods.run(JSON.stringify(m.periods), matchId, 'football');
             try { stmts.insertMatchResultSource.run(matchId, 'football', 'espn', m.home, m.away, m.winner, m.score); } catch (_) {}
             inserted++;
             if (sample.length < 8) sample.push({ match_id: matchId, teams: `${m.home} vs ${m.away}`, winner: m.winner, score: m.score, league, at: m.startIso });
@@ -33857,8 +33889,9 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
         }
       });
       txInsertEspn(matches);
-      log('INFO', 'FOOTBALL-SYNC', `espn: ${inserted} matches upserted em ${daysBack}d (${skipped} skip)`);
-      sendJson(res, { ok: true, source: 'espn', days_back: daysBack, inserted, skipped, total_fetched: matches.length, sample });
+      const periodsFetched = await _fetchFootballHalvesForPending1H(matches);
+      log('INFO', 'FOOTBALL-SYNC', `espn: ${inserted} matches upserted em ${daysBack}d (${skipped} skip, ${periodsFetched} halves)`);
+      sendJson(res, { ok: true, source: 'espn', days_back: daysBack, inserted, skipped, periods_fetched: periodsFetched, total_fetched: matches.length, sample });
     } catch (e) {
       log('ERROR', 'FOOTBALL-SYNC', `espn: ${e.message}`);
       sendJson(res, { ok: false, error: e.message }, 500);
