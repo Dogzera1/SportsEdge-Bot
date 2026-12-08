@@ -198,4 +198,39 @@ module.exports = function runTests(t) {
     t.assert(classifyTier('cs2', 'IEM Dallas 2025 Europe Open Qualifier') === 'tier3_other', 'IEM qualifier');
     t.assert(classifyTier('cs2', 'CCT Europe') === 'tier2_secondary', 'CCT');
   });
+
+  // ── Lacunas 2026-12-08 ──
+  t.test('tennis: Masters 1000 "<cidade> Masters" e cidade pura → tier 1', () => {
+    t.assert(getLeagueTier('tennis', 'ATP Miami Masters') === 1, 'ATP Miami Masters');
+    t.assert(getLeagueTier('tennis', 'ATP Miami Masters (Hard) [M]') === 1, 'feed [M]');
+    t.assert(getLeagueTier('tennis', 'Rome Masters [clay]') === 1, 'Rome Masters [clay]');
+    t.assert(getLeagueTier('tennis', 'Miami [hard]') === 1, 'Miami [hard]');
+    t.assert(getLeagueTier('tennis', 'WTA Miami (Hard) [PM]') === 1, 'WTA Miami');
+  });
+
+  t.test('tennis: fronteiras — challenger/olimpíada/cidade não-1000 não sobem', () => {
+    t.assert(getLeagueTier('tennis', 'ATP Challenger Rome Masters') === 3, 'challenger');
+    t.assert(getLeagueTier('tennis', 'Paris Olympics [clay]') === 3, 'olimpíada');
+    t.assert(getLeagueTier('tennis', 'Monterrey [hard]') === 3, 'Monterrey');
+    t.assert(getLeagueTier('tennis', 'Romeville Masters') === 3, 'substring de cidade');
+  });
+
+  t.test('esports: BLAST Open/Bounty/Rivals, DreamLeague e VCT puro → tier 1', () => {
+    t.assert(getLeagueTier('cs', 'BLAST Open Lisbon 2025') === 1, 'BLAST Open');
+    t.assert(getLeagueTier('cs', 'BLAST Bounty 2025 Season 1 Finals') === 1, 'BLAST Bounty');
+    t.assert(getLeagueTier('cs', 'BLAST Rivals 2025 Season 2') === 1, 'BLAST Rivals');
+    t.assert(getLeagueTier('dota2', 'Dota 2 - DreamLeague') === 1, 'DreamLeague (Pinnacle)');
+    t.assert(getLeagueTier('dota2', 'DreamLeague Season 27') === 1, 'DreamLeague S27');
+    t.assert(getLeagueTier('valorant', 'VCT') === 1, 'VCT');
+  });
+
+  t.test('esports: acesso/qualifier dos mesmos circuitos → tier 2', () => {
+    t.assert(getLeagueTier('dota2', 'DreamLeague Division 2 Season 4') === 2, 'DL Division 2');
+    t.assert(getLeagueTier('dota2', 'DreamLeague Season 28 Qualifiers') === 2, 'DL qualifier');
+    t.assert(getLeagueTier('cs', 'RES Showdown 1: BLAST Premier Rising Event') === 2, 'BLAST Premier Rising');
+    t.assert(getLeagueTier('cs', 'BLAST Rising Asia 2025 Season 1') === 2, 'BLAST Rising');
+    t.assert(getLeagueTier('valorant', 'VCT Ascension EMEA') === 2, 'VCT Ascension');
+    t.assert(getLeagueTier('valorant', 'VCT Challengers Brazil') === 2, 'VCT Challengers');
+    t.assert(getLeagueTier('cs', 'BLAST Premier World Final 2024') === 1, 'BLAST Premier WF intacto');
+  });
 };

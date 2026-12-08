@@ -20,7 +20,7 @@ catch (e) { console.error('[MODEL-PERSIST] boot sync err:', e.message); }
 const initDatabase = require('./lib/database');
 const { SPORTS, getSportById } = require('./lib/sports');
 const { ML_MARKETS, ML_MARKETS_LIST, isMlMarket } = require('./lib/constants');
-const { isBelowMinStake, canonicalSportKey, getMaxStakeUnits, log, sendJson, safeParse, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent } = require('./lib/utils');
+const { isBelowMinStake, canonicalSportKey, getMaxStakeUnits, log, sendJson, safeParse, parseJsonEnv, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent } = require('./lib/utils');
 const dashboard = require('./lib/dashboard');
 const footballData  = require('./lib/football-data');
 const apiFootball   = require('./lib/api-football');
@@ -30,6 +30,18 @@ const { getLeagueTier } = require('./lib/league-tier');
 // Report-only tennis tier labels for /admin/tips-by-confidence and /admin/tips-by-format.
 const _TENNIS_TIER_LABELS = ['tier1_slam_masters', 'tier2_atp_wta_main', 'tier3_challenger_itf'];
 const _tennisTierLabel = (eventName) => _TENNIS_TIER_LABELS[getLeagueTier('tennis', eventName) - 1];
+// Overrides do EV cap do /record-tip. Parse no boot: JSON inválido = defaults per-sport + WARN 1x.
+const _TIP_EV_MAX_PER_SPORT = parseJsonEnv('TIP_EV_MAX_PER_SPORT');
+const _TIP_EV_MAX_PER_SPORT_MARKET = parseJsonEnv('TIP_EV_MAX_PER_SPORT_MARKET');
+// Range de odds do /record-tip (real) por sport canônico: prefixo de env + teto default
+// (tetos = defaults dos scanners em bot.js: LoL 4.00, CS 4.50, Dota 5.00, Val 4.50).
+const _ESPORTS_ODDS_RANGE = {
+  esports: { env: 'LOL', max: 4.00 },
+  lol: { env: 'LOL', max: 4.00 },
+  cs2: { env: 'CS', max: 4.50 },
+  dota2: { env: 'DOTA', max: 5.00 },
+  valorant: { env: 'VALORANT', max: 4.50 },
+};
 const sofascoreDarts = require('./lib/sofascore-darts');
 const pinnacleSnooker = require('./lib/pinnacle-snooker');
 const pinnacle = require('./lib/pinnacle');
@@ -2541,8 +2553,10 @@ const LOL_ALIASES = {
   // LPL
   'jdggaming': ['jdg', 'jd'],
   'beijingjdgesports': ['jdg', 'jdggaming', 'jd'],
-  'bilibiliblaze': ['blg', 'bilibili'],
-  'bilibiligaming': ['blg', 'bilibili', 'bilibiliblaze'],
+  // 'blg'/'bilibili' = só Bilibili Gaming (478 jogos LoL + 130 Val no DB). Saiu a entrada
+  // 'bilibiliblaze' que dividia as duas siglas: o nome não existe no DB e a academy real
+  // é "Bilibili Gaming Junior" (LDL), que fica sem alias (main ⊂ Junior → quarantine).
+  'bilibiligaming': ['blg', 'bilibili'],
   'ninerosters': ['ninerosters'],
   'weibo': ['wbg', 'weiboesports', 'weibogaming'],
   'wbgesports': ['wbg', 'weibo', 'weibogaming'],
@@ -2553,8 +2567,10 @@ const LOL_ALIASES = {
   'longzhutigers': ['lgt', 'longzhu'],
   'funplusphoenix': ['fpx'],
   'edwardgaming': ['edg'],
-  'royalnevergiveuprng': ['rng'],
-  'royalnevergiveuphighschool': ['rng'],
+  // 'rng' = só o main (231 jogos LPL/TI/VCT no DB como "Royal Never Give Up"). A entrada
+  // da academy RNG High School (ausente do DB) dividia 'rng' → tip "RNG" casaria a academy
+  // no win/loss; academy sem alias, como as rosters Challengers acima.
+  'royalnevergiveuprng': ['rng', 'royalnevergiveup'],
   'lgdesports': ['lgd'],
   'omgesports': ['omg'],
   'vici': ['vg', 'vicigaming'],
@@ -30275,6 +30291,14 @@ load();
           try { require('./lib/metrics').incr('record_tip_auto_shadow', { sport, reason }); } catch (_) {}
           return true;
         };
+        // Gate de proteção que lançou erro no caminho REAL: rebaixa pra shadow (pure mode)
+        // ou pula. Retorna true quando o handler já respondeu (skip) e deve retornar.
+        const _gateErrorFailClosed = (gate, err) => {
+          _noteFailClosed(gate, err);
+          if (_autoRouteToShadow(`${gate}_check_error`)) return false;
+          _emitSkip(`${gate}_check_error`);
+          return true;
+        };
         // Stake final (pós redutores do bot + portfolio discount) abaixo do mínimo apostável:
         // a tip REAL vira shadow (research) em vez de subir pro piso. Regra única ML/MT.
         if (!_isShadowTip && isBelowMinStake(_stakeUnitsCurrent)) {
@@ -30286,13 +30310,15 @@ load();
         // Guardrail: evita odds absurdas por bug de matching/mercado.
         // Shadow puro bypass — garante que tips com odds fora do range real
         // ainda sejam capturadas em shadow pra estudo (ex: leak severo em odd>4).
-        // 'lol' = sport pós-split (Abr/2026); 'esports' = legado. Antes só 'esports' → LoL
-        // real gravava sem o range de odds.
-        if ((sport === 'esports' || sport === 'lol') && !_bypassFiltersForShadow) {
-          const minOdds = parseFiniteNumber(process.env.LOL_MIN_ODDS) ?? 1.10;
-          const maxOdds = parseFiniteNumber(process.env.LOL_MAX_ODDS) ?? 4.00;
+        // Esports pós-split: lol/cs/dota2/valorant (+ 'esports' legado). Mesmas envs dos gates
+        // do bot (<SPORT>_MIN/MAX_ODDS); piso default 1.10 = backstop frouxo (não briga com os
+        // pisos 1.30 ML / 1.20 svs), teto default = teto do scanner do sport.
+        const _oddsRange = _ESPORTS_ODDS_RANGE[canonicalSportKey(sport)];
+        if (_oddsRange && !_bypassFiltersForShadow) {
+          const minOdds = parseFiniteNumber(process.env[`${_oddsRange.env}_MIN_ODDS`]) ?? 1.10;
+          const maxOdds = parseFiniteNumber(process.env[`${_oddsRange.env}_MAX_ODDS`]) ?? _oddsRange.max;
           if (oddsN < minOdds || oddsN > maxOdds) {
-            badRequest(res, `odds fora faixa esports (${minOdds}–${maxOdds})`);
+            badRequest(res, `odds fora faixa ${sport} (${minOdds}–${maxOdds})`);
             return;
           }
         }
@@ -30488,7 +30514,11 @@ load();
               }
             }
           }
-        } catch (e) { log('WARN', 'DEDUP-DEBUG', `MT match-level err: ${e.message} stack=${(e.stack||'').slice(0,200)}`); }
+        } catch (e) {
+          // Sem o dedup não dá pra saber se a mesma aposta real já está pendente.
+          if (_bypassFiltersForShadow) log('WARN', 'DEDUP-DEBUG', `MT match-level err (shadow): ${e.message}`);
+          else if (_gateErrorFailClosed('mt_dedup', e)) return;
+        }
 
         // Blacklist: se já foi VOID por odds errada, não gravar de novo
         // Shadow puro bypass: shadow registra tudo pra estudo (mesmo voided).
@@ -30552,11 +30582,7 @@ load();
               }
             }
           } catch (e) {
-            _noteFailClosed('ml_bucket_block', e);
-            if (!_autoRouteToShadow('ml_bucket_block_check_error')) {
-              _emitSkip('ml_bucket_block_check_error');
-              return;
-            }
+            if (_gateErrorFailClosed('ml_bucket_block', e)) return;
           }
         }
 
@@ -30641,11 +30667,7 @@ load();
               return;
             }
           } catch (e) {
-            _noteFailClosed('time_of_day', e);
-            if (!_autoRouteToShadow('time_of_day_check_error')) {
-              _emitSkip('time_of_day_check_error');
-              return;
-            }
+            if (_gateErrorFailClosed('time_of_day', e)) return;
           }
         }
 
@@ -30723,11 +30745,7 @@ load();
               return;
             }
           } catch (e) {
-            _noteFailClosed('ev_dynamic_min', e);
-            if (!_autoRouteToShadow('ev_dynamic_min_check_error')) {
-              _emitSkip('ev_dynamic_min_check_error');
-              return;
-            }
+            if (_gateErrorFailClosed('ev_dynamic_min', e)) return;
           }
         }
 
@@ -30794,17 +30812,15 @@ load();
           if (Number.isFinite(_globalMax) && sport !== 'basket') {
             evMax = Math.min(evMax, _globalMax);
           }
-          try {
-            const perSport = process.env.TIP_EV_MAX_PER_SPORT ? JSON.parse(process.env.TIP_EV_MAX_PER_SPORT) : null;
-            if (perSport && typeof perSport[sport] === 'number') evMax = perSport[sport];
-          } catch (_) {}
+          if (_TIP_EV_MAX_PER_SPORT && typeof _TIP_EV_MAX_PER_SPORT[sport] === 'number') {
+            evMax = _TIP_EV_MAX_PER_SPORT[sport];
+          }
           // Per-sport-market env override (mais específico que per-sport).
           // Format: TIP_EV_MAX_PER_SPORT_MARKET={"lol_ML":12, "lol_HANDICAP_GAMES":20, "tennis_TOTAL_GAMES":15}
-          try {
-            const perSportMarket = process.env.TIP_EV_MAX_PER_SPORT_MARKET ? JSON.parse(process.env.TIP_EV_MAX_PER_SPORT_MARKET) : null;
-            const k = `${sport}_${_mtKindUpper}`;
-            if (perSportMarket && typeof perSportMarket[k] === 'number') evMax = perSportMarket[k];
-          } catch (_) {}
+          const _evMaxSmKey = `${sport}_${_mtKindUpper}`;
+          if (_TIP_EV_MAX_PER_SPORT_MARKET && typeof _TIP_EV_MAX_PER_SPORT_MARKET[_evMaxSmKey] === 'number') {
+            evMax = _TIP_EV_MAX_PER_SPORT_MARKET[_evMaxSmKey];
+          }
           const effectiveMax = evMax + liveBonus;
           // 2026-05-06: cap usa evNFinal (pós learned-corrections) em vez de evN
           // (pré). Antes: tip com EV original 30% mas pós-shrink 18% era rejeitada
@@ -30838,7 +30854,9 @@ load();
               });
               return;
             }
-          } catch (e) { log('DEBUG', 'SPREAD-GATE', `check failed: ${e.message}`); }
+          } catch (e) {
+            if (_gateErrorFailClosed('bookmaker_spread', e)) return;
+          }
         }
 
         const p1n = norm(p1), p2n = norm(p2);
@@ -30885,7 +30903,9 @@ load();
                 _emitSkip('match_stop_loss', { units_lost: +lostU.toFixed(2), threshold: _stopLossUnits, base_match_id: baseMatchId });
                 return;
               }
-            } catch (e) { log('DEBUG', 'STOP-LOSS-MATCH', `check failed: ${e.message}`); }
+            } catch (e) {
+              if (_gateErrorFailClosed('match_stop_loss', e)) return;
+            }
           }
         }
         const isLive = t.isLive ? 1 : 0;
