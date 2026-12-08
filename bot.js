@@ -2158,7 +2158,9 @@ function _recordServerError(method, path, err) {
 }
 
 // Match lists aggregate several upstream feeds (football per-league Pinnacle fetch takes ~20s cold).
-const _SLOW_GET_RE = /^\/(football|tennis)-matches/;
+// Slow server routes (fetch many leagues upstream): football/tennis lists and the football
+// results sync (~9s warm, >15s under settle-cycle load → silent "pre-sync vazio").
+const _SLOW_GET_RE = /^\/(?:(?:football|tennis)-matches|sync-football-)/;
 function serverGet(path, sport, extraHeaders) {
   const timeoutMs = _SLOW_GET_RE.test(path) ? 60000 : 15000;
   return new Promise((resolve, reject) => {
@@ -5162,16 +5164,17 @@ async function _settleCompletedTipsInner() {
           // release) por x-admin-key header. Sem auth, /sync-football-* 401 →
           // pre-sync falha silenciosa.
           const adminHdr = process.env.ADMIN_KEY ? { 'x-admin-key': process.env.ADMIN_KEY } : undefined;
+          const _syncErr = {};
           const tryOne = async (source) => serverGet(
             `/sync-football-${source}?days=${syncDays}`, 'football', adminHdr
-          ).catch(() => null);
+          ).catch(e => { _syncErr[source] = e.message; return null; });
           let r = await tryOne(primary);
           if (!r?.ok || (r.inserted || 0) === 0) {
             const r2 = await tryOne(fallback);
             if (r2?.ok && (r2.inserted || 0) > 0) {
               log('INFO', 'SETTLE', `football pre-sync: ${r2.inserted} results upserted (${fallback} fallback ${syncDays}d)`);
             } else {
-              log('WARN', 'SETTLE', `football pre-sync vazio (primary=${primary} + fallback=${fallback}) — match_results não atualizado. Configure SOFASCORE_PROXY_BASE ou verifique rede ESPN.`);
+              log('WARN', 'SETTLE', `football pre-sync vazio (primary=${primary}${_syncErr[primary] ? ` err=${_syncErr[primary]}` : ''} + fallback=${fallback}${_syncErr[fallback] ? ` err=${_syncErr[fallback]}` : ''}) — match_results não atualizado. Configure SOFASCORE_PROXY_BASE ou verifique rede ESPN.`);
             }
           } else {
             log('INFO', 'SETTLE', `football pre-sync: ${r.inserted} results upserted (${primary} ${syncDays}d)`);
