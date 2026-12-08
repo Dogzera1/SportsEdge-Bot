@@ -4,7 +4,7 @@
 // aplicado DEPOIS dos multiplicadores + backstop do server alinhado ao bot (4u).
 
 const { canonicalSportKey, getMaxStakeUnits } = require('../lib/utils');
-const { getEvMaxCap } = require('../lib/mt-tier-classifier');
+const { getEvMaxCap, classifyTier, getTierStakeMult } = require('../lib/mt-tier-classifier');
 const { finalizeMtStake } = require('../lib/market-tip-processor');
 
 function withEnv(vars, fn) {
@@ -43,6 +43,13 @@ module.exports = function (t) {
     });
     withEnv({ MAX_STAKE_UNITS: '3' }, () => {
       t.assert(getMaxStakeUnits() === 3, `env override got ${getMaxStakeUnits()}`);
+    });
+  });
+  t.test("tier stake mult: sport 'cs' recebe o mult de cs2 (CCT = tier2_secondary 1.3)", () => {
+    withEnv({ CS2_TIER2_SECONDARY_STAKE_MULT: null, CS_TIER2_SECONDARY_STAKE_MULT: null }, () => {
+      const tier = classifyTier('cs', 'CCT South America');
+      t.assert(tier === 'tier2_secondary', `tier ${tier}`);
+      t.assert(getTierStakeMult('cs', tier) === 1.3, `mult ${getTierStakeMult('cs', tier)}`);
     });
   });
 };
