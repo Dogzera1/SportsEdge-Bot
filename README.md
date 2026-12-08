@@ -963,7 +963,6 @@ Endpoint: `GET /agents/orchestrator?workflow=daily_health`
 | `bookmaker_delta_samples` | BR vs Pinnacle delta calib (mig 056) |
 | `stale_line_events` / `super_odd_events` / `arb_events` / `velocity_events` / `book_bug_events` | Cross-book detector logs |
 | `mt_auto_promote` | Auto-promote state (mig 077) |
-| `polymarket_consensus_alerts` / `wallet_metadata` / `paper_trades` / `market_resolutions` | Polymarket integration |
 | `oracleselixir_games` / `oracleselixir_players` | LoL feature mining (26k+ rows) |
 | `dota_team_rosters` / `dota_hero_stats` / `dota_team_stats` | Dota enrichment |
 | `cs_team_stats` / `valorant_team_stats` | Esports stats |
