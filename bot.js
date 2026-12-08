@@ -6143,6 +6143,10 @@ function isLeagueBlocked(sport, league, market = null) {
   const lg = String(league || '').toLowerCase();
   const mk = market ? String(market).toUpperCase() : null;
   if (!lg) return null;
+  // P2: blocklists treat a real-money symptom. A shadow sport/league must keep collecting
+  // research there (otherwise a blocked league can never earn its way back). Re-applies
+  // automatically once the sport/league goes real.
+  if (isBucketShadowed(sp, league)) return null;
 
   // Path 1: ml_league_blocklist (auto-detected) quando market='ML'.
   if (mk === 'ML') {
