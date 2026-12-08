@@ -686,10 +686,6 @@
       </div>`;
   }
 
-  function escapeHtml(s) {
-    return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  }
-
   // 2026-05-07 (audit P2): in-flight dedup. Antes 10+ cards chamando getHistory()
   // simultaneamente todos viam cache stale → 10 fetches paralelos pra /logs/history,
   // último a resolver vencia (race). _historyInFlight retorna a MESMA promise pros
