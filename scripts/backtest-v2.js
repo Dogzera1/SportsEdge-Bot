@@ -29,21 +29,15 @@ const SHARP_CAP_PP = {
 const VALIDATE_P_TOL_PP = 8;
 const EV_SANITY_MAX = 50;
 const LOL_TIER2_EV_CAP = 25;
-const CS_TIER1_RE = /\b(major|iem\b|katowice|cologne|esl pro league|epl\b|blast premier|esports world cup|ewc|austin|rio|shanghai|paris)\b/i;
-const TIER1_REGEX = {
-  esports: /\b(lck|lec|lcs|lpl|msi\b|worlds|cblol|dota.*?(major|riyadh|the international|ti\d|dpc))\b/i,
-  cs: CS_TIER1_RE,
-  valorant: /\b(vct.*?(champions|masters|internationals)|game changers championship|valorant.*?champions)\b/i,
-  tennis: /\b(grand slam|wimbledon|us open|roland garros|australian open|atp masters|wta 1000|atp 1000|atp finals|wta finals)\b/i,
-  mma: /\b(ufc \d{3,}|ufc on |ufc fight night|ufc apex)\b/i,
-  football: /\b(premier league|la liga|bundesliga|serie a$|ligue 1|champions league|brasileirao|brasileirão|copa libertadores)\b/i,
-};
+// Tier via lib/league-tier (mesmo classificador dos gates ao vivo do bot.js).
+const { getLeagueTier, isCsGateTier1 } = require('../lib/league-tier');
+const TIER_SPORTS = new Set(['esports', 'cs', 'valorant', 'tennis', 'mma', 'football']);
 const tierOf = (sport, eventName) => {
-  const re = TIER1_REGEX[sport];
-  if (!re) return 'unknown';
-  return re.test(String(eventName || '')) ? 'tier1' : 'tier2plus';
+  if (!TIER_SPORTS.has(sport)) return 'unknown';
+  const t1 = sport === 'cs' ? isCsGateTier1(eventName) : getLeagueTier(sport, eventName) === 1;
+  return t1 ? 'tier1' : 'tier2plus';
 };
-const isLolTier1 = (s) => /\b(lck|lec|lcs|lpl|msi|worlds|cblol|cbloldbrazil|lla|pcs|lco|vcs|esports world cup)\b/i.test(s || '');
+const isLolTier1 = (s) => getLeagueTier('lol', s) === 1;
 
 function dejuice(odd1, odd2) {
   const o1 = parseFloat(odd1), o2 = parseFloat(odd2);

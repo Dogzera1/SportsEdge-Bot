@@ -34149,20 +34149,19 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
     const daysRaw = parseInt(parsed.query.days);
     const days = Number.isFinite(daysRaw) ? Math.max(1, Math.min(365, daysRaw)) : 30;
 
-    // Tier classification por sport (regex em event_name).
-    const TIER1_REGEX = {
-      esports: /\b(lck|lec|lcs|lpl|msi\b|worlds|cblol|dota.*?(major|riyadh|the international|ti\d|dpc))\b/i,
-      cs:       /\b(major|iem\b|katowice|cologne|esl pro league|epl\b|blast premier|esports world cup|ewc|austin|rio|shanghai|paris)\b/i,
-      valorant: /\b(vct.*?(champions|masters|internationals)|game changers championship|valorant.*?champions)\b/i,
-      tennis:   /\b(grand slam|wimbledon|us open|roland garros|australian open|atp masters|wta 1000|atp 1000|atp finals|wta finals)\b/i,
-      mma:      /\b(ufc \d{3,}|ufc on |ufc fight night|ufc apex)\b/i,
-      football: /\b(premier league|la liga|bundesliga|serie a$|ligue 1|champions league|brasileirao|brasileirão|copa libertadores)\b/i,
+    // Tier por sport: lib/league-tier (canônica) onde cobre; darts/snooker/tt
+    // não existem na canônica, então seguem com regex local.
+    const CANON_TIER_SPORTS = new Set([
+      'lol', 'esports', 'cs', 'cs2', 'dota2', 'valorant', 'tennis', 'football', 'basket', 'mma',
+    ]);
+    const TIER1_REGEX_EXTRA = {
       darts:    /\b(pdc world|premier league darts|world matchplay|world grand prix|uk open|players championship|european tour|grand slam|world series finals)\b/i,
       snooker:  /\b(world snooker|world championship|uk championship|masters\b|tour championship|german masters|shanghai masters|world grand prix|players championship)\b/i,
       tabletennis: /\b(wtt champions|wtt finals|wtt cup|olympics|world championships|world cup|european championships)\b/i,
     };
     const tierOf = (sport, eventName) => {
-      const re = TIER1_REGEX[sport];
+      if (CANON_TIER_SPORTS.has(sport)) return getLeagueTier(sport, eventName) === 1 ? 'tier1' : 'tier2plus';
+      const re = TIER1_REGEX_EXTRA[sport];
       if (!re) return 'unknown';
       return re.test(String(eventName || '')) ? 'tier1' : 'tier2plus';
     };

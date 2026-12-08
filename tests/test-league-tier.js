@@ -175,4 +175,27 @@ module.exports = function runTests(t) {
     t.assert(getLeagueTier('cs2', 'BLAST.tv Austin Major 2025 Europe Regional Qualifier') === 2, 'qualifier');
     t.assert(getLeagueTier('cs2', 'Austin LAN') === 3, 'Austin LAN');
   });
+
+  t.test('qualifier de evento tier 1 é tier 2', () => {
+    t.assert(getLeagueTier('cs2', 'IEM Dallas 2025 Europe Open Qualifier') === 2, 'IEM qualifier');
+    t.assert(getLeagueTier('dota2', 'The International 2026 - Regional Qualifier Europe') === 2, 'TI qualifier');
+    t.assert(getLeagueTier('lol', 'LCP 2025 Mid Season Qualifying Series') === 1, 'LCP Qualifying Series');
+  });
+
+  t.test('isCsGateTier1: ESL Pro League tier 1 só no gate CS', () => {
+    const { isCsGateTier1 } = require('../lib/league-tier');
+    t.assert(isCsGateTier1('ESL Pro League Season 22') === true, 'EPL gate tier1');
+    t.assert(getLeagueTier('cs2', 'ESL Pro League Season 22') === 2, 'EPL canônica tier2');
+    t.assert(isCsGateTier1('ESL Pro League Season 22 Europe Closed Qualifier') === false, 'EPL qualifier');
+    t.assert(isCsGateTier1('European Pro League Season 27') === false, 'European Pro League');
+  });
+
+  t.test('mt-tier-classifier: sub-bucket esports respeita tier canônico', () => {
+    const { classifyTier } = require('../lib/mt-tier-classifier');
+    t.assert(classifyTier('lol', 'LCK CL 2026 Kickoff') === 'tier2_regional', 'LCK CL');
+    t.assert(classifyTier('lol', 'LCK Spring 2024') === 'tier1_major', 'LCK');
+    t.assert(classifyTier('lol', 'Mid-Season Invitational') === 'tier0_intl', 'MSI extenso');
+    t.assert(classifyTier('cs2', 'IEM Dallas 2025 Europe Open Qualifier') === 'tier3_other', 'IEM qualifier');
+    t.assert(classifyTier('cs2', 'CCT Europe') === 'tier2_secondary', 'CCT');
+  });
 };

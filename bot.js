@@ -2419,12 +2419,10 @@ function isMainLeague(leagueSlug) {
 }
 // Detecta se liga LoL é tier1 (premier). Pra ligas tier 2-3 endurecemos gates pós-bleed
 // histórico: ROI -56% em tier2plus por EV inflado em Prime League/LFL/Rift Legends/etc.
+// Delegate pra canônica (P3): antes tratava CBLOL/LLA/PCS/VCS/LCO como tier1,
+// divergindo do Kelly tier mult (mesmo caso CBLOL do commit 7f9dcc9).
 function isLolTier1(leagueOrSlug) {
-  if (!leagueOrSlug) return false;
-  const slug = String(leagueOrSlug).toLowerCase().replace(/[^a-z0-9-]/g, '');
-  if (LOL_MAIN_LEAGUES.has(slug)) return true;
-  // Match por nome também (event_name vs leagueSlug)
-  return /\b(lck|lec|lcs|lpl|lcp|msi|worlds|cblol|cbloldbrazil|lla|pcs|lco|vcs|esports world cup)\b/i.test(String(leagueOrSlug));
+  return _leagueTierLib.getLeagueTier('lol', leagueOrSlug) === 1;
 }
 
 // Cache de drawdown por sport (atualizado a cada chamada de risk)
@@ -22855,15 +22853,10 @@ async function pollCs(runOnce = false) {
   const { getCsElo } = require('./lib/cs-ml');
   const hltv = require('./lib/hltv');
 
-  // Tier-1 keywords: Major, IEM/ESL/BLAST séries premier, Cologne/Katowice/Rio/Shanghai, EPL.
-  // 2026-05-11 audit P0-2: regex tier1 explícita; tudo que não matcha cai em tier2
-  // (CS_TIER2_MIN_EV=8). Antes CCT/ESL Challenger NA também caíam aqui (eram
-  // tier2 corretamente), mas leagueTier() retornava 1 (other) → segment gate
-  // classificava como tier3 com +2pp edge bonus only. Fix em lib/esports-runtime-features
-  // restaurou tier2 classification. Aqui apenas confirmamos que CCT/Challenger
-  // NÃO são tier1.
-  const CS_TIER1_RE = /(major|iem\b|katowice|cologne|esl pro league|epl|blast premier|blast world|blast fall|blast spring|esports world cup|ewc|austin|rio|shanghai|paris)/i;
-  const isCsTier1 = (league) => CS_TIER1_RE.test(String(league || ''));
+  // Tier-1 (Major, IEM, BLAST Premier, EWC, ESL Pro League) → CS_MIN_EV; resto
+  // cai em tier2 (CS_TIER2_MIN_EV). Delegate pra canônica (P3) — o regex inline
+  // antigo casava substring ("Austin LAN", qualifiers de Major, "*rio*").
+  const isCsTier1 = _leagueTierLib.isCsGateTier1;
 
   async function loop() {
     let _matchesForScheduler = [];
