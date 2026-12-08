@@ -5,6 +5,51 @@
 
 const { spawn } = require('child_process');
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+// Running locally, stdout dies with the terminal and /logs/ingest is an in-memory
+// buffer — mirror everything to logs/sportsedge-YYYY-MM-DD.log (local date),
+// one file per day, keeping LOG_FILE_KEEP_DAYS days (default 7).
+const LOG_DIR = path.join(__dirname, 'logs');
+const LOG_FILE_RE = /^sportsedge-(\d{4}-\d{2}-\d{2})\.log$/;
+const LOG_KEEP_DAYS = Math.max(1, parseInt(process.env.LOG_FILE_KEEP_DAYS || '7', 10) || 7);
+let _logDay = null;
+let _logStream = null;
+function _localDay() {
+  return new Date().toLocaleDateString('sv-SE'); // YYYY-MM-DD in local time
+}
+function _sweepOldLogs(today) {
+  const cutoffMs = Date.parse(today) - LOG_KEEP_DAYS * 24 * 60 * 60 * 1000;
+  for (const f of fs.readdirSync(LOG_DIR)) {
+    const m = f.match(LOG_FILE_RE);
+    if (m && Date.parse(m[1]) <= cutoffMs) fs.unlinkSync(path.join(LOG_DIR, f));
+  }
+}
+function writeLogFile(line) {
+  const day = _localDay();
+  if (day !== _logDay) {
+    if (_logStream) _logStream.end();
+    _logDay = day;
+    try {
+      fs.mkdirSync(LOG_DIR, { recursive: true });
+      _sweepOldLogs(day);
+      _logStream = fs.createWriteStream(path.join(LOG_DIR, `sportsedge-${day}.log`), { flags: 'a' });
+      _logStream.on('error', (e) => {
+        process.stderr.write(`[LAUNCHER] log file disabled until next day: ${e.message}\n`);
+        _logStream = null;
+      });
+    } catch (e) {
+      process.stderr.write(`[LAUNCHER] log file unavailable: ${e.message}\n`);
+      _logStream = null;
+    }
+  }
+  if (_logStream) _logStream.write(line + '\n');
+}
+function launcherLog(msg) {
+  console.error(msg);
+  writeLogFile(msg);
+}
 
 // Buffer de linhas pra mandar ao /logs/ingest do server (batched)
 const _pendingLines = [];
@@ -221,6 +266,24 @@ const BOT_HEAP_MB = parseInt(process.env.BOT_HEAP_MB || '180', 10);
 const SERVER_HEAP_MB = parseInt(process.env.SERVER_HEAP_MB || '200', 10);
 console.log(`[LAUNCHER] heap caps: bot=${BOT_HEAP_MB}MB server=${SERVER_HEAP_MB}MB (Railway 512 cap)`);
 
+// Echoes child lines to the console, the daily log file and (bot only) the
+// server's /logs/ingest buffer — server.js already buffers its own log lines.
+function pipeChildOutput(child, name, ingest) {
+  for (const [src, dest] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
+    let buf = '';
+    src.on('data', d => {
+      buf += d.toString('utf8');
+      const parts = buf.split('\n');
+      buf = parts.pop() || '';
+      for (const ln of parts) {
+        dest.write(ln + '\n');
+        writeLogFile(`[${name}] ${ln.replace(/\r$/, '')}`);
+        if (ingest) pipeLineToServer(ln);
+      }
+    });
+  }
+}
+
 function spawnChild(name, file) {
   // Captura stdout/stderr via pipe pra espelhar no Railway console E ingerir no buffer do server.
   // 2026-05-22 audit log memory leak (CRON-MEM +110MB rss per cron consistente, heap só +9-54MB):
@@ -237,26 +300,7 @@ function spawnChild(name, file) {
     env: process.env
   });
   _spawnTs[name] = Date.now();
-
-  let outBuf = '', errBuf = '';
-  child.stdout.on('data', d => {
-    outBuf += d.toString('utf8');
-    const parts = outBuf.split('\n');
-    outBuf = parts.pop() || '';
-    for (const ln of parts) {
-      process.stdout.write(ln + '\n');
-      pipeLineToServer(ln);
-    }
-  });
-  child.stderr.on('data', d => {
-    errBuf += d.toString('utf8');
-    const parts = errBuf.split('\n');
-    errBuf = parts.pop() || '';
-    for (const ln of parts) {
-      process.stderr.write(ln + '\n');
-      pipeLineToServer(ln);
-    }
-  });
+  pipeChildOutput(child, name, true);
 
   child.on('exit', (code, signal) => {
     _crashCount[name] = (_crashCount[name] || 0) + 1;
@@ -264,12 +308,12 @@ function spawnChild(name, file) {
     _writeChildExit(name, code, signal, uptimeMs);
     // Backoff exponencial: 3s, 6s, 12s, 24s, max 60s
     const delay = Math.min(3000 * Math.pow(2, Math.min(_crashCount[name] - 1, 4)), 60000);
-    console.error(`[LAUNCHER] ${name} exited (code=${code} signal=${signal} uptime=${Math.round(uptimeMs/1000)}s) — restart #${_crashCount[name]} em ${delay/1000}s`);
+    launcherLog(`[LAUNCHER] ${name} exited (code=${code} signal=${signal} uptime=${Math.round(uptimeMs/1000)}s) — restart #${_crashCount[name]} em ${delay/1000}s`);
     setTimeout(() => spawnChild(name, file), delay);
   });
 
   child.on('error', (err) => {
-    console.error(`[LAUNCHER] ${name} error: ${err.message}`);
+    launcherLog(`[LAUNCHER] ${name} error: ${err.message}`);
   });
 
   return child;
@@ -295,7 +339,8 @@ function spawnServerWithPortRetry() {
   const srvFlags = [`--max-old-space-size=${SERVER_HEAP_MB}`];
   if (exposeGc) srvFlags.unshift('--expose-gc');
   srvFlags.push('server.js');
-  const srv = spawn(process.execPath, srvFlags, { stdio: 'inherit', env });
+  const srv = spawn(process.execPath, srvFlags, { stdio: ['inherit', 'pipe', 'pipe'], env });
+  pipeChildOutput(srv, 'server.js', false);
 
   // 2026-05-06: bot spawn delay 3s→10s. Antes, com server crashing+port-retry,
   // bot subia em 3s com env stale (PORT/SERVER_PORT do parent já mutado mid-flight),
@@ -318,17 +363,17 @@ function spawnServerWithPortRetry() {
       PORT = next;
       process.env.SERVER_PORT = next;
       process.env.PORT = next;
-      console.error(`[LAUNCHER] server.js saiu rápido (code=1). Tentando PORT=${next}...`);
+      launcherLog(`[LAUNCHER] server.js saiu rápido (code=1). Tentando PORT=${next}...`);
       setTimeout(() => spawnServerWithPortRetry(), 800);
       return;
     }
 
-    console.error(`[LAUNCHER] server.js exited (code=${code} signal=${signal}) — restarting in 3s`);
+    launcherLog(`[LAUNCHER] server.js exited (code=${code} signal=${signal}) — restarting in 3s`);
     setTimeout(() => spawnServerWithPortRetry(), 3000);
   });
 
   srv.on('error', (err) => {
-    console.error(`[LAUNCHER] server.js error: ${err.message}`);
+    launcherLog(`[LAUNCHER] server.js error: ${err.message}`);
   });
 
   return srv;

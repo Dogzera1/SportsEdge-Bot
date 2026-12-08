@@ -1312,6 +1312,21 @@ function _setIntervalJittered(fn, baseMs, jitterMs = 60000) {
   setTimeout(tick, bootDelay);
 }
 
+// Daily crons gated on one exact UTC hour never run if the machine is asleep or
+// off during that hour (local runtime). Same idea as db_backup's lastBackupAgeMs
+// overdue check: the last run is persisted in `settings`, so a cron more than 26h
+// stale runs on the next tick regardless of the hour, and survives restarts.
+const _DAILY_CRON_OVERDUE_MS = 26 * 60 * 60 * 1000;
+function _isDailyCronOverdue(name) {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(`cron_last_run_${name}`);
+  const lastMs = row ? Date.parse(row.value) : NaN;
+  return !Number.isFinite(lastMs) || Date.now() - lastMs > _DAILY_CRON_OVERDUE_MS;
+}
+function _markDailyCronRun(name) {
+  db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
+    .run(`cron_last_run_${name}`, new Date().toISOString());
+}
+
 // ── Memory watchdog (com auto-tune dinâmico) ──
 // Monitora process.memoryUsage().rss e mantém histograma das últimas 7d
 // (288 amostras × 5min × 7d). Threshold dinâmico = P95 baseline × 1.3 quando
@@ -26142,8 +26157,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       const now = new Date();
       const today = now.toISOString().slice(0, 10);
       if (_hltvResultsLastDay === today) return;
-      if (now.getUTCHours() !== hourUtc) return;
+      if (now.getUTCHours() !== hourUtc && !_isDailyCronOverdue('hltv_results_sync')) return;
       _hltvResultsLastDay = today;
+      _markDailyCronRun('hltv_results_sync');
       try {
         const { syncHltvResults } = require('./lib/hltv-results-sync');
         const maxPages = parseInt(process.env.HLTV_RESULTS_SYNC_PAGES || '5', 10) || 5;
@@ -26938,8 +26954,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     const today = now.toISOString().slice(0, 10);
     if (_lastStuckVoidDay === today) return;
     const hourUtc = parseInt(process.env.AUTO_VOID_STUCK_HOUR_UTC || '3', 10);
-    if (now.getUTCHours() !== hourUtc) return;
+    if (now.getUTCHours() !== hourUtc && !_isDailyCronOverdue('auto_void_stuck')) return;
     _lastStuckVoidDay = today;
+    _markDailyCronRun('auto_void_stuck');
 
     // 2026-05-11 fix void rate 64% football: 24h→192h (8d). Tips MT football
     // são emitidas até 7d antes do match — threshold 24h voidava prematuro.
@@ -29849,10 +29866,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     if (/^(0|false|no)$/i.test(String(process.env.SETTLE_GAP_DETECTOR_AUTO ?? 'true'))) return;
     const hourUtc = parseInt(process.env.SETTLE_GAP_HOUR_UTC || '5', 10);
     const now = new Date();
-    if (now.getUTCHours() !== hourUtc) return;
+    if (now.getUTCHours() !== hourUtc && !_isDailyCronOverdue('settle_gap_detector')) return;
     const today = now.toISOString().slice(0, 10);
     if (_lastSettleGapDay === today) return;
     _lastSettleGapDay = today;
+    _markDailyCronRun('settle_gap_detector');
     try {
       const { findSettleGaps } = require('./lib/settle-gap-detector');
       const propagateMtResultToTips = require('./lib/mt-result-propagator');

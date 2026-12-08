@@ -3574,6 +3574,22 @@ const migrations = [
       }
     },
   },
+  {
+    id: '132_drop_redundant_tips_indexes',
+    up(db) {
+      // Mig 071 already dropped these, but lib/database.js recreated them on every
+      // boot. Each is a left prefix (or exact copy) of a kept index, so the planner
+      // switches to the composite with no loss (EXPLAIN QUERY PLAN checked):
+      //   idx_tips_sport_sent   (sport, sent_at)  == idx_tips_sport_sent_at
+      //   idx_tips_sport        (sport)           ⊂  idx_tips_sport_sent_at
+      //   idx_tips_sport_result (sport, result)   ⊂  idx_tips_sport_result_settled
+      //   idx_tips_match_id     (match_id)        ⊂  idx_tips_match_sport
+      // Fewer indexes = less write amplification on every tips insert/settle.
+      for (const name of ['idx_tips_sport_sent', 'idx_tips_sport', 'idx_tips_sport_result', 'idx_tips_match_id']) {
+        db.exec(`DROP INDEX IF EXISTS ${name}`);
+      }
+    },
+  },
 ];
 
 function applyMigrations(db) {
