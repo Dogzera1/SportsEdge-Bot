@@ -5,20 +5,22 @@ const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
 const { createEloSystem } = require('../lib/elo-rating');
+const { dedupMatchResults } = require('../lib/match-results-dedup');
 const { _applyIsotonicBlocks } = require('../lib/brier-holdout-eval');
 const M = require('../lib/lol-match-metrics');
 
 const db = new Database(path.join(__dirname, '..', 'sportsedge.db'), { readonly: true });
-const ELO_CONFIG = { kBase: 32, kMin: 10, kScale: 40, halfLifeDays: 0, confidenceScale: 20, confidenceFloor: 5 };
+const ELO_CONFIG = { kBase: 64, kMin: 32, kScale: 40, halfLifeDays: 0, confidenceScale: 20, confidenceFloor: 5 };
 const clamp01 = (p) => Math.max(1e-6, Math.min(1 - 1e-6, p));
 
-const games = db.prepare(`
-  SELECT team1, team2, winner, final_score, resolved_at
+const rawGames = db.prepare(`
+  SELECT match_id, team1, team2, winner, final_score, resolved_at
   FROM match_results
   WHERE game='dota2' AND winner IS NOT NULL AND winner!=''
     AND team1 IS NOT NULL AND team2 IS NOT NULL
   ORDER BY resolved_at ASC
 `).all();
+const games = dedupMatchResults(rawGames, 'dota2');
 
 const elo = createEloSystem(ELO_CONFIG);
 const samples = []; // { p: P(team1 wins), y }
