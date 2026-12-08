@@ -11995,9 +11995,7 @@ setInterval(load, 10000);
       const { tennisSinglePlayerNameMatch } = require('./lib/tennis-match');
       const winner = best.winner;
       const score = best.final_score || '';
-      const _walkoverRe = /\b(ret|retir|w\.?o\.?|walkover|abandoned|cancell?ed|no\s*contest|w\/o|wd\b|withdrew|disqualif|\bdq\b|\bnc\b|overturned|forfeit|forfeited)\b/i;
-      const isWalkover = score && (_walkoverRe.test(score)
-        || require('./lib/market-tips-shadow').tennisMatchNotCompleted(score));
+      const isWalkover = !!score && require('./lib/market-tips-shadow').tennisMatchNotCompleted(score);
       const nameMatched = tennisSinglePlayerNameMatch(tip.tip_participant, winner);
       const result = isWalkover ? 'void' : (nameMatched ? 'win' : 'loss');
       const settleResult = db.transaction(() => {
@@ -19294,9 +19292,8 @@ load();
 
       const summary = { ok: true, sport_filter: sportFilter || 'all', days, attempted: 0, settled: 0, voided: 0, skipped: 0, errors: 0, samples: [] };
       const _norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      // 2026-04-28: regex expandida pra MMA — DQ (disqualification),
-      // NC (no contest abreviado), TKO N/A, technical decision overturned.
-      const _walkoverRe = /\b(ret|retir|w\.?o\.?|walkover|abandoned|cancell?ed|no\s*contest|w\/o|wd|withdrew|disqualif|\bdq\b|\bnc\b|overturned|forfeit|forfeited)\b/i;
+      // Canonical void-token regex (covers MMA DQ / NC / overturned too).
+      const { TENNIS_NOT_COMPLETED_RE: _walkoverRe } = require('./lib/market-tips-shadow');
 
       // Map sport→game_in_match_results (CS legado é 'cs' OR 'cs2')
       const gameMap = { lol: ['lol','esports'], dota2: ['dota2','esports'], cs: ['cs','cs2'], cs2: ['cs','cs2'], valorant: ['valorant','esports'], tennis: ['tennis'], football: ['football'], mma: ['mma'], snooker: ['snooker'], darts: ['darts'], tabletennis: ['tabletennis'] };
@@ -23299,7 +23296,7 @@ load();
         }
         // Step 3: score validade — walkover/retirement
         const mr = within[0];
-        if (mr.final_score && /\b(walkover|w\/o|retired|retirement|abandoned|cancelled|canceled)\b/i.test(String(mr.final_score))) {
+        if (mr.final_score && require('./lib/market-tips-shadow').TENNIS_NOT_COMPLETED_RE.test(String(mr.final_score))) {
           trace.reason = 'walkover_or_retired';
           traces.push(trace); continue;
         }
@@ -36037,7 +36034,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
         // idem. ESPN sometimes retorna winner mesmo em RET; sem essa guard,
         // tip do perdedor virava loss fantasma.
         const _scoreStr = String(score || '').trim();
-        const _walkoverRe = /\b(ret|retir|w\.?o\.?|walkover|abandoned|cancell?ed|no\s*contest|w\/o|wd\b|withdrew|disqualif|\bdq\b|\bnc\b|overturned|forfeit|forfeited)\b/i;
+        const { TENNIS_NOT_COMPLETED_RE: _walkoverRe } = require('./lib/market-tips-shadow');
         // Tennis: a structurally incomplete set-by-set score ("6-2 3-1", no RET token)
         // is a retirement too. Set-count strings ("2-1 completed") parse to null → false.
         const _isWalkover = _scoreStr && (_walkoverRe.test(_scoreStr)
