@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const initDatabase = require('../lib/database');
 const { getDaysSincePatch, isPostPatchWindow } = require('../lib/lol-patches');
+const { dedupMatchResults } = require('../lib/match-results-dedup');
 
 const argv = process.argv.slice(2);
 function argVal(name, def) {
@@ -321,8 +322,9 @@ function getTeamStats(name, season, split) {
   return null;
 }
 
-// Carrega matches ordenados
-const rows = db.prepare(`
+// Carrega matches ordenados. Dedup cross-source: sem ele a mesma partida entra
+// 2-3x (ps_/golgg_/hltv_/od_) e cópias caem em train e test → métricas vazadas.
+const rawRows = db.prepare(`
   SELECT match_id, team1, team2, winner, final_score, league, resolved_at
   FROM match_results
   WHERE game = ?
@@ -332,8 +334,9 @@ const rows = db.prepare(`
     AND resolved_at IS NOT NULL
   ORDER BY resolved_at ASC
 `).all(GAME);
+const rows = dedupMatchResults(rawRows, GAME);
 
-console.log(`[extract-es] ${rows.length} rows carregados`);
+console.log(`[extract-es] ${rows.length} rows carregados (${rawRows.length - rows.length} duplicatas cross-source removidas)`);
 if (!rows.length) { console.error('[extract-es] sem dados'); process.exit(1); }
 
 // ── Normalização ──

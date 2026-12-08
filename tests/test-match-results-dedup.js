@@ -1,0 +1,70 @@
+/**
+ * Read-side cross-source dedup of match_results (lib/match-results-dedup).
+ * Roda via: node tests/run.js
+ */
+const { dedupMatchResults } = require('../lib/match-results-dedup');
+
+const row = (match_id, team1, team2, winner, resolved_at) => ({ match_id, team1, team2, winner, resolved_at });
+const ids = rows => rows.map(r => r.match_id).sort().join(',');
+
+module.exports = function runTests(t) {
+  t.test('cross-source copy of the same series collapses to the canonical source', () => {
+    const out = dedupMatchResults([
+      row('golgg_1', 'T1', 'Dplus KIA', 'Dplus KIA', '2026-04-17 23:00:00'),
+      row('ps_9', 'Dplus KIA', 'T1 Esports', 'Dplus KIA', '2026-04-17 11:20:00'),
+    ], 'lol');
+    t.assert(ids(out) === 'ps_9', `got ${ids(out)}`);
+  });
+
+  t.test('<game>_ps_<id> is the same row as ps_<id>', () => {
+    const out = dedupMatchResults([
+      row('ps_5', 'A', 'B', 'A', '2026-12-08 11:45:15'),
+      row('valorant_ps_5', 'A', 'B', 'A', '2026-12-08 11:45:15'),
+    ], 'valorant');
+    t.assert(out.length === 1, `got ${ids(out)}`);
+  });
+
+  t.test('two real series between the same teams on the same day stay two rows', () => {
+    const out = dedupMatchResults([
+      row('ps_1', 'A', 'B', 'A', '2026-05-03 12:00:00'),
+      row('ps_2', 'A', 'B', 'A', '2026-05-03 18:00:00'),
+      row('hltv_1', 'A', 'B', 'A', '2026-05-03 03:00:00'),
+      row('hltv_2', 'A', 'B', 'A', '2026-05-03 03:00:00'),
+    ], 'cs2');
+    t.assert(ids(out) === 'ps_1,ps_2', `got ${ids(out)}`);
+  });
+
+  t.test('maps of a series without a series row are not collapsed', () => {
+    const out = dedupMatchResults([
+      row('od_1', 'A', 'B', 'A', '2026-12-08 10:00:00'),
+      row('od_2', 'A', 'B', 'B', '2026-12-08 10:50:00'),
+      row('od_3', 'A', 'B', 'A', '2026-12-08 11:40:00'),
+    ], 'dota2');
+    t.assert(out.length === 3, `got ${ids(out)}`);
+  });
+
+  t.test('map rows covered by the series row are dropped, whatever the map winner', () => {
+    const out = dedupMatchResults([
+      row('ps_7', 'Spirit Academy', 'PuckChamp', 'Spirit Academy', '2026-12-08 12:28:41'),
+      row('od_1', 'Team Spirit Academy', 'PuckChamp', 'PuckChamp', '2026-12-08 10:45:37'),
+      row('od_2', 'Team Spirit Academy', 'PuckChamp', 'Team Spirit Academy', '2026-12-08 12:09:19'),
+    ], 'dota2');
+    t.assert(ids(out) === 'ps_7', `got ${ids(out)}`);
+  });
+
+  t.test('different winner is not a duplicate', () => {
+    const out = dedupMatchResults([
+      row('ps_1', 'A', 'B', 'A', '2026-05-03 12:00:00'),
+      row('hltv_1', 'A', 'B', 'B', '2026-05-03 03:00:00'),
+    ], 'cs2');
+    t.assert(out.length === 2, `got ${ids(out)}`);
+  });
+
+  t.test('academy roster is a different team from the main roster', () => {
+    const out = dedupMatchResults([
+      row('ps_1', 'T1', 'KT', 'T1', '2026-05-03 12:00:00'),
+      row('golgg_1', 'T1 Academy', 'KT', 'T1 Academy', '2026-05-03 23:00:00'),
+    ], 'lol');
+    t.assert(out.length === 2, `got ${ids(out)}`);
+  });
+};
