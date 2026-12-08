@@ -130,6 +130,31 @@ module.exports = function (t) {
     t.assert(r === 'loss', `expected loss, got ${r}`);
   });
 
+  // ── Football BTTS / doubleChance / correctScore reachable (row reversed: Wolves won 3-1) ──
+  t.test('football btts yes wins on 1-3', () => {
+    const r = footballCase('btts', 'yes', null);
+    t.assert(r === 'win', `expected win, got ${r}`);
+  });
+  t.test('football doubleChance scanner side h_d (Wolves or draw) wins', () => {
+    const r = footballCase('doubleChance', 'h_d', null);
+    t.assert(r === 'win', `expected win, got ${r}`);
+  });
+  t.test('football doubleChance d_a (draw or Chelsea) loses', () => {
+    const r = footballCase('doubleChance', 'd_a', null);
+    t.assert(r === 'loss', `expected loss, got ${r}`);
+  });
+  t.test('football correctScore oriented to shadow home-away (3-1 wins, row says 1-3)', () => {
+    const r = footballCase('correctScore', '3-1', null);
+    t.assert(r === 'win', `expected win, got ${r}`);
+  });
+  t.test('football btts is not voided by cleanup #1 after 3 days', () => {
+    const db = seedDb();
+    const id = addTip(db, { sport: 'football', team1: 'Wolves', team2: 'Chelsea', market: 'btts',
+      side: 'yes', created_at: ts(-100), match_start_at: iso(-4) });
+    settleShadowTips(db);
+    t.assert(row(db, id).result === null, `expected pending, got ${row(db, id).result}`);
+  });
+
   // ── Tennis: retirement without RET token + HG orientation by sets ──
   t.test('parseTennisScore: "7-6(7-5) 6-4" tiebreak is not an extra set', () => {
     const p = parseTennisScore('7-6(7-5) 6-4');
