@@ -215,13 +215,13 @@ module.exports = function runTests(t) {
     t.assert(getLeagueTier('tennis', 'Romeville Masters') === 3, 'substring de cidade');
   });
 
-  t.test('esports: BLAST Open/Bounty/Rivals, DreamLeague e VCT puro → tier 1', () => {
+  t.test('esports: BLAST Open/Rivals e DreamLeague → tier 1; BLAST Bounty e VCT puro → tier 2', () => {
     t.assert(getLeagueTier('cs', 'BLAST Open Lisbon 2025') === 1, 'BLAST Open');
-    t.assert(getLeagueTier('cs', 'BLAST Bounty 2025 Season 1 Finals') === 1, 'BLAST Bounty');
+    t.assert(getLeagueTier('cs', 'BLAST Bounty 2025 Season 1 Finals') === 2, 'BLAST Bounty');
     t.assert(getLeagueTier('cs', 'BLAST Rivals 2025 Season 2') === 1, 'BLAST Rivals');
     t.assert(getLeagueTier('dota2', 'Dota 2 - DreamLeague') === 1, 'DreamLeague (Pinnacle)');
     t.assert(getLeagueTier('dota2', 'DreamLeague Season 27') === 1, 'DreamLeague S27');
-    t.assert(getLeagueTier('valorant', 'VCT') === 1, 'VCT');
+    t.assert(getLeagueTier('valorant', 'VCT') === 2, 'VCT');
   });
 
   t.test('esports: acesso/qualifier dos mesmos circuitos → tier 2', () => {

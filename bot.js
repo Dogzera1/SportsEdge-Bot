@@ -2401,37 +2401,6 @@ async function getRiskSnapshotCached() {
   return snap;
 }
 
-// @DORMANT 2026-12-08 — multiplicadores de stake por liga LoL (LOL_LEAGUE_RISK_MULTIPLIERS).
-// Só valiam pra sport='esports'; desde o split as tips gravam lol/cs/dota2/valorant, então
-// applyGlobalRisk usa 1.0 pra todo mundo. NÃO religado: só reduz (≤1.0), os valores não
-// têm dado documentado, as chaves são slugs LoL (CS/Dota/Val cairiam todos no default 0.6,
-// LCK CL/EMEA Masters caem no 0.6 pelo strip de espaço) e o tier de stake já é coberto
-// por KELLY_TIER_MULT_<SPORT>_<TIER> (compor os dois conta o tier duas vezes). Decisão humana:
-// religar só pra lol ou deletar.
-const _leagueRiskMultipliers = (() => {
-  try {
-    const custom = process.env.LOL_LEAGUE_RISK_MULTIPLIERS;
-    if (custom) return JSON.parse(custom);
-  } catch(_) {}
-  return {
-    // T1 — sem redução
-    lck: 1.0, lcs: 1.0, lec: 1.0, lpl: 1.0, worlds: 1.0, msi: 1.0,
-    cblol: 0.9, 'cblol-brazil': 0.9, lla: 0.9, pcs: 0.9, lco: 0.9, vcs: 0.9,
-    // T2 — redução de 25-40%
-    'prime-league': 0.7, primeleague: 0.7, 'emea-masters': 0.75, 'lck-cl': 0.75,
-    lfl: 0.7, nlc: 0.7, 'ultraliga': 0.7, lit: 0.65, les: 0.65, lrn: 0.65, lrs: 0.65,
-    'road-of-legends': 0.65, nacl: 0.7, ldl: 0.75,
-    // T3 — redução de 50%
-    default: 0.6,
-  };
-})();
-
-function getLeagueRiskMultiplier(leagueSlug) {
-  if (!leagueSlug) return _leagueRiskMultipliers.default ?? 0.6;
-  const slug = String(leagueSlug).toLowerCase().replace(/[^a-z0-9-]/g, '');
-  return _leagueRiskMultipliers[slug] ?? _leagueRiskMultipliers.default ?? 0.6;
-}
-
 // Ligas bloqueadas — controlado por LOL_BLOCK_MAIN_LEAGUES (default: false = sem bloqueio)
 const _LOL_BLOCK_MAIN = /^(1|true|yes)$/i.test(String(process.env.LOL_BLOCK_MAIN_LEAGUES || 'false'));
 const LOL_MAIN_LEAGUES = new Set([
@@ -2812,9 +2781,6 @@ async function applyGlobalRisk(sport, desiredUnits, leagueSlug) {
     drawdownMult = r.mult;
   }
 
-  // Ajuste por liga: @DORMANT (ver _leagueRiskMultipliers) — 'esports' não é mais gravado,
-  // então é 1.0 em todos os sports; tier de stake vem de KELLY_TIER_MULT.
-  const leagueMult = (sport === 'esports' && leagueSlug) ? getLeagueRiskMultiplier(leagueSlug) : 1.0;
 
   // Stake multiplier dinâmico (performance histórica): league ROI × streak × daily stop-loss
   let perfMult = 1.0;
@@ -2851,7 +2817,7 @@ async function applyGlobalRisk(sport, desiredUnits, leagueSlug) {
 
   // Sem piso: Math.max(0.5, …) anulava drawdown/trust/tier. Abaixo do mínimo a
   // stake segue pequena e o server rebaixa a tip pra shadow (stake_below_min).
-  const _rawUnits = desiredUnits * leagueMult * drawdownMult * perfMult * sportMult * dynMult;
+  const _rawUnits = desiredUnits * drawdownMult * perfMult * sportMult * dynMult;
   let adjusted = isBelowMinStake(_rawUnits) ? snapBelowMinStake(_rawUnits) : Math.round(_rawUnits * 2) / 2;
 
   // ── Cap composto: limita amplificação total dos multipliers em applyGlobalRisk ──
@@ -2904,14 +2870,13 @@ async function applyGlobalRisk(sport, desiredUnits, leagueSlug) {
                : stakeCapped ? 'stake_capped'
                : drawdownMult < 1 ? 'drawdown_reduction'
                : perfMult !== 1.0 ? 'perf_adjusted'
-               : leagueMult < 1 ? 'league_tier_reduction'
                : sportMult !== 1.0 ? 'sport_adjusted'
                : 'ok';
   if (adjusted !== desiredUnits) {
     const perfStr = perfMult !== 1.0 ? ` perf=${perfMult}(${perfReasons.slice(0,2).join(';')})` : '';
     const spStr = sportMult !== 1.0 ? ` sport=${sportMult}` : '';
     const dynStr = dynMult !== 1.0 ? ` dynSport=${dynMult}(${sportPerf.reason} ROI=${sportPerf.roi}%)` : '';
-    log('INFO', 'RISK', `${sport}${leagueSlug ? ` (${leagueSlug})` : ''}: ${desiredUnits}u→${adjusted}u (league=${leagueMult} drawdown=${drawdownMult}${perfStr}${spStr}${dynStr}${stakeCapped ? ' capped' : ''})`);
+    log('INFO', 'RISK', `${sport}${leagueSlug ? ` (${leagueSlug})` : ''}: ${desiredUnits}u→${adjusted}u (drawdown=${drawdownMult}${perfStr}${spStr}${dynStr}${stakeCapped ? ' capped' : ''})`);
   }
   return { ok: true, units: adjusted, reason };
 }
