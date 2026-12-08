@@ -6424,20 +6424,21 @@ function getKellyFraction(sport, conf, market = null, league = null, side = null
       if (Number.isFinite(v) && v > 0 && v <= 0.5) baseFraction = v;
     }
   }
-  // Auto-tune runtime state (daily cron runKellyAutoTune)
-  // 2026-05-11: cap raised 1.2→1.5 pra permitir +50% boost em sweet spots
-  // validados (alinha com kelly-auto-tune.js multCeiling=1.50).
+  // Auto-tune runtime state (daily cron runKellyAutoTune). Janela de validade lida da
+  // mesma fonte do cron (kelly-auto-tune DEFAULT_CONFIG ← KELLY_AUTO_TUNE_CEILING/FLOOR,
+  // default 0.20–1.50): antes 1.5 hardcoded ignorava o env SAGRADO.
   if (baseFraction == null) {
     try {
+      const { multFloor: _ktFloor, multCeiling: _ktCeil } = require('./lib/kelly-auto-tune').DEFAULT_CONFIG;
       if (mktNorm) {
         const marketMult = _gatesRuntimeState.getGateValue(sp, `kelly_mult|${mktNorm}`);
-        if (Number.isFinite(marketMult) && marketMult >= 0.2 && marketMult <= 1.5) {
+        if (Number.isFinite(marketMult) && marketMult >= _ktFloor && marketMult <= _ktCeil) {
           baseFraction = _KELLY_DEFAULTS[key] * marketMult;
         }
       }
       if (baseFraction == null) {
         const autoMult = _gatesRuntimeState.getGateValue(sp, 'kelly_mult');
-        if (Number.isFinite(autoMult) && autoMult >= 0.2 && autoMult <= 1.5) {
+        if (Number.isFinite(autoMult) && autoMult >= _ktFloor && autoMult <= _ktCeil) {
           baseFraction = _KELLY_DEFAULTS[key] * autoMult;
         }
       }

@@ -30347,7 +30347,9 @@ load();
         // Guardrail: evita odds absurdas por bug de matching/mercado.
         // Shadow puro bypass — garante que tips com odds fora do range real
         // ainda sejam capturadas em shadow pra estudo (ex: leak severo em odd>4).
-        if (sport === 'esports' && !_bypassFiltersForShadow) {
+        // 'lol' = sport pós-split (Abr/2026); 'esports' = legado. Antes só 'esports' → LoL
+        // real gravava sem o range de odds.
+        if ((sport === 'esports' || sport === 'lol') && !_bypassFiltersForShadow) {
           const minOdds = parseFiniteNumber(process.env.LOL_MIN_ODDS) ?? 1.10;
           const maxOdds = parseFiniteNumber(process.env.LOL_MAX_ODDS) ?? 4.00;
           if (oddsN < minOdds || oddsN > maxOdds) {
@@ -31078,7 +31080,9 @@ load();
           sport, matchId: String(matchId), eventName,
           p1, p2,
           tipParticipant, odds: oddsN,
-          ev: evN, stake: stakeStr, stake_reais: _stakeReaisPre, confidence: confidenceStr,
+          // evNFinal = EV pós learned-corrections, coerente com model_p_pick corrigido
+          // (antes gravava o EV pré-correção ao lado do p já encolhido).
+          ev: evNFinal, stake: stakeStr, stake_reais: _stakeReaisPre, confidence: confidenceStr,
           isLive, botToken: botTokenStr, market_type: marketTypeStr,
           model_p1: modelP1,
           model_p2: modelP2,
