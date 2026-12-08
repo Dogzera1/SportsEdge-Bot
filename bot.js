@@ -1538,6 +1538,25 @@ function reportBug(module, err, ctx = {}) {
   } catch (_) {}
 }
 
+// Erro num gate do caminho de tip REAL = NÃO APOSTA + LOG ERROR + DM admin (CLAUDE.md
+// "Dinheiro e apostas"). reportBug só DMa bugs de código; este alerta cobre qualquer erro
+// (DB lock, lib ausente, server fora). Cooldown por module evita flood em loop.
+const _failClosedAlertAt = new Map();
+function alertFailClosed(module, detail) {
+  log('ERROR', module, `fail-closed: ${detail}`);
+  const now = Date.now();
+  if (now - (_failClosedAlertAt.get(module) || 0) < BUG_REPORT_COOLDOWN_MS) return;
+  _failClosedAlertAt.set(module, now);
+  if (!ADMIN_IDS.size) return;
+  const token = resolveAlertsToken();
+  if (!token) return;
+  const dm = `🛑 *Fail-closed* — *${module}*\n${String(detail).replace(/[`*_]/g, '').slice(0, 300)}\n`
+    + '_Tip real bloqueada ou rebaixada pra shadow._';
+  for (const id of ADMIN_IDS) {
+    sendDM(token, id, dm).catch(e => log('WARN', 'FAIL-CLOSED-DM', `adminId=${id}: ${e.message}`));
+  }
+}
+
 /**
  * Pipeline health check: conta rejeições por sport na última hora.
  * Se sport tem >=PIPELINE_STUCK_THRESHOLD rejections + 0 tips sent → log WARN.
@@ -2337,6 +2356,11 @@ function serverPost(path, body, sport, extraHeaders) {
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
             parsed.__status = res.statusCode;
             parsed.__path = path;
+            // Server sinaliza gate que falhou fechado (tip real bloqueada/rebaixada) — DM admin.
+            if (pathBase === '/record-tip' && Array.isArray(parsed.failClosed) && parsed.failClosed.length) {
+              alertFailClosed('RECORD-TIP',
+                `${body?.sport || sport || '?'} ${body?.p1} vs ${body?.p2}: ${parsed.failClosed.join(', ')}`);
+            }
           }
           resolve(parsed);
         }
@@ -2655,7 +2679,11 @@ function _getDailyTipCount(sport) {
         AND COALESCE(is_shadow, 0) = 0
     `).get(sport, offsetMod, `${tzH >= 0 ? '-' : '+'}${Math.abs(tzH)} hours`);
     return r?.n || 0;
-  } catch (_) { return 0; }
+  } catch (e) {
+    // null = contagem desconhecida; caller bloqueia (fail-closed), nunca assume 0.
+    log('ERROR', 'RISK', `${sport}: daily tip count falhou: ${e.message}`);
+    return null;
+  }
 }
 
 async function applyGlobalRisk(sport, desiredUnits, leagueSlug) {
@@ -2666,6 +2694,10 @@ async function applyGlobalRisk(sport, desiredUnits, leagueSlug) {
   const dailyLimit = _getDailyTipLimit(sport);
   if (dailyLimit != null) {
     const count = _getDailyTipCount(sport);
+    if (count == null) {
+      alertFailClosed('RISK-DAILY-LIMIT', `${sport}: contagem diária falhou com limite ${dailyLimit} configurado — BLOQUEADO`);
+      return { ok: false, units: 0, reason: 'daily_limit_check_error' };
+    }
     if (count >= dailyLimit) {
       log('WARN', 'RISK', `${sport}: daily tip limit ${count}/${dailyLimit} atingido — BLOQUEADO até 00:00`);
       return { ok: false, units: 0, reason: 'daily_tip_limit' };
@@ -2730,8 +2762,24 @@ async function applyGlobalRisk(sport, desiredUnits, leagueSlug) {
   };
 
   if (!cached || Date.now() - cached.checkedAt > DRAWDOWN_CACHE_TTL) {
+    let bk = null;
+    let bkErr = null;
     try {
-      const bk = await serverGet(`/bankroll`, sport).catch(() => null);
+      bk = await serverGet(`/bankroll`, sport);
+    } catch (e) { bkErr = e; }
+    if (!bk) {
+      // Sem banca não dá pra medir drawdown. Usa o último DD conhecido (mesmo expirado);
+      // sem nenhum, bloqueia — cortar stake em queda é proteção, não enriquecimento.
+      if (cached) {
+        log('WARN', 'RISK', `${sport}: /bankroll indisponível (${bkErr?.message || 'vazio'}) — usando DD em cache`);
+        const r = applyFromPct(cached.pct);
+        if (r.ok === false) return r;
+        drawdownMult = r.mult;
+      } else {
+        alertFailClosed('RISK-DRAWDOWN', `${sport}: /bankroll indisponível (${bkErr?.message || 'vazio'}) sem DD em cache — BLOQUEADO`);
+        return { ok: false, units: 0, reason: 'drawdown_check_error' };
+      }
+    } else {
       if (bk?.initialBanca && bk.initialBanca > 0 && bk?.currentBanca != null) {
         // 2026-05-06: peak-based DD verdadeiro (vs growth-from-initial misnamed
         // como "drawdown" antes). Server retorna peakBanca via SQL window function.
@@ -2754,7 +2802,7 @@ async function applyGlobalRisk(sport, desiredUnits, leagueSlug) {
         if (r.ok === false) return r;
         drawdownMult = r.mult;
       }
-    } catch (_) {}
+    }
   } else {
     const r = applyFromPct(cached.pct);
     if (r.ok === false) return r;
@@ -2768,17 +2816,23 @@ async function applyGlobalRisk(sport, desiredUnits, leagueSlug) {
   let perfMult = 1.0;
   let perfReasons = [];
   if (leagueSlug) {
+    // /stake-multiplier carrega o daily stop-loss (sm.blocked): sem resposta não há como
+    // saber se o stop-loss disparou → fail-closed.
+    let sm = null;
+    let smErr = null;
     try {
-      const sm = await serverGet(`/stake-multiplier?sport=${encodeURIComponent(sport)}&league=${encodeURIComponent(leagueSlug)}`, sport).catch(() => null);
-      if (sm && typeof sm.multiplier === 'number') {
-        perfMult = sm.multiplier;
-        perfReasons = Array.isArray(sm.reasons) ? sm.reasons : [];
-        if (sm.blocked) {
-          log('WARN', 'RISK', `${sport} (${leagueSlug}): ${sm.blocked} — BLOQUEADO | ${perfReasons.join(' | ')}`);
-          return { ok: false, units: 0, reason: sm.blocked };
-        }
-      }
-    } catch (_) {}
+      sm = await serverGet(`/stake-multiplier?sport=${encodeURIComponent(sport)}&league=${encodeURIComponent(leagueSlug)}`, sport);
+    } catch (e) { smErr = e; }
+    if (!sm || typeof sm.multiplier !== 'number') {
+      alertFailClosed('RISK-STAKE-MULT', `${sport} (${leagueSlug}): /stake-multiplier falhou (${smErr?.message || sm?.error || 'sem multiplier'}) — BLOQUEADO`);
+      return { ok: false, units: 0, reason: 'stake_multiplier_check_error' };
+    }
+    perfMult = sm.multiplier;
+    perfReasons = Array.isArray(sm.reasons) ? sm.reasons : [];
+    if (sm.blocked) {
+      log('WARN', 'RISK', `${sport} (${leagueSlug}): ${sm.blocked} — BLOQUEADO | ${perfReasons.join(' | ')}`);
+      return { ok: false, units: 0, reason: sm.blocked };
+    }
   }
 
   // Per-sport stake multiplier — opt-in via ENV KELLY_<SPORT>_MULT.
@@ -7217,6 +7271,12 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
     const matchIdBase = String(match.id || `mt_${sport}_${Date.now()}`);
     const marketKey = String(tip.market || 'unknown');
     const sideKey = String(tip.side || 'na');
+    // Gate de proteção que lança erro = não promove a real (shadow segue logado pelo scanner).
+    const _gateFailClosed = (gate, e) => {
+      alertFailClosed(`MT-${gate}`,
+        `${sport}/${marketKey}/${sideKey} ${match.team1} vs ${match.team2}: ${e?.message || e}`);
+      return null;
+    };
 
     // ── LEAGUE BLOCKLIST (MT path) ──
     // 2026-05-16 audit MT escape: league_blocklist era checada SOMENTE no path
@@ -7235,7 +7295,7 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
           `${sport}/${marketKey}/${sideKey} ${match.team1} vs ${match.team2} [${match.league}]: liga bloqueada (${blocked}) — skip promote (shadow continua logado)`);
         return null;
       }
-    } catch (_) { /* defensive — fail-open consistente com gates seguintes */ }
+    } catch (e) { return _gateFailClosed('LEAGUE-BLOCK', e); }
 
     // ── MIN ODD FLOOR ──
     // 2026-05-11: tip Dota UNDER 4.5 maps @ 1.20 escapou (EV+20% / Kelly 1u) —
@@ -7262,7 +7322,7 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
           `${sport}/${marketKey}/${sideKey} ${match.team1} vs ${match.team2}: odd ${tipOddNum.toFixed(2)} < ${_minOddCap.toFixed(2)} — skip promote (floor)`);
         return null;
       }
-    } catch (_) { /* defensive */ }
+    } catch (e) { return _gateFailClosed('ODD-FLOOR', e); }
 
     // ── PMODEL MAX CEILING ──
     // 2026-05-11: tip football La Liga handicap +0.5 home @ 1.31 com pModel
@@ -7295,7 +7355,7 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
           `${sport}/${marketKey}/${sideKey} ${match.team1} vs ${match.team2}: pModel ${(tipPmNum * 100).toFixed(1)}% > cap ${(_pmCap * 100).toFixed(1)}% — skip promote (calibration overshoot, shadow logged)`);
         return null;
       }
-    } catch (_) { /* defensive */ }
+    } catch (e) { return _gateFailClosed('PMODEL-CAP', e); }
 
     // ── EV MAX CAP ──
     // 2026-05-04 [Audit calibration]: bucket EV>30% mostrou ROI -8 a -75%
@@ -7311,7 +7371,7 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
           `${sport}/${marketKey}/${sideKey} ${match.team1} vs ${match.team2}: EV ${tipEv.toFixed(1)}% > cap ${evMax}% — skip promote (calibration leak >${evMax}%, shadow logged)`);
         return null;
       }
-    } catch (_) { /* defensive */ }
+    } catch (e) { return _gateFailClosed('EV-CAP', e); }
 
     // ── Football: market divergence gate ──
     // Pra sport=football, se model diverge >MAX pp de Pinnacle closing
@@ -7344,7 +7404,7 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
             }
           }
         }
-      } catch (_) { /* opcional, não bloqueia */ }
+      } catch (e) { return _gateFailClosed('FB-DIVERGENCE', e); }
     }
 
     // ── Sprint 1.1: Tournament exposure cap ──
@@ -7364,7 +7424,7 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
           log('INFO', 'MT-EXPOSURE-CAP', `${sport}/${match.league}: ${cnt.n}/${maxTtPerDay} tips hoje — skip ${tip.market}/${tip.side}`);
           return null;
         }
-      } catch (_) {}
+      } catch (e) { return _gateFailClosed('EXPOSURE-CAP', e); }
     }
 
     // ── Sprint 1.2: CLV pre-dispatch gate (velocity-based) ──
@@ -7379,11 +7439,16 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
         const threshold = parseFloat(process.env.CLV_PREDISPATCH_THRESHOLD || '2.5');
         const windowMinPrev = process.env.VELOCITY_WINDOW_MIN;
         process.env.VELOCITY_WINDOW_MIN = process.env.CLV_PREDISPATCH_WINDOW_MIN || '10';
-        const evt = vel.checkVelocity(slDet._ringBuf, {
-          sport, team1: match.team1, team2: match.team2, side: tip.side,
-        });
-        if (windowMinPrev !== undefined) process.env.VELOCITY_WINDOW_MIN = windowMinPrev;
-        else delete process.env.VELOCITY_WINDOW_MIN;
+        let evt;
+        try {
+          evt = vel.checkVelocity(slDet._ringBuf, {
+            sport, team1: match.team1, team2: match.team2, side: tip.side,
+          });
+        } finally {
+          // Restaura mesmo se checkVelocity lançar — senão a janela global fica em 10min.
+          if (windowMinPrev !== undefined) process.env.VELOCITY_WINDOW_MIN = windowMinPrev;
+          else delete process.env.VELOCITY_WINDOW_MIN;
+        }
         // velocityPct < 0 = odd CAIU = side virou favorito = sharp comprou esse lado
         // velocityPct > 0 = odd SUBIU = sharp vendeu = nosso side está virando azarão
         // Bloqueia quando odd subiu acima do threshold (=mercado discordando da tip).
@@ -7391,7 +7456,7 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
           log('WARN', 'MT-CLV-GATE', `${sport}/${marketKey}/${sideKey} ${match.team1} vs ${match.team2}: Pinnacle ${tip.side} odd subiu ${evt.velocityPct.toFixed(1)}% em ${evt.windowMin}min (${evt.oldOdd}→${evt.newOdd}) — skip dispatch`);
           return null;
         }
-      } catch (_) { /* velocity opcional */ }
+      } catch (e) { return _gateFailClosed('CLV-GATE', e); }
     }
 
     // Encode line no match_id pra eliminar line-mismatch no propagator. Format:
@@ -7431,7 +7496,7 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
         stakeAdjusted = t.stakeFinal;
       }
       trustInfo = t.info;
-    } catch (e) { log('DEBUG', 'LEAGUE-TRUST', `err: ${e.message}`); }
+    } catch (e) { return _gateFailClosed('LEAGUE-TRUST', e); }
 
     // 2026-05-04 [Audit leaks]: per-market stake multiplier amplifica
     // mercados com ROI/CLV consistente (ex: cs2 total +15,7%, dota2 total
@@ -7450,7 +7515,7 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
         log('INFO', 'MT-STAKE-MULT', `${sport}/${marketKey}: ${stakeNumS}u × ${_stakeMult} = ${stakeNew}u (env ${_stakeKey})`);
         stakeAdjusted = stakeNew;
       }
-    } catch (_) {}
+    } catch (e) { log('WARN', 'MT-STAKE-MULT', `${sport}/${marketKey}: mult ignorado (${e.message})`); }
 
     // ── TIER STAKE MULT ──
     // 2026-05-04 [Audit by-league]: tiers com ROI consistente recebem boost,
@@ -7478,7 +7543,7 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
           return null;
         }
       }
-    } catch (_) {}
+    } catch (e) { return _gateFailClosed('TIER-MULT', e); }
 
     // ── 2026-05-06 FIX: applyGlobalRisk gate ──
     // Path MT antes BYPASSAVA applyGlobalRisk inteiro: drawdown taper,
@@ -7505,7 +7570,7 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
           log('INFO', 'MT-RISK-ADJ', `${sport}/${marketKey}/${sideKey}: applyGlobalRisk ${stakeNumGR}u → ${stakeFinalGR}u (${(riskAdj.reasons || []).join('; ') || 'baseline'})`);
         }
         stakeAdjusted = stakeFinalGR;
-      } catch (e) { log('DEBUG', 'MT-RISK', `applyGlobalRisk err: ${e.message}`); }
+      } catch (e) { return _gateFailClosed('GLOBAL-RISK', e); }
     }
 
     const stakeStr = typeof stakeAdjusted === 'number' ? `${stakeAdjusted}u` : String(stakeAdjusted || '1u');
@@ -7563,6 +7628,12 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
     if (!rec) return null;
     if (rec.skipped) {
       log('INFO', 'MT-RECORD', `${sport}/${marketKey}/${sideKey} skipped (${rec.reason})`);
+      return null;
+    }
+    // Server pode rebaixar a tip pra shadow (gate fail-closed / auto-route). Sem este
+    // check o caller disparava DM + auto-bet de uma tip gravada como shadow.
+    if (rec.isShadow === 1 || rec.autoShadowed === 1) {
+      log('INFO', 'MT-RECORD', `${sport}/${marketKey}/${sideKey} → tip id=${rec.tipId} rebaixada pra shadow pelo server — sem dispatch`);
       return null;
     }
     if (rec.tipId) {
@@ -13732,6 +13803,7 @@ async function handleAdmin(token, chatId, command, callerSport = 'esports') {
         const cap = _getDailyTipLimit(sp);
         if (cap == null) continue;
         const count = _getDailyTipCount(sp);
+        if (count == null) { lines.push(`• \`${sp}\`: ⚠️ contagem falhou (cap ${cap})`); continue; }
         const pct = cap > 0 ? Math.round(count / cap * 100) : 0;
         const icon = count >= cap ? '🔴' : count >= cap * 0.8 ? '🟠' : '🟢';
         lines.push(`• \`${sp}\`: ${icon} ${count}/${cap} (${pct}%)`);

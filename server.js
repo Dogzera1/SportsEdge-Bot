@@ -29950,6 +29950,14 @@ load();
         if (oddsN == null || oddsN <= 1) { badRequest(res, 'odds inválidas'); return; }
         if (evN == null) { badRequest(res, 'ev inválido'); return; }
 
+        // Gates de proteção que lançam erro no caminho REAL falham FECHADO (CLAUDE.md
+        // "erro em fluxo de aposta = NÃO APOSTA + LOG + DM admin"). Cada falha entra em
+        // failClosed na resposta; bot.js (serverPost) DMa admin.
+        const _failClosedEvents = [];
+        const _noteFailClosed = (gate, err) => {
+          _failClosedEvents.push(gate);
+          log('ERROR', 'FAIL-CLOSED', `${sport} ${p1} vs ${p2}: gate=${gate} err=${err?.message || err}`);
+        };
         // 2026-05-16: per-league shadow override. Permite manter ligas específicas
         // em shadow mesmo quando sport está real. Use case: MMA com MMA_SHADOW=false
         // (sport real) + MMA_SHADOW_LEAGUES=UFC força UFC tips pra shadow, libera
@@ -29970,7 +29978,10 @@ load();
               t.isShadow = 1;
             }
           }
-        } catch (_) { /* defensive */ }
+        } catch (e) {
+          // Não deu pra saber se a liga é shadow-forced → shadow (nunca vira real por erro).
+          if (!t.isShadow) { _noteFailClosed('shadow_league_override', e); t.isShadow = 1; }
+        }
 
         // 2026-05-10 P0 brain audit: gate temporal sent_at < match_end_at.
         // Caso `garin_echargui_premature_settle_2026_05_03`: tip emitida 12min
@@ -29992,7 +30003,8 @@ load();
             const m = require('./lib/metrics');
             m.incr('record_tip_skip', { sport, reason });
           } catch (_) {}
-          sendJson(res, { ok: true, skipped: true, reason, ...extra });
+          const fc = _failClosedEvents.length ? { failClosed: _failClosedEvents.slice() } : {};
+          sendJson(res, { ok: true, skipped: true, reason, ...extra, ...fc });
         };
         if (!t.isShadow || !_temporalShadowBypass) {
           try {
@@ -30203,7 +30215,10 @@ load();
                     `).get(sport, ...mtKeys, offsetMod, negOffset);
                     count += mtRow?.n || 0;
                   }
-                } catch (_) {}
+                } catch (e) {
+                  // Contagem MT parcial subestima o dia → trata como falha da contagem toda.
+                  throw new Error(`mt count: ${e.message}`);
+                }
               } else {
                 // Scope = sport ou global: count all real tips for sport (legacy behavior)
                 const _row = db.prepare(`
@@ -30221,7 +30236,12 @@ load();
                 sendJson(res, { ok: false, skipped: true, reason, count, limit: _capInfo.limit, scope: _capInfo.scope, env_key: _capInfo.key });
                 return;
               }
-            } catch (_) {}
+            } catch (e) {
+              // Limite configurado mas contagem falhou → bloqueia o real (fail-closed).
+              _noteFailClosed('daily_tip_limit', e);
+              _emitSkip('daily_limit_check_error', { env_key: _capInfo.key });
+              return;
+            }
           }
 
           // 2026-05-21: MT bucket skip per (sport, market). Persist via
@@ -30242,7 +30262,11 @@ load();
                 return;
               }
             }
-          } catch (_) {}
+          } catch (e) {
+            _noteFailClosed('bucket_skip', e);
+            _emitSkip('bucket_skip_check_error');
+            return;
+          }
         }
         // 2026-05-05: Learned corrections (CALIBRATION layer, NÃO gate). Aplica
         // prob_shrink + ev_shrink derivadas pelo readiness-learner.
@@ -30284,7 +30308,10 @@ load();
                 `${sport}/${market} ${p1} vs ${p2}: p ${adj.original.p?.toFixed(3)}→${adj.p?.toFixed(3)} ev ${adj.original.ev?.toFixed(1)}%→${adj.ev?.toFixed(1)}% (${adj.applied.map(a => `${a.type}×${a.factor}`).join(', ')})`);
               try { require('./lib/metrics').incr('learned_correction_applied', { sport, market }); } catch (_) {}
             }
-          } catch (_) { /* fail-open */ }
+          } catch (e) {
+            // Camada de calibração (só encolhe p/EV gravados; stake já veio do bot) → segue sem ela.
+            log('WARN', 'LEARNED-CORR', `${sport} ${p1} vs ${p2}: correção não aplicada (${e.message})`);
+          }
         }
         // Re-read evN após possível ajuste (caller pode ter mutado t.ev)
         const evNFinal = parseFiniteNumber(t.ev) ?? evN;
@@ -30574,7 +30601,13 @@ load();
                 return;
               }
             }
-          } catch (_) { /* ml-auto-promote lib opcional — sem block se require falhar */ }
+          } catch (e) {
+            _noteFailClosed('ml_bucket_block', e);
+            if (!_autoRouteToShadow('ml_bucket_block_check_error')) {
+              _emitSkip('ml_bucket_block_check_error');
+              return;
+            }
+          }
         }
 
         // Time-of-day block: se hora UTC atual está marcada como bleeder (ROI persistentemente ruim),
@@ -30657,7 +30690,13 @@ load();
               _emitSkip('time_of_day_blocked', { hour_utc: currentHourUtc, scope: 'sport' });
               return;
             }
-          } catch (_) {}
+          } catch (e) {
+            _noteFailClosed('time_of_day', e);
+            if (!_autoRouteToShadow('time_of_day_check_error')) {
+              _emitSkip('time_of_day_check_error');
+              return;
+            }
+          }
         }
 
         // League block: se liga está bloqueada (ROI bleed ou manual), rejeita.
@@ -30733,7 +30772,13 @@ load();
               _emitSkip('ev_below_dynamic_min', { ev: evN, ev_min: dyn.value });
               return;
             }
-          } catch (_) {}
+          } catch (e) {
+            _noteFailClosed('ev_dynamic_min', e);
+            if (!_autoRouteToShadow('ev_dynamic_min_check_error')) {
+              _emitSkip('ev_dynamic_min_check_error');
+              return;
+            }
+          }
         }
 
         // EV hard cap: tip com EV absurdo é indício de odd errada ou edge inflado.
@@ -30974,7 +31019,10 @@ load();
             const stakeUnits = parseFloat(String(t.stake || '1').replace('u','').replace(',','.')) || 1;
             _stakeReaisPre = parseFloat((stakeUnits * unitValue).toFixed(2));
           }
-        } catch(_) {}
+        } catch (e) {
+          // Enriquecimento: settle recalcula stake_reais via tier quando NULL.
+          log('WARN', 'RECORD-TIP', `${sport} ${p1} vs ${p2}: stake_reais pré-insert falhou (${e.message}) — gravando NULL`);
+        }
         // 2026-05-23 LAST-LINE-OF-DEFENSE dedup: imediatamente antes do INSERT.
         // Fix A (linha ~28094) e existingCross (28009) deveriam ter caught
         // duplicates, mas tip 4176 (Selekhmeteva +6.5) escapou ambos em prod
@@ -31131,6 +31179,7 @@ load();
           tipId: result?.lastInsertRowid || null,
           isShadow: _isShadowTip ? 1 : 0,
           autoShadowed: (_isShadowTip && !t.isShadow) ? 1 : 0,
+          ...(_failClosedEvents.length ? { failClosed: _failClosedEvents } : {}),
         });
       } catch(e) {
         // 2026-05-14: race condition em /record-tip. 2 cycles paralelos podem
