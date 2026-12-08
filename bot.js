@@ -20,7 +20,7 @@ try { require('./lib/model-persistence').syncFromPersistentToLib(); }
 catch (e) { console.error('[MODEL-PERSIST] boot sync err:', e.message); }
 const initDatabase = require('./lib/database');
 const { SPORTS, getSportById, getSportByToken, getTokenToSportMap, isLeagueRealOverride } = require('./lib/sports');
-const { log, calcKelly, calcKellyFraction, calcKellyWithP, norm, fmtDate, fmtDateTime, fmtDuration, safeParse, cachedHttpGet, markPollHeartbeat, getPollHeartbeats, logSourceSilent, markCronHeartbeat, getCronHeartbeats, dumpCronHeartbeats, loadCronHeartbeats, checkLiveOddsDrift } = require('./lib/utils');
+const { log, calcKelly, calcKellyFraction, calcKellyWithP, isBelowMinStake, snapBelowMinStake, norm, fmtDate, fmtDateTime, fmtDuration, safeParse, cachedHttpGet, markPollHeartbeat, getPollHeartbeats, logSourceSilent, markCronHeartbeat, getCronHeartbeats, dumpCronHeartbeats, loadCronHeartbeats, checkLiveOddsDrift } = require('./lib/utils');
 const { adjustStakeUnits } = require('./lib/risk-manager');
 const { esportsPreFilter } = require('./lib/ml');
 const { formatLineShopDM, computeLineShop, checkBookmakerSpread } = require('./lib/line-shopping');
@@ -2845,7 +2845,10 @@ async function applyGlobalRisk(sport, desiredUnits, leagueSlug) {
   const sportPerf = await fetchSportPerformanceMultiplier(sport);
   const dynMult = Number(sportPerf.mult) || 1.0;
 
-  let adjusted = Math.max(0.5, Math.round(desiredUnits * leagueMult * drawdownMult * perfMult * sportMult * dynMult * 2) / 2);
+  // Sem piso: Math.max(0.5, …) anulava drawdown/trust/tier. Abaixo do mínimo a
+  // stake segue pequena e o server rebaixa a tip pra shadow (stake_below_min).
+  const _rawUnits = desiredUnits * leagueMult * drawdownMult * perfMult * sportMult * dynMult;
+  let adjusted = isBelowMinStake(_rawUnits) ? snapBelowMinStake(_rawUnits) : Math.round(_rawUnits * 2) / 2;
 
   // ── Cap composto: limita amplificação total dos multipliers em applyGlobalRisk ──
   // 2026-05-13 (audit ROI 30d): 5 multipliers compostos (league × dd × perf ×
@@ -2858,7 +2861,7 @@ async function applyGlobalRisk(sport, desiredUnits, leagueSlug) {
   if (Number.isFinite(composedCap) && composedCap > 0 && desiredUnits > 0) {
     const maxAdjusted = desiredUnits * composedCap;
     if (adjusted > maxAdjusted) {
-      const capped = Math.max(0.5, Math.round(maxAdjusted * 2) / 2);
+      const capped = isBelowMinStake(maxAdjusted) ? snapBelowMinStake(maxAdjusted) : Math.round(maxAdjusted * 2) / 2;
       log('INFO', 'RISK', `${sport}: composed mult cap ${adjusted}u → ${capped}u (ratio=${(adjusted/desiredUnits).toFixed(2)}× > ${composedCap}× cap)`);
       adjusted = capped;
     }
@@ -2893,7 +2896,8 @@ async function applyGlobalRisk(sport, desiredUnits, leagueSlug) {
     adjusted = cap;
     stakeCapped = true;
   }
-  const reason = stakeCapped ? 'stake_capped'
+  const reason = isBelowMinStake(adjusted) ? 'stake_below_min'
+               : stakeCapped ? 'stake_capped'
                : drawdownMult < 1 ? 'drawdown_reduction'
                : perfMult !== 1.0 ? 'perf_adjusted'
                : leagueMult < 1 ? 'league_tier_reduction'
@@ -7571,6 +7575,17 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
         }
         stakeAdjusted = stakeFinalGR;
       } catch (e) { return _gateFailClosed('GLOBAL-RISK', e); }
+    }
+
+    // Regra única ML/MT: stake final (pós todos os redutores) abaixo do mínimo apostável
+    // não vira real. MT shadow já está em market_tips_shadow (research preservado).
+    const _mtFinal = require('./lib/market-tip-processor').finalizeMtStake(
+      typeof stakeAdjusted === 'number' ? stakeAdjusted
+        : parseFloat(String(stakeAdjusted || '1').replace('u', '').replace(',', '.')));
+    if (_mtFinal.belowMin) {
+      log('INFO', 'MT-STAKE-MIN',
+        `${sport}/${marketKey}/${sideKey} ${match.team1} vs ${match.team2}: stake ${_mtFinal.units}u < mínimo — stake_below_min, sem promote real`);
+      return null;
     }
 
     const stakeStr = typeof stakeAdjusted === 'number' ? `${stakeAdjusted}u` : String(stakeAdjusted || '1u');

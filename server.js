@@ -20,7 +20,7 @@ catch (e) { console.error('[MODEL-PERSIST] boot sync err:', e.message); }
 const initDatabase = require('./lib/database');
 const { SPORTS, getSportById } = require('./lib/sports');
 const { ML_MARKETS, ML_MARKETS_LIST, isMlMarket } = require('./lib/constants');
-const { log, sendJson, safeParse, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent } = require('./lib/utils');
+const { isBelowMinStake, log, sendJson, safeParse, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent } = require('./lib/utils');
 const dashboard = require('./lib/dashboard');
 const footballData  = require('./lib/football-data');
 const apiFootball   = require('./lib/api-football');
@@ -30326,15 +30326,25 @@ load();
         let _bypassFiltersForShadow = _isShadowTip && _shadowPureMode;
         // Helper: flip pra shadow quando gate seria rejection. Filosofia shadow puro:
         // "tips que sangrariam banca real ainda valem como dado pra estudo do modelo".
+        let _autoShadowReason = null;
         const _autoRouteToShadow = (reason, extra = {}) => {
           if (!_shadowPureMode) return false;
           if (_isShadowTip) return false; // já é shadow
           _isShadowTip = true;
           _bypassFiltersForShadow = true;
+          _autoShadowReason = reason;
           log('INFO', 'ML-AUTO-SHADOW', `${sport}: ${p1} vs ${p2} — gate=${reason} → routed to shadow (study DB) em vez de reject`);
           try { require('./lib/metrics').incr('record_tip_auto_shadow', { sport, reason }); } catch (_) {}
           return true;
         };
+        // Stake final (pós redutores do bot + portfolio discount) abaixo do mínimo apostável:
+        // a tip REAL vira shadow (research) em vez de subir pro piso. Regra única ML/MT.
+        if (!_isShadowTip && isBelowMinStake(_stakeUnitsCurrent)) {
+          if (!_autoRouteToShadow('stake_below_min', { stake_u: _stakeUnitsCurrent })) {
+            _emitSkip('stake_below_min', { stake_u: _stakeUnitsCurrent });
+            return;
+          }
+        }
         // Guardrail: evita odds absurdas por bug de matching/mercado.
         // Shadow puro bypass — garante que tips com odds fora do range real
         // ainda sejam capturadas em shadow pra estudo (ex: leak severo em odd>4).
@@ -30983,6 +30993,7 @@ load();
             };
           }
           if (t.pickSide) ctx.pick_side = t.pickSide;
+          if (_autoShadowReason) ctx.auto_shadow_reason = _autoShadowReason;
           // 2026-05-13: emission_source — discrimina path que gerou a tip (ml_only / ml_only_fallback /
           // lol_ai_shadow / hybrid_trained / etc). Habilita A/B analysis cross-path mesmo dentro
           // do mesmo sport+market. Caller bot.js passa string curta; aqui só persistimos.
