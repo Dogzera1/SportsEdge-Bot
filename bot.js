@@ -3671,11 +3671,11 @@ async function runAutoAnalysis() {
           let tipEV = result.tipMatch[3].trim();
           let tipConf = (result.tipMatch[5] || CONF.MEDIA).trim().toUpperCase();
 
-          // Line shopping EV recalc (opt-in LINE_SHOP_EV_RECALC, default true pra primary sports).
-          // Se best book disponível tem odd maior que Pinnacle E spread dentro do cap (stale/arb
-          // guard), recomputa EV com best odd — Kelly fica sized pro que o user vai efetivamente
-          // apostar. formatLineShopDM já mostra best book no DM.
-          if (process.env.LINE_SHOP_EV_RECALC !== 'false') {
+          // Line shopping EV recalc: opt-in explícito (LINE_SHOP_EV_RECALC=true). Default OFF —
+          // EV/Kelly/odds gravada ancoram na Pinnacle (sharp); best book de qualquer casa (sem
+          // allowlist nem idade) inflava odd/EV/stake. best_book/best_odd seguem gravados pelo
+          // server (lineShopOdds) e mostrados no DM via formatLineShopDM.
+          if (process.env.LINE_SHOP_EV_RECALC === 'true') {
             try {
               // checkBookmakerSpread já em module scope (line 21)
               const _pickLs = norm(tipTeam).includes(norm(match.team1)) || norm(match.team1).includes(norm(tipTeam)) ? 't1' : 't2';
@@ -4287,8 +4287,8 @@ async function runAutoAnalysis() {
             let tipEV = result.tipMatch[3].trim();
             let tipConf = (result.tipMatch[5] || CONF.MEDIA).trim().toUpperCase();
 
-            // Line shopping EV recalc (opt-in LINE_SHOP_EV_RECALC, default true).
-            if (process.env.LINE_SHOP_EV_RECALC !== 'false') {
+            // Line shopping EV recalc: opt-in explícito (default OFF, odd/EV ancoram na Pinnacle).
+            if (process.env.LINE_SHOP_EV_RECALC === 'true') {
               try {
                 // checkBookmakerSpread já em module scope (line 21)
                 const _pickLs = norm(tipTeam).includes(norm(match.team1)) || norm(match.team1).includes(norm(tipTeam)) ? 't1' : 't2';
@@ -22091,10 +22091,10 @@ Máximo 200 palavras.`;
           }
         }
 
-        // Line shopping: football odds vêm de TheOddsAPI com múltiplos bookmakers
-        // em match.odds._allOdds (1X2) e match.odds.ou25._allOdds (totals). Swap
-        // tipOdd pra best disponível (spread cap protege stale/arb).
-        if (process.env.LINE_SHOP_EV_RECALC !== 'false') {
+        // Line shopping: football odds vêm com múltiplos bookmakers em match.odds._allOdds
+        // (1X2) e match.odds.ou25._allOdds (totals). Swap tipOdd→best só com opt-in explícito
+        // LINE_SHOP_EV_RECALC=true (default OFF: odd/EV/stake ancoram no sharp).
+        if (process.env.LINE_SHOP_EV_RECALC === 'true') {
           const _is1x2 = tipMarket === '1X2_H' || tipMarket === '1X2_A' || tipMarket === '1X2_D';
           const _isOu = tipMarket === 'OVER_2.5' || tipMarket === 'UNDER_2.5';
           const _isBtts = tipMarket === 'BTTS_YES' || tipMarket === 'BTTS_NO';
