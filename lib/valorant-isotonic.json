@@ -1,81 +1,87 @@
 {
   "version": 1,
   "game": "valorant",
-  "fittedAt": "2026-04-18T17:09:23.422Z",
+  "fittedAt": "2026-12-08T16:26:59.466Z",
   "method": "isotonic_pav",
-  "nCalibSamples": 1669,
+  "nCalibSamples": 1919,
   "blocks": [
     {
-      "pMin": 0.0613,
-      "pMax": 0.1496,
-      "yMean": 0.16,
-      "n": 25
-    },
-    {
-      "pMin": 0.1533,
-      "pMax": 0.1984,
-      "yMean": 0.25,
-      "n": 32
+      "pMin": 0.1005,
+      "pMax": 0.199,
+      "yMean": 0.1622,
+      "n": 74
     },
     {
       "pMin": 0.2001,
-      "pMax": 0.2993,
-      "yMean": 0.2521,
-      "n": 119
+      "pMax": 0.2496,
+      "yMean": 0.2133,
+      "n": 75
     },
     {
-      "pMin": 0.3001,
-      "pMax": 0.3497,
-      "yMean": 0.2759,
-      "n": 87
+      "pMin": 0.2519,
+      "pMax": 0.3496,
+      "yMean": 0.2984,
+      "n": 248
     },
     {
-      "pMin": 0.3511,
-      "pMax": 0.4491,
-      "yMean": 0.4281,
-      "n": 278
+      "pMin": 0.3501,
+      "pMax": 0.4499,
+      "yMean": 0.384,
+      "n": 362
     },
     {
       "pMin": 0.4502,
-      "pMax": 0.4995,
-      "yMean": 0.4511,
-      "n": 184
+      "pMax": 0.5,
+      "yMean": 0.4574,
+      "n": 188
     },
     {
       "pMin": 0.5004,
-      "pMax": 0.5496,
-      "yMean": 0.5538,
-      "n": 195
+      "pMax": 0.55,
+      "yMean": 0.4957,
+      "n": 234
     },
     {
       "pMin": 0.55,
+      "pMax": 0.5999,
+      "yMean": 0.5781,
+      "n": 192
+    },
+    {
+      "pMin": 0.6005,
       "pMax": 0.6498,
-      "yMean": 0.5655,
-      "n": 336
+      "yMean": 0.6093,
+      "n": 151
     },
     {
-      "pMin": 0.6502,
-      "pMax": 0.6995,
-      "yMean": 0.7226,
-      "n": 137
+      "pMin": 0.6507,
+      "pMax": 0.6998,
+      "yMean": 0.6899,
+      "n": 129
     },
     {
-      "pMin": 0.7001,
-      "pMax": 0.7499,
-      "yMean": 0.7339,
-      "n": 109
+      "pMin": 0.701,
+      "pMax": 0.7491,
+      "yMean": 0.708,
+      "n": 113
     },
     {
-      "pMin": 0.7504,
-      "pMax": 0.8981,
-      "yMean": 0.8075,
-      "n": 161
+      "pMin": 0.7508,
+      "pMax": 0.8441,
+      "yMean": 0.7328,
+      "n": 116
     },
     {
-      "pMin": 0.9015,
-      "pMax": 0.917,
-      "yMean": 1,
-      "n": 6
+      "pMin": 0.8512,
+      "pMax": 0.8999,
+      "yMean": 0.8261,
+      "n": 23
+    },
+    {
+      "pMin": 0.9,
+      "pMax": 0.9397,
+      "yMean": 0.9231,
+      "n": 13
     }
   ],
   "trainingNote": "Walk-forward surface-agnostic Elo; aplicar pós-trained model output."

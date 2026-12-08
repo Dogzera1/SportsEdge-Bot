@@ -105,9 +105,14 @@ if (headers.includes('sos_diff')) NUM_FEATURES = [...NUM_FEATURES, ...ONE_V_ONE_
 if (GAME === 'lol' && headers.includes('gpm_diff')) NUM_FEATURES = [...NUM_FEATURES, ...LOL_EXTRA_FEATURES];
 if (GAME === 'lol' && headers.includes('oe_gd15_diff')) NUM_FEATURES = [...NUM_FEATURES, ...LOL_OE_FEATURES];
 if (GAME === 'lol' && headers.includes('avg_kda_diff')) NUM_FEATURES = [...NUM_FEATURES, ...LOL_PLAYER_FEATURES];
-if (GAME === 'dota2' && headers.includes('dota_rating_diff')) NUM_FEATURES = [...NUM_FEATURES, ...DOTA2_FEATURES];
-if (GAME === 'dota2' && headers.includes('dota_recent_wr_diff')) NUM_FEATURES = [...NUM_FEATURES, ...DOTA2_ROLLING_FEATURES];
-if ((GAME === 'cs' || GAME === 'cs2') && headers.includes('cs_rank_diff')) NUM_FEATURES = [...NUM_FEATURES, ...CS2_FEATURES];
+// Snapshot team-stat groups (HLTV / OpenDota) are only extracted with
+// --leaky-snapshot-features; otherwise the columns exist but are all 0. Including dead
+// columns changes the weight dimension to one the runtime vector builder doesn't know
+// (lib/esports-model-trained buildVec layouts) → misaligned features. Require signal.
+const _hasSignal = (flagCol) => headers.includes(flagCol) && rows.some(r => parseFloat(r[flagCol]) > 0);
+if (GAME === 'dota2' && _hasSignal('has_dota_team_stats')) NUM_FEATURES = [...NUM_FEATURES, ...DOTA2_FEATURES];
+if (GAME === 'dota2' && _hasSignal('has_dota_rolling_stats')) NUM_FEATURES = [...NUM_FEATURES, ...DOTA2_ROLLING_FEATURES];
+if ((GAME === 'cs' || GAME === 'cs2') && _hasSignal('has_cs_team_stats')) NUM_FEATURES = [...NUM_FEATURES, ...CS2_FEATURES];
 if (GAME === 'lol' && headers.includes('days_since_patch')) NUM_FEATURES = [...NUM_FEATURES, ...LOL_PATCH_FEATURES];
 const CAT_FEATURES = ['league_tier']; // 1,2,3
 

@@ -1,105 +1,111 @@
 {
   "version": 1,
   "game": "dota2",
-  "fittedAt": "2026-04-18T17:24:58.567Z",
+  "fittedAt": "2026-12-08T16:26:46.932Z",
   "method": "isotonic_pav",
-  "nCalibSamples": 5687,
+  "nCalibSamples": 6927,
   "blocks": [
     {
+      "pMin": 0.0213,
+      "pMax": 0.048,
+      "yMean": 0,
+      "n": 23
+    },
+    {
       "pMin": 0.0503,
-      "pMax": 0.1494,
-      "yMean": 0.2143,
-      "n": 84
+      "pMax": 0.0974,
+      "yMean": 0.1698,
+      "n": 53
     },
     {
-      "pMin": 0.1504,
+      "pMin": 0.1001,
       "pMax": 0.1999,
-      "yMean": 0.2404,
-      "n": 104
+      "yMean": 0.2691,
+      "n": 249
     },
     {
-      "pMin": 0.2002,
-      "pMax": 0.2498,
-      "yMean": 0.25,
-      "n": 156
+      "pMin": 0.2,
+      "pMax": 0.2499,
+      "yMean": 0.2795,
+      "n": 229
     },
     {
       "pMin": 0.2501,
       "pMax": 0.2998,
-      "yMean": 0.3992,
-      "n": 253
+      "yMean": 0.3504,
+      "n": 371
     },
     {
       "pMin": 0.3,
-      "pMax": 0.3498,
-      "yMean": 0.4157,
-      "n": 332
+      "pMax": 0.35,
+      "yMean": 0.3607,
+      "n": 499
     },
     {
-      "pMin": 0.35,
+      "pMin": 0.3501,
+      "pMax": 0.4,
+      "yMean": 0.4156,
+      "n": 628
+    },
+    {
+      "pMin": 0.4,
       "pMax": 0.4499,
-      "yMean": 0.4531,
-      "n": 1119
+      "yMean": 0.4775,
+      "n": 756
     },
     {
       "pMin": 0.45,
-      "pMax": 0.4997,
-      "yMean": 0.5171,
-      "n": 733
+      "pMax": 0.5,
+      "yMean": 0.4952,
+      "n": 838
     },
     {
-      "pMin": 0.5001,
-      "pMax": 0.5498,
-      "yMean": 0.5245,
-      "n": 713
+      "pMin": 0.5,
+      "pMax": 0.55,
+      "yMean": 0.5087,
+      "n": 806
     },
     {
-      "pMin": 0.55,
+      "pMin": 0.5502,
       "pMax": 0.6,
-      "yMean": 0.5302,
-      "n": 613
+      "yMean": 0.5139,
+      "n": 685
     },
     {
-      "pMin": 0.6001,
-      "pMax": 0.6499,
-      "yMean": 0.5717,
-      "n": 509
+      "pMin": 0.6,
+      "pMax": 0.65,
+      "yMean": 0.5782,
+      "n": 595
     },
     {
-      "pMin": 0.6502,
-      "pMax": 0.7,
-      "yMean": 0.6276,
-      "n": 384
+      "pMin": 0.6501,
+      "pMax": 0.6999,
+      "yMean": 0.612,
+      "n": 415
     },
     {
-      "pMin": 0.7001,
-      "pMax": 0.7497,
-      "yMean": 0.7115,
-      "n": 253
+      "pMin": 0.7,
+      "pMax": 0.7495,
+      "yMean": 0.6852,
+      "n": 270
     },
     {
       "pMin": 0.7502,
       "pMax": 0.7998,
-      "yMean": 0.7292,
-      "n": 192
+      "yMean": 0.7301,
+      "n": 226
     },
     {
-      "pMin": 0.8005,
-      "pMax": 0.8498,
-      "yMean": 0.748,
-      "n": 123
+      "pMin": 0.8001,
+      "pMax": 0.8497,
+      "yMean": 0.7647,
+      "n": 119
     },
     {
-      "pMin": 0.8504,
-      "pMax": 0.9,
-      "yMean": 0.8485,
-      "n": 66
-    },
-    {
-      "pMin": 0.9006,
-      "pMax": 0.9662,
-      "yMean": 0.92,
-      "n": 50
+      "pMin": 0.8506,
+      "pMax": 0.9705,
+      "yMean": 0.8545,
+      "n": 165
     }
   ],
   "trainingNote": "Walk-forward surface-agnostic Elo; aplicar pós-trained model output."
