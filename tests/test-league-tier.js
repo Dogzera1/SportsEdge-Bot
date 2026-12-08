@@ -147,4 +147,32 @@ module.exports = function runTests(t) {
     const b = getLeagueTier('cs2', 'IEM Katowice 2026');
     t.assert(a === b, `cs(${a}) e cs2(${b}) deveriam ser iguais`);
   });
+
+  t.test('esports: siglas curtas exigem fronteira de palavra', () => {
+    t.assert(getLeagueTier('cs2', 'YaLLa Compass Fall 2024') === 3, 'YaLLa não é LLA');
+    t.assert(getLeagueTier('dota2', 'PGL Wallachia 2025 Season 4') === 3, 'Wallachia não é LLA');
+    t.assert(getLeagueTier('lol', 'LPLOL') === 3, 'LPLOL (Portugal) não é LPL');
+  });
+
+  t.test('lol: LCP/LTA/MSI por extenso/World Championship são tier 1', () => {
+    t.assert(getLeagueTier('lol', 'LCP 2026 Split 1') === 1, 'LCP');
+    t.assert(getLeagueTier('lol', 'LTA North') === 1, 'LTA North');
+    t.assert(getLeagueTier('lol', 'LTA South') === 1, 'LTA South');
+    t.assert(getLeagueTier('lol', '2025 Mid-Season Invitational') === 1, 'MSI por extenso');
+    t.assert(getLeagueTier('lol', 'World Championship 2022') === 1, 'World Championship');
+    t.assert(getLeagueTier('cs2', 'IESF World Championship 2024') !== 1, 'IESF WC não é Worlds');
+  });
+
+  t.test('lol: CBLOL segue tier 2 (7f9dcc9) e LCK CL abreviado é tier 2', () => {
+    t.assert(getLeagueTier('lol', 'CBLOL 2026 Split 1') === 2, 'CBLOL');
+    t.assert(getLeagueTier('lol', 'LCK CL 2025 Kickoff') === 2, 'LCK CL');
+    t.assert(getLeagueTier('lol', 'lck_challengers_league') === 2, 'slug LCK CL');
+    t.assert(getLeagueTier('lol', 'first_stand') === 1, 'slug First Stand');
+  });
+
+  t.test('cs2: Major tier 1, qualifier de Major e cidade-sede não', () => {
+    t.assert(getLeagueTier('cs2', 'BLAST.tv Austin Major 2025 Stage 1') === 1, 'Austin Major');
+    t.assert(getLeagueTier('cs2', 'BLAST.tv Austin Major 2025 Europe Regional Qualifier') === 2, 'qualifier');
+    t.assert(getLeagueTier('cs2', 'Austin LAN') === 3, 'Austin LAN');
+  });
 };
