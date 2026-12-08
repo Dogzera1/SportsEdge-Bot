@@ -10513,6 +10513,31 @@ function buildEnrichmentSection(match, enrich) {
 const _aiShadowMatchCooldown = new Map(); // key: sport|matchId → lastCallTs
 const _aiShadowDailyCount = new Map();    // key: sport|YYYY-MM-DD → count
 
+// Preço da tip REAL do path <SPORT>_AI_REAL: odd/EV/stake não vêm do texto do LLM.
+// odd = Pinnacle do lado escolhido; EV = p_modelo × odd − 1; stake = Kelly
+// (getKellyFraction + calcKellyWithP, como no ML normal) → applyGlobalRisk (drawdown,
+// stop-loss, tetos MAX_STAKE_UNITS). { ok:false, reason } = a tip não vira real.
+async function _priceAiRealTip({ sport, pickSide, oddsToUse, modelPPick, conf, league }) {
+  if (oddsToUse?.mapMarket) return { ok: false, reason: 'map_market_odds' };
+  if (!/pinnacle/i.test(String(oddsToUse?.bookmaker || ''))) return { ok: false, reason: 'not_pinnacle_odds' };
+  const odd = parseFloat(oddsToUse?.[pickSide]);
+  if (!Number.isFinite(odd) || odd <= 1) return { ok: false, reason: 'no_pinnacle_odd' };
+  const minOdd = parseFloat(process.env[`${String(sport).toUpperCase()}_AI_MIN_ODDS`] ?? '1.40');
+  if (Number.isFinite(minOdd) && minOdd > 1.01 && odd < minOdd) return { ok: false, reason: `odd ${odd} < ${minOdd}` };
+  if (!Number.isFinite(modelPPick) || modelPPick <= 0 || modelPPick >= 1) return { ok: false, reason: 'no_model_p' };
+  const ev = (modelPPick * odd - 1) * 100;
+  if (ev <= 0) return { ok: false, reason: `ev_model ${ev.toFixed(1)}% <= 0` };
+  const evCap = require('./lib/ai-real-validation').aiRealMaxEvCheck(sport, ev);
+  if (!evCap.ok) return { ok: false, reason: evCap.reason };
+  const frac = getKellyFraction(sport, conf, null, league);
+  const kellyStake = calcKellyWithP(modelPPick, odd, frac, { sport, confKey: conf, market: 'ML', league });
+  const desiredU = parseFloat(kellyStake) || 0;
+  if (desiredU <= 0) return { ok: false, reason: 'kelly_zero' };
+  const risk = await applyGlobalRisk(sport, desiredU, league);
+  if (!risk.ok) return { ok: false, reason: `risk_${risk.reason}` };
+  return { ok: true, odd, ev, stake: `${risk.units.toFixed(1).replace(/\.0$/, '')}u` };
+}
+
 // 2026-05-18: refactor LoL-only → generic _runAiShadow(sport, ctx).
 // Suporta multi-sport A/B test (LoL primeiro, MMA next). Per-sport overrides
 // via opts: canonicalSport (matchId), subPrefs (subscribedUsers gating),
@@ -10797,22 +10822,26 @@ async function _runAiShadow(sport, ctx, opts = {}) {
       _aiReal = false;
       log('DEBUG', TAG, `AI_REAL=true mas ${sportU}_SHADOW=true → emit como shadow (DM suprimida)`);
     }
-    // 2026-05-22 audit: EV cap defensivo NO PATH REAL ONLY. P2-safe — shadow
-    // continua puro, cap só ativa quando AI_REAL=true (decisão sintoma com
-    // real evidence justified). Default 40 (lol/cs/dota/val/football),
-    // 50 mma (variance maior). Override <SPORT>_AI_REAL_MAX_EV. Set 0/-1 = off.
-    // Memory: project_ai_audit_2026_05_22.
-    if (_aiReal && Number.isFinite(tipEvNum)) {
-      const _evCapDefault = sport === 'mma' ? 50 : 40;
-      const _evCap = parseFloat(
-        process.env[`${sportU}_AI_REAL_MAX_EV`]
-        ?? process.env.AI_REAL_MAX_EV
-        ?? String(_evCapDefault)
-      );
-      if (Number.isFinite(_evCap) && _evCap > 0 && tipEvNum > _evCap) {
-        try { _metrics.incr('ai_real_ev_capped', { sport }); } catch (_) {}
-        log('WARN', TAG, `skip real emit EV=${tipEvNum.toFixed(1)}% > cap=${_evCap}% [${match.team1} vs ${match.team2}] (${sportU}_AI_REAL_MAX_EV ou AI_REAL_MAX_EV)`);
-        return;
+    // Real: odd/EV/stake recalculados (_priceAiRealTip — inclui o EV cap AI_REAL_MAX_EV,
+    // agora sobre o EV do modelo). Sem preço válido a tip é gravada como shadow com os
+    // valores do LLM (research, P2); erro no pricing = fail-closed + DM admin.
+    let recOdd = tipOdd, recEv = tipEvNum, recStake = tipStake;
+    if (_aiReal) {
+      let priced;
+      try {
+        priced = await _priceAiRealTip({
+          sport, pickSide, oddsToUse, modelPPick, conf: tipConf, league: eventName,
+        });
+      } catch (e) {
+        alertFailClosed(`AI-REAL-${sportU}`, `${match.team1} vs ${match.team2}: pricing falhou (${e?.message || e})`);
+        priced = { ok: false, reason: 'pricing_error' };
+      }
+      if (priced.ok) {
+        recOdd = priced.odd; recEv = priced.ev; recStake = priced.stake;
+      } else {
+        _aiReal = false;
+        try { _metrics.incr('ai_real_demoted', { sport }); } catch (_) {}
+        log('INFO', TAG, `AI_REAL → shadow (${priced.reason}) [${match.team1} vs ${match.team2}]`);
       }
     }
     const _emissionTag = _aiReal ? `${sport}_ai_real` : `${sport}_ai_shadow`;
@@ -10822,8 +10851,8 @@ async function _runAiShadow(sport, ctx, opts = {}) {
       eventName,
       p1: match.team1, p2: match.team2,
       tipParticipant: tipTeam,
-      odds: tipOdd, ev: Number.isFinite(tipEvNum) ? tipEvNum : 0,
-      stake: tipStake,
+      odds: recOdd, ev: Number.isFinite(recEv) ? +recEv.toFixed(2) : 0,
+      stake: recStake,
       confidence: tipConf, isLive: !!hasLiveStats,
       modelP1: mlResult.modelP1, modelP2: mlResult.modelP2,
       modelPPick,
@@ -10853,15 +10882,15 @@ async function _runAiShadow(sport, ctx, opts = {}) {
           const _aiMsg = _verbose
             ? (`🤖 *TIP ${displayName} AI (DeepSeek)${_liveTag}*\n` +
                 `*${match.team1}* vs *${match.team2}*\n📋 ${eventName}\n` +
-                `\n🎯 Aposta: *${tipTeam}* ML @ *${tipOdd}*\n` +
-                `📈 EV: *+${tipEvNum.toFixed(1)}%*\n💵 Stake: *${tipStake}*\n` +
+                `\n🎯 Aposta: *${tipTeam}* ML @ *${recOdd}*\n` +
+                `📈 EV: *+${recEv.toFixed(1)}%*\n💵 Stake: *${recStake}*\n` +
                 `${tipConf === CONF.ALTA ? '🟢' : tipConf === CONF.BAIXA ? '🔴' : '🟡'} Confiança: *${tipConf}*\n` +
                 `🧠 Análise AI (${sportU}_AI_REAL)\n\n` +
                 `⚠️ _Aposte com responsabilidade._`)
             : (`🤖 *${displayName}* AI${_liveTag}${eventName ? ` — ${String(eventName).slice(0,60)}` : ''}\n` +
                 `${match.team1} vs ${match.team2}\n` +
-                `\n📍 *${tipTeam}* ML @ *${tipOdd}*\n` +
-                `💰 *${tipStake}* | EV *+${tipEvNum.toFixed(1)}%* | ${tipConf}`);
+                `\n📍 *${tipTeam}* ML @ *${recOdd}*\n` +
+                `💰 *${recStake}* | EV *+${recEv.toFixed(1)}%* | ${tipConf}`);
           let _dmsSent = 0;
           for (const [userId, prefs] of subscribedUsers) {
             if (subPrefs.some(p => _shouldDispatchToSubscriber(userId, prefs, p))) {
@@ -10870,7 +10899,7 @@ async function _runAiShadow(sport, ctx, opts = {}) {
                 .catch(e => { if (e.message?.includes('403')) _safeUnsub(userId); });
             }
           }
-          log('INFO', REAL_TAG, `${sport} AI REAL emit: ${tipTeam} @ ${tipOdd} EV=${tipEvNum}% conf=${tipConf} | tip_id=${tipResp.tipId} | DMs dispatched`);
+          log('INFO', REAL_TAG, `${sport} AI REAL emit: ${tipTeam} @ ${recOdd} EV=${recEv.toFixed(1)}% stake=${recStake} conf=${tipConf} | tip_id=${tipResp.tipId} | DMs dispatched`);
         } else {
           log('INFO', REAL_TAG, `${sport} AI REAL tip recorded tip_id=${tipResp.tipId} (token missing or 0 subscribers — no DM)`);
         }
