@@ -19842,11 +19842,13 @@ load();
             const isDraw = (mt === '1X2_D' || mt === 'DRAW');
             const isBtts = (mt === 'BTTS_YES' || mt === 'BTTS_NO');
             let isWin = false;
+            let isPush = false;
             if (isOu) {
               const sm = String(m.final_score || '').match(/^\s*(\d+)\s*-\s*(\d+)\s*$/);
               if (!sm) { summary.skipped++; continue; }
               const total = (parseInt(sm[1], 10) || 0) + (parseInt(sm[2], 10) || 0);
               const line = parseFloat(ouMatch[2]);
+              isPush = total === line; // whole-number line: both sides used to lose
               isWin = ouMatch[1] === 'OVER' ? total > line : total < line;
             } else if (isDraw) {
               const winnerN = _norm(m.winner);
@@ -19867,8 +19869,8 @@ load();
               if (!tipN || !winnerN) { summary.skipped++; continue; }
               isWin = winnerN === tipN || winnerN.includes(tipN) || tipN.includes(winnerN);
             }
-            result = isWin ? 'win' : 'loss';
-            profitR = isWin ? +(stakeR * (odds - 1)).toFixed(2) : -stakeR;
+            result = isPush ? 'void' : (isWin ? 'win' : 'loss');
+            profitR = isPush ? 0 : (isWin ? +(stakeR * (odds - 1)).toFixed(2) : -stakeR);
             summary.settled++;
           } else if (isTennisHg || isTennisTg) {
             // Tennis MT: parse score "6-4 7-5" → totalGames + per-side games.
@@ -19903,9 +19905,10 @@ load();
                 if (!lineMatch) { summary.skipped++; continue; }
                 const side = lineMatch[1];
                 const line = parseFloat(lineMatch[2]);
+                const isPush = totalGames === line; // whole-number line push
                 const isWin = side === 'OVER' ? totalGames > line : totalGames < line;
-                result = isWin ? 'win' : 'loss';
-                profitR = isWin ? +(stakeR * (odds - 1)).toFixed(2) : -stakeR;
+                result = isPush ? 'void' : (isWin ? 'win' : 'loss');
+                profitR = isPush ? 0 : (isWin ? +(stakeR * (odds - 1)).toFixed(2) : -stakeR);
                 summary.settled++;
               } else {
                 // HG: tip_participant: "Player Name +3.5" or "-3.5"

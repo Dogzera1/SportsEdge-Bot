@@ -155,6 +155,28 @@ module.exports = function (t) {
     t.assert(row(db, id).result === null, `expected pending, got ${row(db, id).result}`);
   });
 
+  // ── Whole-number total lines push ──
+  for (const side of ['over', 'under']) {
+    t.test(`basket total 220 landing on 220 is a push (${side})`, () => {
+      const db = seedDb();
+      addResult(db, { match_id: 'basket_pin_1', game: 'basket', team1: 'Boston Celtics',
+        team2: 'New York Knicks', winner: 'Boston Celtics', final_score: '115-105', resolved_at: ts(-1) });
+      const id = addTip(db, { sport: 'basket', team1: 'Boston Celtics', team2: 'New York Knicks',
+        market: 'total', side, line: 220, created_at: ts(-6), match_start_at: iso(-3) });
+      settleShadowTips(db);
+      t.assert(row(db, id).result === 'void', `expected void, got ${row(db, id).result}`);
+    });
+  }
+  t.test('esports total maps line 2 on a 2-0 is a push', () => {
+    const db = seedDb();
+    addResult(db, { match_id: 'ps_3', game: 'lol', team1: 'T1', team2: 'Gen.G', winner: 'T1',
+      final_score: 'Bo3 2-0', resolved_at: ts(-1) });
+    const id = addTip(db, { sport: 'lol', team1: 'T1', team2: 'Gen.G', market: 'total', side: 'under',
+      line: 2, created_at: ts(-6), match_start_at: iso(-3) });
+    settleShadowTips(db);
+    t.assert(row(db, id).result === 'void', `expected void, got ${row(db, id).result}`);
+  });
+
   // ── Tennis: retirement without RET token + HG orientation by sets ──
   t.test('parseTennisScore: "7-6(7-5) 6-4" tiebreak is not an extra set', () => {
     const p = parseTennisScore('7-6(7-5) 6-4');
