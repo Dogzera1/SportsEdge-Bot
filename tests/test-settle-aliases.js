@@ -88,4 +88,21 @@ module.exports = function runTests(t) {
     t.assert(nameMatches('DIG', 'Dignitas', { aliases: LOL_ALIASES }).match, 'DIG = Dignitas');
     t.assert(nameMatches('DSG', 'Disguised', { aliases: LOL_ALIASES }).match, 'DSG = Disguised');
   });
+
+  t.test('lol: siglas rng/blg/bilibili pertencem a uma entrada só', () => {
+    for (const alias of ['rng', 'blg', 'bilibili']) {
+      const owners = Object.entries(LOL_ALIASES).filter(([, list]) => list.includes(alias)).map(([k]) => k);
+      t.assert(owners.length === 1, `${alias} em ${owners.join(', ')}`);
+    }
+  });
+
+  t.test('lol: RNG/BLG casam o main, nunca a academy', () => {
+    const m = (a, b) => nameMatches(a, b, { aliases: LOL_ALIASES }).match;
+    t.assert(m('RNG', 'Royal Never Give Up'), 'RNG = Royal Never Give Up');
+    t.assert(!m('RNG', 'Royal Never Give Up High School'), 'RNG ≠ RNG High School');
+    t.assert(m('BLG', 'Bilibili Gaming'), 'BLG = Bilibili Gaming');
+    t.assert(!m('BLG', 'Bilibili Gaming Junior'), 'BLG ≠ BLG Junior');
+    const r = nameMatches('Bilibili Gaming', 'Bilibili Gaming Junior', { aliases: LOL_ALIASES });
+    t.assert(!r.match && r.method === 'substring_weak', `main ⊂ Junior → quarantine, got ${JSON.stringify(r)}`);
+  });
 };

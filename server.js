@@ -2553,8 +2553,10 @@ const LOL_ALIASES = {
   // LPL
   'jdggaming': ['jdg', 'jd'],
   'beijingjdgesports': ['jdg', 'jdggaming', 'jd'],
-  'bilibiliblaze': ['blg', 'bilibili'],
-  'bilibiligaming': ['blg', 'bilibili', 'bilibiliblaze'],
+  // 'blg'/'bilibili' = só Bilibili Gaming (478 jogos LoL + 130 Val no DB). Saiu a entrada
+  // 'bilibiliblaze' que dividia as duas siglas: o nome não existe no DB e a academy real
+  // é "Bilibili Gaming Junior" (LDL), que fica sem alias (main ⊂ Junior → quarantine).
+  'bilibiligaming': ['blg', 'bilibili'],
   'ninerosters': ['ninerosters'],
   'weibo': ['wbg', 'weiboesports', 'weibogaming'],
   'wbgesports': ['wbg', 'weibo', 'weibogaming'],
@@ -2565,8 +2567,10 @@ const LOL_ALIASES = {
   'longzhutigers': ['lgt', 'longzhu'],
   'funplusphoenix': ['fpx'],
   'edwardgaming': ['edg'],
-  'royalnevergiveuprng': ['rng'],
-  'royalnevergiveuphighschool': ['rng'],
+  // 'rng' = só o main (231 jogos LPL/TI/VCT no DB como "Royal Never Give Up"). A entrada
+  // da academy RNG High School (ausente do DB) dividia 'rng' → tip "RNG" casaria a academy
+  // no win/loss; academy sem alias, como as rosters Challengers acima.
+  'royalnevergiveuprng': ['rng', 'royalnevergiveup'],
   'lgdesports': ['lgd'],
   'omgesports': ['omg'],
   'vici': ['vg', 'vicigaming'],
