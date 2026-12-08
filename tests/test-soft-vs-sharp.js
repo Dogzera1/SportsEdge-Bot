@@ -9,9 +9,22 @@ const iso = (minAgo) => new Date(NOW - minAgo * 60000).toISOString();
 const ENV = { SOFT_VS_SHARP_ENABLED: 'true', SOFT_VS_SHARP_BOOKS: 'auge', SOFT_VS_SHARP_MIN_EV: '3', SOFT_VS_SHARP_MAX_AGE_MIN: '15' };
 // Symmetric 2-way Pinnacle 1.95/1.95 → fair 0.5 for either side.
 const PIN = [1.95, 1.95];
-const run = (books, over = {}) => pickSoftVsSharp({ sport: 'tennis', pinOdds: PIN, sideIdx: 0, books, env: ENV, nowMs: NOW, ...over });
+const run = (books, over = {}) => pickSoftVsSharp({ sport: 'tennis', pinOdds: PIN, sideIdx: 0, pinFetchedAt: NOW - 60000, books, env: ENV, nowMs: NOW, ...over });
 
 module.exports = function (t) {
+  t.test('sharp anchor without timestamp → sharp_no_timestamp', () => {
+    const r = run([{ bookmaker: 'auge', odd: 2.2, _capturedAt: iso(1) }], { pinFetchedAt: undefined });
+    t.assert(!r.ok && r.reason === 'sharp_no_timestamp', JSON.stringify(r));
+  });
+  t.test('old sharp anchor vs fresh soft price → sharp_stale (phantom EV)', () => {
+    const r = run([{ bookmaker: 'auge', odd: 2.2, _capturedAt: iso(1) }], { pinFetchedAt: iso(40) });
+    t.assert(!r.ok && r.reason === 'sharp_stale' && r.sharpAgeMin === 40, JSON.stringify(r));
+  });
+  t.test('sharp anchor within MAX_AGE_MIN (naive ISO = UTC) is accepted', () => {
+    const naive = new Date(NOW - 5 * 60000).toISOString().slice(0, 19).replace('T', ' ');
+    const r = run([{ bookmaker: 'auge', odd: 2.2, _capturedAt: iso(1) }], { pinFetchedAt: naive });
+    t.assert(r.ok && r.sharpAgeMin === 5, JSON.stringify(r));
+  });
   t.test('disabled without SOFT_VS_SHARP_ENABLED', () => {
     const r = run([{ bookmaker: 'auge', odd: 2.2, _capturedAt: iso(1) }], { env: { SOFT_VS_SHARP_BOOKS: 'auge' } });
     t.assert(!r.ok && r.reason === 'disabled', JSON.stringify(r));
@@ -62,7 +75,7 @@ module.exports = function (t) {
     t.assert(!r.ok && r.rejected.odd_out_of_range === 1, JSON.stringify(r));
   });
   t.test('3-way football fair uses devig of all legs', () => {
-    const r = pickSoftVsSharp({ sport: 'football', pinOdds: [2.9, 3.05, 2.56], sideIdx: 1, legs: 3,
+    const r = pickSoftVsSharp({ sport: 'football', pinOdds: [2.9, 3.05, 2.56], sideIdx: 1, legs: 3, pinFetchedAt: NOW - 60000,
       books: [{ bookmaker: 'auge', odd: 3.6, _capturedAt: NOW - 60000 }], env: ENV, nowMs: NOW });
     t.assert(r.ok && r.fairP > 0.29 && r.fairP < 0.33, JSON.stringify(r));
   });

@@ -51,9 +51,9 @@ module.exports = function (t) {
     t.assert(s === '0u', `Kelly neg → 0u, got ${s}`);
   });
 
-  t.test('Floor 0.5u quando Kelly positivo mas pequeno', () => {
+  t.test('Kelly positivo pequeno NÃO sobe pro piso 0.5u (vira stake_below_min downstream)', () => {
     const s = calcKellyWithP(0.52, 2.00, 0.05, { sport: 'lol', confKey: 'BAIXA' });
     const u = parseStake(s);
-    t.assert(u >= 0.5, `floor 0.5u, got ${u}`);
+    t.assert(u > 0 && u < 0.5, `esperado 0<u<0.5, got ${u}`);
   });
 };

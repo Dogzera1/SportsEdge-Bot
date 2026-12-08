@@ -20,7 +20,7 @@ catch (e) { console.error('[MODEL-PERSIST] boot sync err:', e.message); }
 const initDatabase = require('./lib/database');
 const { SPORTS, getSportById } = require('./lib/sports');
 const { ML_MARKETS, ML_MARKETS_LIST, isMlMarket } = require('./lib/constants');
-const { log, sendJson, safeParse, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent } = require('./lib/utils');
+const { isBelowMinStake, canonicalSportKey, getMaxStakeUnits, log, sendJson, safeParse, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent } = require('./lib/utils');
 const dashboard = require('./lib/dashboard');
 const footballData  = require('./lib/football-data');
 const apiFootball   = require('./lib/api-football');
@@ -3903,6 +3903,7 @@ async function getPinnacleCsMatches() {
       if (/\d+,\s*\w+\s+\d+/.test(p1) || /\d+,\s*\w+\s+\d+/.test(p2)) return false;
       return true;
     });
+    const _fetchedAt = Date.now(); // soft-vs-sharp exige idade da âncora sharp
     const matches = rows.map(r => ({
       id: `pin_cs_${r.id}`,
       team1: r.team1,
@@ -3910,7 +3911,7 @@ async function getPinnacleCsMatches() {
       league: r.league,
       status: r.status === 'live' ? 'live' : 'upcoming',
       time: r.startTime,
-      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle' }
+      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt }
     }));
     _csPinnacleCache = { data: matches, ts: Date.now() };
     log('INFO', 'ODDS', `Pinnacle CS2: ${matches.length} partidas cacheadas`);
@@ -5165,12 +5166,10 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
       //     non-atomic). Concurrent settle do mesmo sport duplicava deltas.
       //     Agora UPDATE += profitR direto (atomic single-row).
       db.transaction(() => {
-        db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ?, is_live = 0 WHERE id = ? AND result IS NULL`)
+        const upd = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ?, is_live = 0 WHERE id = ? AND result IS NULL`)
           .run(result, stakeR, profitR, tip.id);
-        if (!tip.is_shadow) {
-          db.prepare(`UPDATE bankroll SET current_banca = round(current_banca + ?, 2), updated_at = datetime('now') WHERE sport = ?`)
-            .run(profitR, sport);
-        }
+        // changes=0 → outro settle ganhou a corrida; não credita de novo.
+        require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport, delta: profitR, isShadow: tip.is_shadow });
       })();
 
       log('INFO', 'SETTLE-SWEEP', `${sport} tip=${tip.id} "${tip.tip_participant}" vs winner="${row.winner}" → ${result} [${matchMethod}] Δ=${profitR}`);
@@ -7569,7 +7568,7 @@ const server = http.createServer(async (req, res) => {
         primary._alternative = { t1: altCandidate.t1, t2: altCandidate.t2, bookmaker: altCandidate.bookmaker };
       }
       if (filteredCandidates.length > 1) {
-        primary._allOdds = filteredCandidates.map(c => ({ t1: c.t1, t2: c.t2, bookmaker: c.bookmaker }));
+        primary._allOdds = filteredCandidates.map(c => ({ t1: c.t1, t2: c.t2, bookmaker: c.bookmaker, _fetchedAt: c._fetchedAt }));
         log('INFO', 'ODDS', `Dota ${t1} vs ${t2} → primary=${primary.bookmaker} (${filteredCandidates.map(c => `${c.bookmaker}:${c.t1}/${c.t2}`).join(' | ')})`);
       }
       sendJson(res, primary);
@@ -7669,14 +7668,14 @@ const server = http.createServer(async (req, res) => {
             const mapMl = await pinnacle.getMatchupMoneylineByPeriod(pinMatchupId, mapNumber).catch(() => null);
             if (mapMl?.oddsHome && mapMl?.oddsAway) {
               const [th, ta] = pinEntry._swap ? [mapMl.oddsAway, mapMl.oddsHome] : [mapMl.oddsHome, mapMl.oddsAway];
-              return { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', mapMarket: true, mapRequested: mapNumber };
+              return { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', mapMarket: true, mapRequested: mapNumber, _fetchedAt: Date.now() };
             }
           }
           if (!mapNumber) {
             const seriesMl = await pinnacle.getMatchupMoneylineByPeriod(pinMatchupId, 0).catch(() => null);
             if (seriesMl?.oddsHome && seriesMl?.oddsAway) {
               const [th, ta] = pinEntry._swap ? [seriesMl.oddsAway, seriesMl.oddsHome] : [seriesMl.oddsHome, seriesMl.oddsAway];
-              return { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', seriesOnly: true };
+              return { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', seriesOnly: true, _fetchedAt: Date.now() };
             }
             // Cache fallback
             if (pinEntry.t1 && pinEntry.t2) {
@@ -7711,7 +7710,7 @@ const server = http.createServer(async (req, res) => {
         primary._alternative = { t1: sxCandidate.t1, t2: sxCandidate.t2, bookmaker: sxCandidate.bookmaker };
       }
       if (filteredCandidates.length > 1) {
-        primary._allOdds = filteredCandidates.map(c => ({ t1: c.t1, t2: c.t2, bookmaker: c.bookmaker }));
+        primary._allOdds = filteredCandidates.map(c => ({ t1: c.t1, t2: c.t2, bookmaker: c.bookmaker, _fetchedAt: c._fetchedAt }));
         log('INFO', 'ODDS', `LoL ${t1} vs ${t2} → primary=${primary.bookmaker} (${filteredCandidates.map(c => `${c.bookmaker}:${c.t1}/${c.t2}`).join(' | ')})`);
       }
       sendJson(res, primary);
@@ -12428,7 +12427,7 @@ setInterval(load, 10000);
           }
           if (!row) return { ok: true, changes: 0 };
 
-          const r = db.prepare(`UPDATE tips SET result = NULL, settled_at = NULL, profit_reais = NULL WHERE id = ? AND sport = ?`).run(row.id, sport);
+          const r = db.prepare(`UPDATE tips SET result = NULL, settled_at = NULL, profit_reais = NULL WHERE id = ? AND sport = ? AND result IS NOT NULL`).run(row.id, sport);
           // Audit trail: registra reversão pra forensics. Mig 073 garante tabela.
           try {
             db.prepare(`
@@ -12489,7 +12488,8 @@ setInterval(load, 10000);
             }
           }
 
-          db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), is_live = 0 WHERE id = ? AND sport = ?`).run(result, id, sport);
+          const updRes = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), is_live = 0 WHERE id = ? AND sport = ? AND result IS NULL`).run(result, id, sport);
+          if (updRes.changes === 0) return { ok: false, error: 'tip já liquidada (concorrente)' };
 
           const { getSportUnitValue } = require('./lib/sport-unit');
           const bk = stmts.getBankroll.get(sport);
@@ -19667,15 +19667,9 @@ load();
             // Atualiza e segue (skip o resto do pipeline match_results)
             // Shadow tips: settled mas NÃO mexem em bankroll.
             const tx = db.transaction(() => {
-              db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ? WHERE id = ? AND result IS NULL`)
+              const upd = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ? WHERE id = ? AND result IS NULL`)
                 .run(result, stakeR, profitR, t.id);
-              if (profitR !== 0 && !t.is_shadow) {
-                // 2026-05-14: round(...,2) consistency — outros 10 UPDATE bankroll paths usam round().
-                // Sem round, float drift acumula em settle batch (candidate causa drift R$6.58
-                // memory project_bankroll_avg_bug_2026_05_12 root cause não identificado).
-                db.prepare(`UPDATE bankroll SET current_banca = round(current_banca + ?, 2), updated_at = datetime('now') WHERE sport = ?`)
-                  .run(profitR, t.sport);
-              }
+              require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport: t.sport, delta: profitR, isShadow: t.is_shadow });
             });
             tx();
             if (summary.samples.length < 10) {
@@ -19961,13 +19955,9 @@ load();
           // Atualiza tip + bankroll na mesma transaction.
           // Shadow tips: settled mas NÃO mexem em bankroll.
           const tx = db.transaction(() => {
-            db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ? WHERE id = ? AND result IS NULL`)
+            const upd = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ? WHERE id = ? AND result IS NULL`)
               .run(result, stakeR, profitR, t.id);
-            if (profitR !== 0 && !t.is_shadow) {
-              // 2026-05-14: round(...,2) consistency — outros 10 UPDATE bankroll paths usam round().
-              db.prepare(`UPDATE bankroll SET current_banca = round(current_banca + ?, 2), updated_at = datetime('now') WHERE sport = ?`)
-                .run(profitR, t.sport);
-            }
+            require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport: t.sport, delta: profitR, isShadow: t.is_shadow });
           });
           tx();
           if (summary.samples.length < 10) {
@@ -22930,7 +22920,7 @@ load();
       // 2026-05-15 audit P1: hoist db.prepare fora do loop (re-compile era O(N)
       // batched em transaction; better-sqlite3 cacheia SQL string mas overhead
       // de lookup permanece em batches grandes).
-      const voidStmt = db.prepare(`UPDATE tips SET result='void', settled_at=datetime('now'), profit_reais=0 WHERE id=?`);
+      const voidStmt = db.prepare(`UPDATE tips SET result='void', settled_at=datetime('now'), profit_reais=0 WHERE id=? AND (result IS NULL OR result != 'void')`);
       const auditStmt = db.prepare(`
         INSERT INTO tip_settlement_audit (tip_id, sport, prev_result, new_result, prev_profit_reais, new_profit_reais, actor, reason, source)
         VALUES (?, ?, ?, 'void', ?, 0, 'admin', ?, '/admin/void-tips-batch')
@@ -22947,7 +22937,7 @@ load();
         let skippedShadow = 0;
         for (const row of rows) {
           if (row.result === 'void') continue;
-          voidStmt.run(row.id);
+          if (voidStmt.run(row.id).changes === 0) continue;
           try { auditStmt.run(row.id, row.sport, row.result, row.profit_reais ?? null, reason); } catch (_) {}
           // is_shadow=1 → tip nunca creditou bankroll real; void apenas marca DB mas pula UPDATE bankroll.
           if (row.is_shadow === 1) {
@@ -23524,7 +23514,7 @@ load();
       // bankroll ficavam fora de tx.
       const profitToRevert = Number(row.profit_reais) || 0;
       db.transaction(() => {
-        const r = db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL WHERE id = ?`).run(id);
+        const r = db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL WHERE id = ? AND result IS NOT NULL`).run(id);
         // 2026-05-17 P2 fix: shadow tip nunca creditou bankroll real, pula UPDATE.
         if (r.changes > 0 && row.is_shadow !== 1 && profitToRevert !== 0) {
           db.prepare(`UPDATE bankroll SET current_banca = round(current_banca - ?, 2), updated_at = datetime('now') WHERE sport = ?`)
@@ -23557,7 +23547,7 @@ load();
       // Tips MT settled candidatas
       const mtSettled = db.prepare(`
         SELECT id, sport, match_id, market_type, participant1, participant2,
-          tip_participant, odds, result, profit_reais, sent_at, settled_at
+          tip_participant, odds, result, profit_reais, sent_at, settled_at, is_shadow
         FROM tips
         WHERE settled_at >= datetime('now', '-' || ? || ' days')
           AND result IN ('win','loss')
@@ -23602,7 +23592,7 @@ load();
       const reverts = [];
       if (apply) {
         // 2026-05-15 audit P1: hoist prepare fora do loop (era re-prepare per suspect).
-        const revertTipStmt = db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL WHERE id = ?`);
+        const revertTipStmt = db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL WHERE id = ? AND result IS NOT NULL`);
         const revertBankStmt = db.prepare(`UPDATE bankroll SET current_banca = round(current_banca - ?, 2), updated_at = datetime('now') WHERE sport = ?`);
         const auditRevertStmt = db.prepare(`
           INSERT INTO tip_settlement_audit (tip_id, sport, prev_result, new_result, prev_profit_reais, new_profit_reais, actor, reason, source)
@@ -23613,7 +23603,8 @@ load();
           const profitToRevert = Number(t.profit_reais) || 0;
           db.transaction(() => {
             const r = revertTipStmt.run(t.id);
-            if (r.changes > 0 && profitToRevert !== 0) {
+            // Shadow nunca creditou o bankroll → não debita no revert.
+            if (r.changes > 0 && t.is_shadow !== 1 && profitToRevert !== 0) {
               revertBankStmt.run(profitToRevert, t.sport);
             }
           })();
@@ -24629,21 +24620,25 @@ load();
         bankroll_delta: tip.is_shadow ? 0 : +((newProfit || 0) - (Number(tip.profit_reais) || 0)).toFixed(2),
       };
       if (dryRun) { sendJson(res, { ok: true, dry_run: true, change }); return; }
-      db.transaction(() => {
-        if (isRevertToPending) {
+      // Guarda de estado: o delta foi calculado sobre (result, profit_reais) lidos fora da tx;
+      // se outro caminho mudou a tip nesse meio-tempo, changes=0 e o bankroll não mexe.
+      const _applied = db.transaction(() => {
+        const upd = isRevertToPending
           // Reverte tip pra pending — usado quando settle foi prematuro (match_id futuro).
           // Aguarda /sync-basket-espn popular match_results pro game real → cron settle.
-          db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL WHERE id = ?`).run(tipId);
-        } else {
-          db.prepare(`UPDATE tips SET result = ?, profit_reais = ?, settled_at = COALESCE(settled_at, datetime('now')) WHERE id = ?`)
-            .run(targetResult, newProfit, tipId);
-        }
+          ? db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL
+              WHERE id = ? AND result IS ? AND profit_reais IS ?`).run(tipId, tip.result, tip.profit_reais)
+          : db.prepare(`UPDATE tips SET result = ?, profit_reais = ?, settled_at = COALESCE(settled_at, datetime('now'))
+              WHERE id = ? AND result IS ? AND profit_reais IS ?`).run(targetResult, newProfit, tipId, tip.result, tip.profit_reais);
+        if (upd.changes === 0) return false;
         // Bankroll só pra tip real. Reverte profit antigo + aplica novo (atomic).
-        if (!tip.is_shadow && Number.isFinite(Number(tip.profit_reais))) {
-          db.prepare(`UPDATE bankroll SET current_banca = round(current_banca + ?, 2), updated_at = datetime('now') WHERE sport = ?`)
-            .run(change.bankroll_delta, tip.sport);
+        if (Number.isFinite(Number(tip.profit_reais))) {
+          require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd,
+            { sport: tip.sport, delta: change.bankroll_delta, isShadow: tip.is_shadow });
         }
+        return true;
       })();
+      if (!_applied) { sendJson(res, { ok: false, error: 'tip mudou durante o resettle — releia e tente de novo' }, 409); return; }
       log('INFO', 'TIP-RESETTLE', `tip#${tipId} ${tip.sport} ${tip.participant1}/${tip.participant2} pick=${tip.tip_participant} ${change.prev.result}/${change.prev.profit_reais} → ${targetResult}/${newProfit} (Δbk=${change.bankroll_delta})`);
       sendJson(res, { ok: true, applied: change });
     } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
@@ -27153,7 +27148,7 @@ load();
       const tips = db.prepare(`
         SELECT t.id, t.sport, t.match_id, t.market_type, t.participant1, t.participant2,
           t.tip_participant, t.model_label, t.tip_reason, t.odds, t.stake, t.sent_at,
-          t.result AS prev_result, t.profit_reais AS prev_profit
+          t.result AS prev_result, t.profit_reais AS prev_profit, t.is_shadow
         FROM tips t
         WHERE ${conds.join(' AND ')}
       `).all(...params);
@@ -27273,13 +27268,13 @@ load();
         });
         if (apply) {
           db.transaction(() => {
-            db.prepare(`UPDATE tips SET result = ?, profit_reais = ?, stake_reais = ? WHERE id = ?`)
-              .run(newResult, newProfitR, stakeR, t.id);
-            if (bk) {
-              const nova = parseFloat((bk.current_banca + delta).toFixed(2));
-              db.prepare(`UPDATE bankroll SET current_banca = ?, updated_at = datetime('now') WHERE sport = ?`)
-                .run(nova, t.sport);
-            }
+            // Guarda no estado lido (result/profit) + delta atômico: antes gravava
+            // current_banca = bk(lido fora da tx) + delta, sem filtro shadow nem changes.
+            const upd = db.prepare(`UPDATE tips SET result = ?, profit_reais = ?, stake_reais = ?
+              WHERE id = ? AND result IS ? AND profit_reais IS ?`)
+              .run(newResult, newProfitR, stakeR, t.id, t.prev_result, t.prev_profit);
+            require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd,
+              { sport: t.sport, delta: parseFloat(delta.toFixed(2)), isShadow: t.is_shadow === 1 });
           })();
           resynced++;
           log('INFO', 'MT-REPROP',
@@ -27902,14 +27897,9 @@ load();
         const profitR = result === 'win' ? +(stakeR * (odds - 1)).toFixed(2) : -stakeR;
         if (apply) {
           db.transaction(() => {
-            db.prepare(`UPDATE tips SET result=?, settled_at=datetime('now'), stake_reais=?, profit_reais=? WHERE id=? AND result IS NULL`)
+            const upd = db.prepare(`UPDATE tips SET result=?, settled_at=datetime('now'), stake_reais=?, profit_reais=? WHERE id=? AND result IS NULL`)
               .run(result, stakeR, profitR, t.id);
-            // 2026-05-17 P2 fix: skip bankroll UPDATE pra shadow (consistent com
-            // outros settle paths + commit 21e33e1). Plus: round() defensive.
-            if (t.is_shadow !== 1) {
-              db.prepare(`UPDATE bankroll SET current_banca = round(current_banca + ?, 2), updated_at = datetime('now') WHERE sport = 'tennis'`)
-                .run(profitR);
-            }
+            require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport: 'tennis', delta: profitR, isShadow: t.is_shadow === 1 });
           })();
         }
         results.settled++;
@@ -28301,11 +28291,12 @@ load();
           for (const s of suspects) {
             // 2026-05-17 P2 fix: shadow tip não creditou bankroll real, pula estorno.
             // Também: usar delta-update (current_banca - ?) atomic em vez de read+write.
-            if (s.is_shadow !== 1 && Number.isFinite(s.profit_reais) && s.profit_reais !== 0) {
-              db.prepare(`UPDATE bankroll SET current_banca = round(current_banca - ?, 2), updated_at = datetime('now') WHERE sport = ?`)
-                .run(s.profit_reais, s.sport);
+            // Revert da tip PRIMEIRO, com guarda: se outro caminho já reabriu, não estorna 2×.
+            const upd = db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL, is_live = 0 WHERE id = ? AND result IS NOT NULL`).run(s.id);
+            if (upd.changes === 0) continue;
+            if (Number.isFinite(s.profit_reais)) {
+              require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport: s.sport, delta: -s.profit_reais, isShadow: s.is_shadow === 1 });
             }
-            db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL, is_live = 0 WHERE id = ?`).run(s.id);
             try {
               db.prepare(`
                 INSERT INTO tip_settlement_audit (tip_id, sport, prev_result, new_result, prev_profit_reais, new_profit_reais, actor, reason, source)
@@ -28395,11 +28386,18 @@ load();
         deltaBySport[t.sport] = (deltaBySport[t.sport] || 0) + profitR;
       }
       if (apply && updates.length) {
-        const updTip = db.prepare(`UPDATE tips SET stake_reais = ?, profit_reais = ?, is_live = 0 WHERE id = ?`);
-        const updBk = db.prepare(`UPDATE bankroll SET current_banca = current_banca + ?, updated_at = datetime('now') WHERE sport = ?`);
+        // profit_reais IS NULL na guarda: só credita o que ESTE request preencheu (2 backfills
+        // concorrentes creditavam o mesmo delta 2×). Delta por sport recontado dos changes reais.
+        const updTip = db.prepare(`UPDATE tips SET stake_reais = ?, profit_reais = ?, is_live = 0 WHERE id = ? AND profit_reais IS NULL`);
+        const updBk = db.prepare(`UPDATE bankroll SET current_banca = round(current_banca + ?, 2), updated_at = datetime('now') WHERE sport = ?`);
         const tx = db.transaction(() => {
-          for (const u of updates) updTip.run(u.stakeR, u.profitR, u.id);
-          for (const [sp, delta] of Object.entries(deltaBySport)) updBk.run(parseFloat(delta.toFixed(2)), sp);
+          for (const k of Object.keys(deltaBySport)) deltaBySport[k] = 0;
+          for (const u of updates) {
+            if (updTip.run(u.stakeR, u.profitR, u.id).changes > 0) deltaBySport[u.sport] += u.profitR;
+          }
+          for (const [sp, delta] of Object.entries(deltaBySport)) {
+            if (delta !== 0) updBk.run(parseFloat(delta.toFixed(2)), sp);
+          }
         });
         tx();
       }
@@ -29969,6 +29967,14 @@ load();
         if (oddsN == null || oddsN <= 1) { badRequest(res, 'odds inválidas'); return; }
         if (evN == null) { badRequest(res, 'ev inválido'); return; }
 
+        // Gates de proteção que lançam erro no caminho REAL falham FECHADO (CLAUDE.md
+        // "erro em fluxo de aposta = NÃO APOSTA + LOG + DM admin"). Cada falha entra em
+        // failClosed na resposta; bot.js (serverPost) DMa admin.
+        const _failClosedEvents = [];
+        const _noteFailClosed = (gate, err) => {
+          _failClosedEvents.push(gate);
+          log('ERROR', 'FAIL-CLOSED', `${sport} ${p1} vs ${p2}: gate=${gate} err=${err?.message || err}`);
+        };
         // 2026-05-16: per-league shadow override. Permite manter ligas específicas
         // em shadow mesmo quando sport está real. Use case: MMA com MMA_SHADOW=false
         // (sport real) + MMA_SHADOW_LEAGUES=UFC força UFC tips pra shadow, libera
@@ -29989,7 +29995,10 @@ load();
               t.isShadow = 1;
             }
           }
-        } catch (_) { /* defensive */ }
+        } catch (e) {
+          // Não deu pra saber se a liga é shadow-forced → shadow (nunca vira real por erro).
+          if (!t.isShadow) { _noteFailClosed('shadow_league_override', e); t.isShadow = 1; }
+        }
 
         // 2026-05-10 P0 brain audit: gate temporal sent_at < match_end_at.
         // Caso `garin_echargui_premature_settle_2026_05_03`: tip emitida 12min
@@ -30011,7 +30020,8 @@ load();
             const m = require('./lib/metrics');
             m.incr('record_tip_skip', { sport, reason });
           } catch (_) {}
-          sendJson(res, { ok: true, skipped: true, reason, ...extra });
+          const fc = _failClosedEvents.length ? { failClosed: _failClosedEvents.slice() } : {};
+          sendJson(res, { ok: true, skipped: true, reason, ...extra, ...fc });
         };
         if (!t.isShadow || !_temporalShadowBypass) {
           try {
@@ -30101,10 +30111,11 @@ load();
         // /record-tip aceita t.stake string ("50u") direto do payload, baipassando
         // _applyKelly product cap (lib/utils.js MAX_KELLY_FRAC=0.15). Atacante OR bug
         // propagator injetando stake="50u" drenaria 25% bankroll por tip.
-        // SAGRADO SOFT: MAX_STAKE_UNITS (CLAUDE.md "Dinheiro CRÍTICO"). Default 15u.
-        // Override via env MAX_STAKE_UNITS (atenção: cap em prod só sobe com audit).
+        // SAGRADO SOFT: MAX_STAKE_UNITS (CLAUDE.md "Dinheiro CRÍTICO"). Mesmo teto do bot
+        // (getMaxStakeUnits, default 4u); antes o backstop defaultava 15u e deixava passar
+        // até 15u se applyGlobalRisk falhasse/fosse desligado.
         if (_stakeUnitsCurrent > 0) {
-          const _maxStakeUnits = Math.max(1, parseFloat(process.env.MAX_STAKE_UNITS || '15'));
+          const _maxStakeUnits = getMaxStakeUnits();
           if (_stakeUnitsCurrent > _maxStakeUnits) {
             log('WARN', 'RECORD-TIP', `stake clamp: ${_stakeUnitsCurrent}u → ${_maxStakeUnits}u (sport=${sport} p1=${p1} p2=${p2} — cap audit P0-3 2026-05-19)`);
             _stakeUnitsCurrent = _maxStakeUnits;
@@ -30222,7 +30233,10 @@ load();
                     `).get(sport, ...mtKeys, offsetMod, negOffset);
                     count += mtRow?.n || 0;
                   }
-                } catch (_) {}
+                } catch (e) {
+                  // Contagem MT parcial subestima o dia → trata como falha da contagem toda.
+                  throw new Error(`mt count: ${e.message}`);
+                }
               } else {
                 // Scope = sport ou global: count all real tips for sport (legacy behavior)
                 const _row = db.prepare(`
@@ -30240,7 +30254,12 @@ load();
                 sendJson(res, { ok: false, skipped: true, reason, count, limit: _capInfo.limit, scope: _capInfo.scope, env_key: _capInfo.key });
                 return;
               }
-            } catch (_) {}
+            } catch (e) {
+              // Limite configurado mas contagem falhou → bloqueia o real (fail-closed).
+              _noteFailClosed('daily_tip_limit', e);
+              _emitSkip('daily_limit_check_error', { env_key: _capInfo.key });
+              return;
+            }
           }
 
           // 2026-05-21: MT bucket skip per (sport, market). Persist via
@@ -30261,7 +30280,11 @@ load();
                 return;
               }
             }
-          } catch (_) {}
+          } catch (e) {
+            _noteFailClosed('bucket_skip', e);
+            _emitSkip('bucket_skip_check_error');
+            return;
+          }
         }
         // 2026-05-05: Learned corrections (CALIBRATION layer, NÃO gate). Aplica
         // prob_shrink + ev_shrink derivadas pelo readiness-learner.
@@ -30303,7 +30326,10 @@ load();
                 `${sport}/${market} ${p1} vs ${p2}: p ${adj.original.p?.toFixed(3)}→${adj.p?.toFixed(3)} ev ${adj.original.ev?.toFixed(1)}%→${adj.ev?.toFixed(1)}% (${adj.applied.map(a => `${a.type}×${a.factor}`).join(', ')})`);
               try { require('./lib/metrics').incr('learned_correction_applied', { sport, market }); } catch (_) {}
             }
-          } catch (_) { /* fail-open */ }
+          } catch (e) {
+            // Camada de calibração (só encolhe p/EV gravados; stake já veio do bot) → segue sem ela.
+            log('WARN', 'LEARNED-CORR', `${sport} ${p1} vs ${p2}: correção não aplicada (${e.message})`);
+          }
         }
         // Re-read evN após possível ajuste (caller pode ter mutado t.ev)
         const evNFinal = parseFiniteNumber(t.ev) ?? evN;
@@ -30318,19 +30344,31 @@ load();
         let _bypassFiltersForShadow = _isShadowTip && _shadowPureMode;
         // Helper: flip pra shadow quando gate seria rejection. Filosofia shadow puro:
         // "tips que sangrariam banca real ainda valem como dado pra estudo do modelo".
+        let _autoShadowReason = null;
         const _autoRouteToShadow = (reason, extra = {}) => {
           if (!_shadowPureMode) return false;
           if (_isShadowTip) return false; // já é shadow
           _isShadowTip = true;
           _bypassFiltersForShadow = true;
+          _autoShadowReason = reason;
           log('INFO', 'ML-AUTO-SHADOW', `${sport}: ${p1} vs ${p2} — gate=${reason} → routed to shadow (study DB) em vez de reject`);
           try { require('./lib/metrics').incr('record_tip_auto_shadow', { sport, reason }); } catch (_) {}
           return true;
         };
+        // Stake final (pós redutores do bot + portfolio discount) abaixo do mínimo apostável:
+        // a tip REAL vira shadow (research) em vez de subir pro piso. Regra única ML/MT.
+        if (!_isShadowTip && isBelowMinStake(_stakeUnitsCurrent)) {
+          if (!_autoRouteToShadow('stake_below_min', { stake_u: _stakeUnitsCurrent })) {
+            _emitSkip('stake_below_min', { stake_u: _stakeUnitsCurrent });
+            return;
+          }
+        }
         // Guardrail: evita odds absurdas por bug de matching/mercado.
         // Shadow puro bypass — garante que tips com odds fora do range real
         // ainda sejam capturadas em shadow pra estudo (ex: leak severo em odd>4).
-        if (sport === 'esports' && !_bypassFiltersForShadow) {
+        // 'lol' = sport pós-split (Abr/2026); 'esports' = legado. Antes só 'esports' → LoL
+        // real gravava sem o range de odds.
+        if ((sport === 'esports' || sport === 'lol') && !_bypassFiltersForShadow) {
           const minOdds = parseFiniteNumber(process.env.LOL_MIN_ODDS) ?? 1.10;
           const maxOdds = parseFiniteNumber(process.env.LOL_MAX_ODDS) ?? 4.00;
           if (oddsN < minOdds || oddsN > maxOdds) {
@@ -30593,7 +30631,13 @@ load();
                 return;
               }
             }
-          } catch (_) { /* ml-auto-promote lib opcional — sem block se require falhar */ }
+          } catch (e) {
+            _noteFailClosed('ml_bucket_block', e);
+            if (!_autoRouteToShadow('ml_bucket_block_check_error')) {
+              _emitSkip('ml_bucket_block_check_error');
+              return;
+            }
+          }
         }
 
         // Time-of-day block: se hora UTC atual está marcada como bleeder (ROI persistentemente ruim),
@@ -30676,7 +30720,13 @@ load();
               _emitSkip('time_of_day_blocked', { hour_utc: currentHourUtc, scope: 'sport' });
               return;
             }
-          } catch (_) {}
+          } catch (e) {
+            _noteFailClosed('time_of_day', e);
+            if (!_autoRouteToShadow('time_of_day_check_error')) {
+              _emitSkip('time_of_day_check_error');
+              return;
+            }
+          }
         }
 
         // League block: se liga está bloqueada (ROI bleed ou manual), rejeita.
@@ -30710,7 +30760,7 @@ load();
           // 1X2_H+OVER+BTTS), default 8u dado footprint maior por match.
           const _CORR_DEFAULTS = { tennis: 6, lol: 8, cs2: 8, dota2: 8, valorant: 7, mma: 6, snooker: 5, darts: 5, football: 8 };
           const perSportKey = `CORRELATION_MAX_EXPOSURE_U_${String(sport).toUpperCase()}`;
-          const _defaultCap = _CORR_DEFAULTS[String(sport).toLowerCase()] ?? 6;
+          const _defaultCap = _CORR_DEFAULTS[canonicalSportKey(sport)] ?? 6;
           const capU = parseFloat(process.env[perSportKey] || process.env.CORRELATION_MAX_EXPOSURE_U || String(_defaultCap));
           const openRows = db.prepare(`
             SELECT stake FROM tips
@@ -30752,7 +30802,13 @@ load();
               _emitSkip('ev_below_dynamic_min', { ev: evN, ev_min: dyn.value });
               return;
             }
-          } catch (_) {}
+          } catch (e) {
+            _noteFailClosed('ev_dynamic_min', e);
+            if (!_autoRouteToShadow('ev_dynamic_min_check_error')) {
+              _emitSkip('ev_dynamic_min_check_error');
+              return;
+            }
+          }
         }
 
         // EV hard cap: tip com EV absurdo é indício de odd errada ou edge inflado.
@@ -30806,8 +30862,10 @@ load();
           // Live regime: cap +5pp pra acomodar bursts em odds live (ex: catch-up lines).
           const liveBonus = isLiveCap ? parseFloat(process.env.TIP_EV_MAX_LIVE_BONUS_PP || '5') : 0;
 
-          let evMax = PER_SPORT_MARKET_DEFAULTS[`${sport}_${_mtKindUpper}`]
-            ?? (PER_SPORT_DEFAULTS[sport] != null ? PER_SPORT_DEFAULTS[sport] : 35);
+          // canonical: tips CS gravam sport='cs', defaults usam 'cs2' (antes CS caía no 35).
+          const _sportCanon = canonicalSportKey(sport);
+          let evMax = PER_SPORT_MARKET_DEFAULTS[`${_sportCanon}_${_mtKindUpper}`]
+            ?? (PER_SPORT_DEFAULTS[_sportCanon] != null ? PER_SPORT_DEFAULTS[_sportCanon] : 35);
           // 2026-04-28: TIP_EV_MAX agora é TETO ADICIONAL (Math.min com per-sport
           // default), não substituto. Antes user setando TIP_EV_MAX=35 inflava
           // cap LoL/CS/Dota de 25→35, anulando proteção. Per-sport JSON override
@@ -30957,6 +31015,7 @@ load();
             };
           }
           if (t.pickSide) ctx.pick_side = t.pickSide;
+          if (_autoShadowReason) ctx.auto_shadow_reason = _autoShadowReason;
           // 2026-05-13: emission_source — discrimina path que gerou a tip (ml_only / ml_only_fallback /
           // lol_ai_shadow / hybrid_trained / etc). Habilita A/B analysis cross-path mesmo dentro
           // do mesmo sport+market. Caller bot.js passa string curta; aqui só persistimos.
@@ -30993,7 +31052,10 @@ load();
             const stakeUnits = parseFloat(String(t.stake || '1').replace('u','').replace(',','.')) || 1;
             _stakeReaisPre = parseFloat((stakeUnits * unitValue).toFixed(2));
           }
-        } catch(_) {}
+        } catch (e) {
+          // Enriquecimento: settle recalcula stake_reais via tier quando NULL.
+          log('WARN', 'RECORD-TIP', `${sport} ${p1} vs ${p2}: stake_reais pré-insert falhou (${e.message}) — gravando NULL`);
+        }
         // 2026-05-23 LAST-LINE-OF-DEFENSE dedup: imediatamente antes do INSERT.
         // Fix A (linha ~28094) e existingCross (28009) deveriam ter caught
         // duplicates, mas tip 4176 (Selekhmeteva +6.5) escapou ambos em prod
@@ -31037,7 +31099,9 @@ load();
           sport, matchId: String(matchId), eventName,
           p1, p2,
           tipParticipant, odds: oddsN,
-          ev: evN, stake: stakeStr, stake_reais: _stakeReaisPre, confidence: confidenceStr,
+          // evNFinal = EV pós learned-corrections, coerente com model_p_pick corrigido
+          // (antes gravava o EV pré-correção ao lado do p já encolhido).
+          ev: evNFinal, stake: stakeStr, stake_reais: _stakeReaisPre, confidence: confidenceStr,
           isLive, botToken: botTokenStr, market_type: marketTypeStr,
           model_p1: modelP1,
           model_p2: modelP2,
@@ -31150,6 +31214,7 @@ load();
           tipId: result?.lastInsertRowid || null,
           isShadow: _isShadowTip ? 1 : 0,
           autoShadowed: (_isShadowTip && !t.isShadow) ? 1 : 0,
+          ...(_failClosedEvents.length ? { failClosed: _failClosedEvents } : {}),
         });
       } catch(e) {
         // 2026-05-14: race condition em /record-tip. 2 cycles paralelos podem
