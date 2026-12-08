@@ -7757,6 +7757,9 @@ async function _mtTryRecordAndShouldDm({ sport, recordSport, match, tip, stake, 
       return { tipId: null, allowDm: false, stakeFinal: null };
     }
   }
+  // Base Kelly abaixo do mínimo só existe pra passar pelos multiplicadores do promote;
+  // sem tip real gravada não vira DM (MT_DM_REAL_ONLY=false mantém o volume de antes).
+  if (!tipId && isBelowMinStake(Number(stake))) return { tipId: null, allowDm: false, stakeFinal: null };
   return { tipId, allowDm: true, stakeFinal };
 }
 
