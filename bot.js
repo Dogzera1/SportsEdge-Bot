@@ -19446,6 +19446,16 @@ async function pollTennis(runOnce = false) {
             continue;
           }
         }
+        // No result source for these tiers (ESPN = main tour only; ATP/ITF sites bot-protected,
+        // Sofascore blocked, Sackmann gone) → every tip, shadow included, ends as auto-void and
+        // only pollutes the research data. Same tier set as the Challenger/Doubles auto-void.
+        // Re-enable once a results source exists: TENNIS_UNSETTLEABLE_TIERS_ENABLED=true.
+        if (process.env.TENNIS_UNSETTLEABLE_TIERS_ENABLED !== 'true'
+            && /challenger|doubles|\bitf\b|\bw125\b|wta 125/i.test(match.league || match.tournament || '')) {
+          logRejection('tennis', `${match.team1} vs ${match.team2}`, 'no_result_source_tier', { league: match.league });
+          analyzedTennis.set(key, { ts: now, tipSent: false, noEdge: true });
+          continue;
+        }
         // Live: 15min | Pré-jogo: 6h (configurável)
         // Live Storm: multiplica cooldown quando storm ativo E sport não é fast-poll priority.
         const stormMult = _liveStormCooldownMult('tennis');
