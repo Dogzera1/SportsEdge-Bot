@@ -19670,9 +19670,15 @@ load();
           // Challenger: tip 2197 sent_at 16:36, sofa MR resolved 16:10 — apenas
           // 26min de lag mas guard bloqueia. Aceita lag ≤4h + tip age ≥2h + score
           // parseável. Opt-out via PRE_ZOMBIE_RUN_SETTLE_DISABLED=true.
-          if (!matches.length && !_isAuthBasketEspn && !/^(1|true|yes)$/i.test(String(process.env.PRE_ZOMBIE_RUN_SETTLE_DISABLED || ''))) {
+          // The lag is capped by the sport's live lookback (lib/constants): only where
+          // resolved_at is the kickoff can a row before sent_at be the tip's own game
+          // (live tip: started before, ends after). Elsewhere resolved_at is the end, so
+          // a row up to 4h before the tip was the pair's PREVIOUS match → no lookback.
+          const _liveLagH = Math.min(parseFloat(process.env.MT_PRE_ZOMBIE_MAX_LAG_HOURS || '4'),
+            require('./lib/constants').liveLookbackHours(t.sport));
+          if (!matches.length && !_isAuthBasketEspn && _liveLagH > 0 && !/^(1|true|yes)$/i.test(String(process.env.PRE_ZOMBIE_RUN_SETTLE_DISABLED || ''))) {
             const _preZombieMinH = parseFloat(process.env.MT_PRE_ZOMBIE_MIN_HOURS || '2');
-            const _preZombieMaxLagH = parseFloat(process.env.MT_PRE_ZOMBIE_MAX_LAG_HOURS || '4');
+            const _preZombieMaxLagH = _liveLagH;
             const tipAgeH = (Date.now() - tipMs) / 3600000;
             if (tipAgeH >= _preZombieMinH) {
               const lagThresholdMs = _preZombieMaxLagH * 3600 * 1000;
@@ -19711,8 +19717,7 @@ load();
                   // pega last token de cada (heurística surname pra tennis, equivalente pra football)
                   const p1Last = p1Tokens[p1Tokens.length - 1];
                   const p2Last = p2Tokens[p2Tokens.length - 1];
-                  const _preZombieMaxLagH = parseFloat(process.env.MT_PRE_ZOMBIE_MAX_LAG_HOURS || '4');
-                  const wideBefore = new Date(tipMs - _preZombieMaxLagH * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+                  const wideBefore = new Date(tipMs - _liveLagH * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
                   // Query LIKE em ambos teams (case-insensitive via lower)
                   const candidates = db.prepare(`
                     SELECT match_id, team1, team2, winner, final_score, resolved_at, league
