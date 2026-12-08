@@ -29996,6 +29996,44 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     return match?.is_live === true
       || /^(live|finished|final|ended|in[_-]?play|closed)$/i.test(String(match?.status || ''));
   };
+  // Shared /record-tip payload + admin DM for the non-model signal paths (pinfollow, soft-vs-sharp).
+  function _signalTipPayload({ sport, match, matchId, sideLabel, side, odd, evPct, stake, isLive, fairP,
+    modelLabel, tipReason, lineShopOdds, gates }) {
+    const payload = {
+      matchId, eventName: match.league || sport,
+      p1: match.team1, p2: match.team2,
+      tipParticipant: sideLabel,
+      odds: String(odd),
+      ev: evPct.toFixed(2),
+      stake,
+      confidence: 'BAIXA', // sinal (sharp move / mispricing), não modelo
+      isLive,
+      // Football draw must be 1X2_D: settle's ML branch name-matches 'Empate' vs winner 'Draw' → always loss.
+      market_type: side === 'd' ? '1X2_D' : 'ML',
+      modelP1: null, modelP2: null,
+      modelPPick: fairP,
+      modelLabel,
+      // P2 fix 2026-05-30: caller decide is_shadow (server default = real). Mirror ML path.
+      isShadow: isBucketShadowed(sport, match.league) ? 1 : 0,
+      tipReason,
+    };
+    // best_book/best_odd/pinnacle_odd persistidos via line-shop → CLV/ROI por casa.
+    if (lineShopOdds) payload.lineShopOdds = lineShopOdds;
+    payload.pickSide = side;
+    payload.gates_evaluated = gates;
+    return payload;
+  }
+  function _dmSignalTip({ title, sport, match, sideLabel, priceLine, tipLine, evPct, stake, footer }) {
+    const tk = resolveAlertsToken();
+    if (!tk) return;
+    const msg = `🎯 *${title} — ${sport.toUpperCase()}*\n\n` +
+      `*${match.team1} vs ${match.team2}* (${sideLabel})\n\n` +
+      `${priceLine}\n` +
+      `*Tip*: ${tipLine}\n` +
+      `EV: *+${evPct.toFixed(1)}%* | Stake: ${stake}u\n\n` +
+      `_${footer}_`;
+    for (const adminId of ADMIN_IDS) sendDM(tk, adminId, msg).catch(() => {});
+  }
   async function _tryEmitPinnacleFollowTip({ sport, match, velEvt, side, allBooksSide, sideLabel }) {
     if (!/^(1|true|yes)$/i.test(String(process.env.PINNACLE_FOLLOWER_ENABLED || ''))) return;
     if (_matchStartedOrLive(match)) return;
@@ -30046,44 +30084,24 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       { gate: 'cooldown_clear', passed: true, value: cdKey, threshold: '30min per (sport, matchKey)' },
     ];
     try {
-      const rec = await serverPost('/record-tip', {
-        matchId, eventName: match.league || sport,
-        p1: match.team1, p2: match.team2,
-        tipParticipant: sideLabel,
-        odds: String(bestBook.odd),
-        ev: ev.toFixed(2),
-        stake,
-        confidence: 'BAIXA', // sharp follower é sinal probabilístico, não modelo
+      const rec = await serverPost('/record-tip', _signalTipPayload({
+        sport, match, matchId, sideLabel, side,
+        odd: bestBook.odd, evPct: ev, stake,
         isLive: !!match.is_live || match.status === 'live',
-        // Football draw must be 1X2_D: settle's ML branch name-matches 'Empate' vs winner 'Draw' → always loss.
-        market_type: side === 'd' ? '1X2_D' : 'ML',
-        modelP1: null, modelP2: null,
-        modelPPick: fairP,
-        modelLabel: 'pinnacle-follower',
-        // P2 fix 2026-05-30: caller deve decidir is_shadow (server default = real). Sem
-        // isso, pin-follower emitia real pra sports shadowed (lol/football). Mirror ML path.
-        isShadow: isBucketShadowed(sport, match.league) ? 1 : 0,
+        fairP, modelLabel: 'pinnacle-follower',
         tipReason: `Pinnacle ${side}: ${velEvt.oldOdd}→${velEvt.newOdd} (${velEvt.velocityPct.toFixed(1)}% em ${velEvt.windowMin}min) — sharp money entered. Best book ${bestBook.bookmaker} ainda em ${bestBook.odd.toFixed(2)} (lag).`,
-        pickSide: side,
-        gates_evaluated: _mlGatesPinFollow,
-      }, sport);
+        gates: _mlGatesPinFollow,
+      }), sport);
       if (rec?.tipId && !_isShadowDispatch(rec, sport, match.league)) {
         log('INFO', 'PIN-FOLLOWER',
           `${sport} ${match.team1} vs ${match.team2} (${sideLabel}): Pin ${velEvt.oldOdd}→${velEvt.newOdd} → tip ${bestBook.bookmaker} @ ${bestBook.odd} EV=${ev.toFixed(1)}% [tip#${rec.tipId}]`);
         // DM admin (opcional, separa do alert SHARP MOVE)
-        if (ADMIN_IDS.size) {
-          const tk = resolveAlertsToken();
-          if (tk) {
-            const arrow = '📉';
-            const msg = `🎯 *PINNACLE FOLLOWER — ${sport.toUpperCase()}*\n\n` +
-              `*${match.team1} vs ${match.team2}* (${sideLabel})\n\n` +
-              `Pinnacle: ${velEvt.oldOdd} → ${velEvt.newOdd} ${arrow} ${velEvt.velocityPct.toFixed(1)}% em ${velEvt.windowMin}min\n` +
-              `*Tip*: ${bestBook.bookmaker} @ ${bestBook.odd.toFixed(2)} (lag)\n` +
-              `EV: *+${ev.toFixed(1)}%* | Stake: ${stake}u\n\n` +
-              `_Sharp money entrou ${sideLabel}. Aposte antes do consenso chegar._`;
-            for (const adminId of ADMIN_IDS) sendDM(tk, adminId, msg).catch(() => {});
-          }
-        }
+        _dmSignalTip({
+          title: 'PINNACLE FOLLOWER', sport, match, sideLabel, evPct: ev, stake,
+          priceLine: `Pinnacle: ${velEvt.oldOdd} → ${velEvt.newOdd} 📉 ${velEvt.velocityPct.toFixed(1)}% em ${velEvt.windowMin}min`,
+          tipLine: `${bestBook.bookmaker} @ ${bestBook.odd.toFixed(2)} (lag)`,
+          footer: `Sharp money entrou ${sideLabel}. Aposte antes do consenso chegar.`,
+        });
       } else if (rec?.skipped) {
         log('DEBUG', 'PIN-FOLLOWER', `${sport} ${match.team1} vs ${match.team2}: skipped — ${rec.reason || 'unknown'}`);
       }
@@ -30139,32 +30157,20 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
 
       const pinOdd = Number(pinOdds[sideIdx]);
       const stake = String(process.env.SOFT_VS_SHARP_STAKE || '1');
-      const rec = await serverPost('/record-tip', {
-        matchId: `${baseMid}::softvssharp::${side}`, eventName: match.league || sport,
-        p1: match.team1, p2: match.team2,
-        tipParticipant: sideLabel,
-        odds: String(verdict.odd),
-        ev: verdict.evPct.toFixed(2),
-        stake,
-        confidence: 'BAIXA', // sinal de mispricing soft-vs-sharp, não modelo
-        isLive: false,
-        market_type: side === 'd' ? '1X2_D' : 'ML',
-        modelP1: null, modelP2: null,
-        modelPPick: verdict.fairP,
-        modelLabel: 'soft-vs-sharp',
-        isShadow: isBucketShadowed(sport, match.league) ? 1 : 0,
+      const rec = await serverPost('/record-tip', _signalTipPayload({
+        sport, match, matchId: `${baseMid}::softvssharp::${side}`, sideLabel, side,
+        odd: verdict.odd, evPct: verdict.evPct, stake, isLive: false,
+        fairP: verdict.fairP, modelLabel: 'soft-vs-sharp',
         tipReason: `Soft vs sharp: ${verdict.book} @ ${verdict.odd} (preço de ${verdict.ageMin}min) vs Pinnacle fair `
           + `${(verdict.fairP * 100).toFixed(1)}% (EV +${verdict.evPct.toFixed(1)}%).`,
-        // best_book/best_odd/pinnacle_odd persistidos via line-shop → CLV/ROI por casa.
         lineShopOdds: { bookmaker: verdict.book, [side]: verdict.odd, _allOdds: [{ bookmaker: 'Pinnacle', [side]: pinOdd }] },
-        pickSide: side,
-        gates_evaluated: [
+        gates: [
           { gate: 'soft_vs_sharp_ev', passed: true, value: +verdict.evPct.toFixed(2), threshold: verdict.minEv },
           { gate: 'sharp_anchor', passed: true, value: pinOdd, threshold: `devigged Pinnacle ${legs}-way` },
           { gate: 'soft_freshness', passed: true, value: verdict.ageMin, threshold: `<= ${verdict.maxAgeMin}min` },
           { gate: 'book_whitelist', passed: true, value: verdict.book, threshold: process.env.SOFT_VS_SHARP_BOOKS || '' },
         ],
-      }, sport);
+      }), sport);
       if (!rec?.tipId) {
         if (!rec?.skipped) {
           _softVsSharpAlert(`record:${sport}`, `record-tip falhou (${sport} ${match.team1} vs ${match.team2}): `
@@ -30175,16 +30181,12 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       if (_isShadowDispatch(rec, sport, match.league)) return;
       log('INFO', 'SOFT-VS-SHARP',
         `${sport} ${match.team1} vs ${match.team2} (${sideLabel}): ${verdict.book} @ ${verdict.odd} EV=${verdict.evPct.toFixed(1)}% [tip#${rec.tipId}]`);
-      const tk = resolveAlertsToken();
-      if (tk) {
-        const msg = `🎯 *SOFT VS SHARP — ${sport.toUpperCase()}*\n\n` +
-          `*${match.team1} vs ${match.team2}* (${sideLabel})\n\n` +
-          `Pinnacle fair: ${(verdict.fairP * 100).toFixed(1)}%\n` +
-          `*Tip*: ${verdict.book} @ ${verdict.odd}\n` +
-          `EV: *+${verdict.evPct.toFixed(1)}%* | Stake: ${stake}u\n\n` +
-          `_Casa soft paga acima da linha sharp de-vigada. Aposte antes do book ajustar._`;
-        for (const adminId of ADMIN_IDS) sendDM(tk, adminId, msg).catch(() => {});
-      }
+      _dmSignalTip({
+        title: 'SOFT VS SHARP', sport, match, sideLabel, evPct: verdict.evPct, stake,
+        priceLine: `Pinnacle fair: ${(verdict.fairP * 100).toFixed(1)}%`,
+        tipLine: `${verdict.book} @ ${verdict.odd}`,
+        footer: 'Casa soft paga acima da linha sharp de-vigada. Aposte antes do book ajustar.',
+      });
     } catch (e) {
       _softVsSharpAlert(`exc:${sport}`, `${sport} ${match?.team1} vs ${match?.team2}: ${e.message}`);
     }
