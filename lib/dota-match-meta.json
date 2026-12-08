@@ -3,24 +3,24 @@
   "level": "match",
   "predicts": "P(team1 wins)",
   "eloConfig": {
-    "kBase": 32,
-    "kMin": 10,
+    "kBase": 64,
+    "kMin": 32,
     "kScale": 40,
     "halfLifeDays": 0,
     "confidenceScale": 20,
     "confidenceFloor": 5
   },
-  "trainedAt": "2026-06-01T19:36:16.707Z",
-  "n": 35868,
+  "trainedAt": "2026-12-08T16:12:12.503Z",
+  "n": 33977,
   "walkForward": {
-    "trainN": 25107,
-    "testN": 10761
+    "trainN": 23783,
+    "testN": 10194
   },
-  "baseRate": 0.523878,
+  "baseRate": 0.525039,
   "oos": {
-    "baselineBrier": 0.249441,
-    "eloRawBrier": 0.235295,
-    "eloRawEce": 0.02121,
+    "baselineBrier": 0.249232,
+    "eloRawBrier": 0.241292,
+    "eloRawEce": 0.049296,
     "beatsBaseline": true
   }
 }
