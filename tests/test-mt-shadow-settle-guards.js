@@ -1,0 +1,105 @@
+'use strict';
+
+// settleShadowTips guards on an in-memory DB:
+//   - force (4h shadow_settle_force cron) only bypasses the cooldown: it must not
+//     void games that have not been played, nor settle against the pair's
+//     previous game (forward-only guard).
+const Database = require('better-sqlite3');
+const { settleShadowTips } = require('../lib/market-tips-shadow');
+
+function seedDb() {
+  // settle keeps a per-id cooldown map in a global; fresh DBs reuse ids.
+  global._mtStuckSkip = new Map();
+  const db = new Database(':memory:');
+  db.exec(`
+    CREATE TABLE market_tips_shadow (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, sport TEXT, match_key TEXT, team1 TEXT, team2 TEXT,
+      league TEXT, best_of INTEGER, market TEXT, line REAL, side TEXT, label TEXT, p_model REAL,
+      p_implied REAL, odd REAL, ev_pct REAL, stake_units REAL, created_at TEXT, settled_at TEXT,
+      result TEXT, profit_units REAL, meta_json TEXT, admin_dm_sent_at TEXT, close_odd REAL,
+      clv_pct REAL, close_captured_at TEXT, is_live INTEGER, model_version TEXT, regime_tag TEXT,
+      would_be_rejected_by TEXT, match_id_ref TEXT, archived INTEGER, gate_state TEXT,
+      match_start_at TEXT, model_p_raw REAL, clv_history TEXT);
+    CREATE TABLE match_results (
+      match_id TEXT, game TEXT, team1 TEXT, team2 TEXT, winner TEXT, final_score TEXT,
+      league TEXT, resolved_at TEXT, result_meta_json TEXT);
+    CREATE TABLE oracleselixir_games (date TEXT, teamname TEXT);
+  `);
+  return db;
+}
+
+// SQLite-style UTC timestamp, offset in hours from now.
+function ts(hours) {
+  return new Date(Date.now() + hours * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+}
+function iso(hours) {
+  return new Date(Date.now() + hours * 3600 * 1000).toISOString();
+}
+
+function addTip(db, o) {
+  const r = db.prepare(`INSERT INTO market_tips_shadow
+    (sport, team1, team2, league, best_of, market, line, side, odd, stake_units, created_at, match_start_at, match_id_ref, close_odd)
+    VALUES (@sport, @team1, @team2, @league, @best_of, @market, @line, @side, @odd, 1, @created_at, @match_start_at, @match_id_ref, @close_odd)`)
+    .run({ league: null, best_of: null, line: null, side: null, odd: 1.9, match_start_at: null,
+      match_id_ref: null, close_odd: null, ...o });
+  return r.lastInsertRowid;
+}
+function addResult(db, o) {
+  db.prepare(`INSERT INTO match_results (match_id, game, team1, team2, winner, final_score, league, resolved_at)
+    VALUES (@match_id, @game, @team1, @team2, @winner, @final_score, @league, @resolved_at)`)
+    .run({ league: null, final_score: '', ...o });
+}
+function row(db, id) {
+  return db.prepare('SELECT result, profit_units, close_odd, clv_pct FROM market_tips_shadow WHERE id = ?').get(id);
+}
+
+module.exports = function (t) {
+  t.test('force does not void a football tip whose game is days ahead', () => {
+    const db = seedDb();
+    const id = addTip(db, { sport: 'football', team1: 'Santos', team2: 'Coritiba', market: 'totals',
+      line: 2.5, side: 'over', created_at: ts(-3), match_start_at: iso(72) });
+    settleShadowTips(db, { force: true });
+    t.assert(row(db, id).result === null, `expected pending, got ${row(db, id).result}`);
+  });
+
+  t.test('force does not void a pre-game esports tip (no result yet, created 3h ago)', () => {
+    const db = seedDb();
+    const id = addTip(db, { sport: 'lol', team1: 'T1', team2: 'Gen.G', market: 'ML', side: 'team1',
+      created_at: ts(-3), match_start_at: iso(5) });
+    settleShadowTips(db, { force: true });
+    t.assert(row(db, id).result === null, `expected pending, got ${row(db, id).result}`);
+  });
+
+  t.test('force never settles a tip against the pair\'s previous game', () => {
+    const db = seedDb();
+    // Previous meeting resolved 2 days before the tip; tip's game starts in 4h.
+    addResult(db, { match_id: 'espn_tennis_1', game: 'tennis', team1: 'Jannik Sinner',
+      team2: 'Carlos Alcaraz', winner: 'Jannik Sinner', final_score: '6-4 6-4', resolved_at: ts(-50) });
+    const id = addTip(db, { sport: 'tennis', team1: 'Jannik Sinner', team2: 'Carlos Alcaraz',
+      market: 'ML', side: 'team2', created_at: ts(-3), match_start_at: iso(4) });
+    settleShadowTips(db, { force: true });
+    t.assert(row(db, id).result === null, `expected pending, got ${row(db, id).result}`);
+  });
+
+  t.test('zombie with only a previous-game candidate is voided, never settled', () => {
+    const db = seedDb();
+    addResult(db, { match_id: 'ps_1', game: 'lol', team1: 'T1', team2: 'Gen.G', winner: 'T1',
+      final_score: 'Bo3 2-0', resolved_at: ts(-80) });
+    const id = addTip(db, { sport: 'lol', team1: 'T1', team2: 'Gen.G', market: 'ML', side: 'team2',
+      created_at: ts(-60), match_start_at: iso(-50) });
+    settleShadowTips(db);
+    t.assert(row(db, id).result === 'void', `expected void, got ${row(db, id).result}`);
+  });
+
+  t.test('forward candidate still settles normally', () => {
+    const db = seedDb();
+    addResult(db, { match_id: 'ps_2', game: 'lol', team1: 'T1', team2: 'Gen.G', winner: 'Gen.G',
+      final_score: 'Bo3 1-2', resolved_at: ts(-1) });
+    const id = addTip(db, { sport: 'lol', team1: 'T1', team2: 'Gen.G', market: 'ML', side: 'team2',
+      created_at: ts(-6), match_start_at: iso(-3) });
+    settleShadowTips(db, { force: true });
+    t.assert(row(db, id).result === 'win', `expected win, got ${row(db, id).result}`);
+  });
+};
+
+module.exports.helpers = { seedDb, ts, iso, addTip, addResult, row };
