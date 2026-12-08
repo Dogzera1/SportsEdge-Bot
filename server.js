@@ -3117,6 +3117,10 @@ function _psParseMatchList(raw, game, fallbackLabel) {
 let _pandaCache = { data: [], ts: 0 };
 let _pandaInflight = null; // 2026-05-13: inflight dedup (espelha _dotaMatchesResp). Sem isso, /lol-matches paralelo no boot/peak disparava 2 fetches → dup log "PANDASCORE 33 partidas LoL" mesmo segundo + waste quota.
 const PANDA_CACHE_TTL = parseInt(process.env.PANDA_CACHE_TTL_MS || '60000', 10); // 60s default
+// /api/lol-live-dashboard SWR cache (fresh < poll interval; stale bounded by the PS TTL).
+const _lolLiveDashCache = { payload: null, ts: 0, inflight: null };
+const LOL_LIVE_DASH_FRESH_MS = 4000;
+const LOL_LIVE_DASH_STALE_MS = 60000;
 async function getPandaScoreLolMatches() {
   if (!PANDASCORE_TOKEN || PANDASCORE_TOKEN === 'your-pandascore-token') return [];
   if (_pandaIsBackedOff('lol')) return [];
@@ -6035,9 +6039,9 @@ const server = http.createServer(async (req, res) => {
   // Combina /lol-matches (Riot+PandaScore live), /live-game (livestats), lol-map-model,
   // lol-markets, lol-patches. Edge scanner ranqueia mercados com EV >= threshold.
   if (p === '/api/lol-live-dashboard') {
-    try {
-      const selfPort = (req.socket && req.socket.localPort) || PORT;
-      const baseUrl = `http://127.0.0.1:${selfPort}`;
+    const selfPort = (req.socket && req.socket.localPort) || PORT;
+    const baseUrl = `http://127.0.0.1:${selfPort}`;
+    const build = async () => {
       const feeds = { riot: 'up', panda: 'up', pinnacle: 'up', xcheck: 'up' };
 
       const lmR = await httpGet(`${baseUrl}/lol-matches`).catch(() => null);
@@ -6260,7 +6264,24 @@ const server = http.createServer(async (req, res) => {
       }
       edges.sort((a,b) => b.ev - a.ev);
 
-      sendJson(res, { matches: enriched, edges, feeds, ts: Date.now(), patch: patchCtx });
+      return { matches: enriched, edges, feeds, ts: Date.now(), patch: patchCtx };
+    };
+    // /edge polls every 5s, but /lol-matches blocks ~850ms each time the PandaScore 60s cache
+    // expires. Stale-while-revalidate: serve the last payload (<=60s old) at once and rebuild
+    // in background; payload.ts tells the UI how old it is.
+    const c = _lolLiveDashCache;
+    const age = Date.now() - c.ts;
+    if (c.payload && age < LOL_LIVE_DASH_FRESH_MS) { sendJson(res, c.payload); return; }
+    const refresh = () => c.inflight || (c.inflight = build()
+      .then(payload => { c.payload = payload; c.ts = Date.now(); return payload; })
+      .finally(() => { c.inflight = null; }));
+    if (c.payload && age < LOL_LIVE_DASH_STALE_MS) {
+      refresh().catch(e => log('WARN', 'LOL-LIVE-DASH', `agg err: ${e.message}`));
+      sendJson(res, c.payload);
+      return;
+    }
+    try {
+      sendJson(res, await refresh());
     } catch(e) {
       log('WARN', 'LOL-LIVE-DASH', `agg err: ${e.message}`);
       sendJson(res, { error: e.message, matches: [], edges: [], feeds: { riot: 'down', panda: 'down', pinnacle: 'down', xcheck: 'down' } }, 500);
