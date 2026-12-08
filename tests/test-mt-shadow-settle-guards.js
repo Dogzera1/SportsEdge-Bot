@@ -224,6 +224,34 @@ module.exports = function (t) {
       finalScore: '6-2 3-1', winnerIs1: true });
     t.assert(r === 'void', `expected void, got ${r}`);
   });
+
+  t.test('parseTennisScore: plain "7-6" (no tiebreak points) is a tiebreak set', () => {
+    t.assert(parseTennisScore('7-6 6-4').hasTiebreak === true, '7-6 6-4');
+    t.assert(parseTennisScore('6-7 6-4 6-3').hasTiebreak === true, '6-7 6-4 6-3');
+    t.assert(parseTennisScore('7-5 6-4').hasTiebreak === false, '7-5 6-4');
+  });
+  t.test('tennis tiebreakMatch yes wins on a plain "7-6 6-4"', () => {
+    const r = tennisCase('tiebreakMatch', 'yes', null, '7-6 6-4', 'Jannik Sinner');
+    t.assert(r === 'win', `expected win, got ${r}`);
+  });
+
+  // ── Football team totals (row reversed: Chelsea 1 - 3 Wolves; shadow home = Wolves) ──
+  t.test('football home_total over 2.5: home (Wolves) scored 3 → win', () => {
+    const r = footballCase('home_total', 'over', 2.5);
+    t.assert(r === 'win', `expected win, got ${r}`);
+  });
+  t.test('football away_total over 1.5: away (Chelsea) scored 1 → loss', () => {
+    const r = footballCase('away_total', 'over', 1.5);
+    t.assert(r === 'loss', `expected loss, got ${r}`);
+  });
+  t.test('football away_total under 1.5: away scored 1 → win', () => {
+    const r = footballCase('away_total', 'under', 1.5);
+    t.assert(r === 'win', `expected win, got ${r}`);
+  });
+  t.test('football home_total whole line 3 on 3 goals is a push', () => {
+    const r = footballCase('home_total', 'under', 3);
+    t.assert(r === 'void', `expected void, got ${r}`);
+  });
 };
 
 module.exports.helpers = { seedDb, ts, iso, addTip, addResult, row };
