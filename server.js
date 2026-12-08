@@ -35964,7 +35964,6 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
         }
         // Usa transaction para garantir atomicidade: SELECT + UPDATE acontecem juntos,
         // evitando que dois ciclos de settlement processem o mesmo tip simultaneamente.
-        const tipsNeedingClv = [];
         const settleResult = db.transaction(() => {
           // 2026-05-03: removido filtro is_shadow=0. Confundia sport-level shadow
           // mode (VALORANT_SHADOW/CS_SHADOW — tips ML normais sem DM) com MT-shadow
@@ -36157,14 +36156,6 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
                 _isWalkover ? 'walkover_void' : (mapVoidReason || `name_match_${matchMethod}`),
                 '/settle');
             } catch (_) { /* audit non-blocking */ }
-            // CLV: gravar odds de fecho se ainda não tiver (captura retroativa)
-            if (!tip.clv_odds && tip.odds) {
-              tipsNeedingClv.push({
-                id: tip.id, matchId: tip.match_id, sport, odds: tip.odds,
-                p1: tip.participant1, p2: tip.participant2,
-                tipParticipant: tip.tip_participant,
-              });
-            }
             // 2026-05-03: shadow tips (is_shadow=1) acumulam result+profit_reais
             // pra ROI/CLV tracking, mas NÃO afetam bankroll (shadow = track-only).
             // Antes do fix, shadow tips ficavam pending eternamente e bankroll
@@ -36205,97 +36196,6 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
         }
         _emitSettleMetric('ok', sport, settled);
         sendJson(res, { ok: true, settled, bancaDelta: parseFloat(bancaDelta.toFixed(2)) });
-
-        // CLV retroativo: busca odds de fecho para tips que não tinham clv_odds
-        // Executa fora da transaction, sem bloquear a resposta
-        if (tipsNeedingClv.length > 0) {
-          setImmediate(async () => {
-            for (const t of tipsNeedingClv) {
-              try {
-                // Tenta buscar odds atuais para os mesmos times (serão as closing odds ou próximas disso)
-                const game = t.sport === 'esports' ? 'lol' : (t.sport === 'dota2' ? 'dota2' : t.sport);
-                const oddsUrl = `/odds?team1=${encodeURIComponent(t.p1 || '')}&team2=${encodeURIComponent(t.p2 || '')}&game=${game}`;
-                const currentOdds = await new Promise((resolve) => {
-                  const req = http.get({ hostname: '127.0.0.1', port: PORT, path: oddsUrl, timeout: 8000 }, (res) => {
-                    let d = ''; res.on('data', c => d += c);
-                    res.on('end', () => { try { resolve(JSON.parse(d)); } catch(_) { resolve(null); } });
-                  });
-                  req.on('error', () => resolve(null));
-                  req.end();
-                }).catch(() => null);
-
-                // Skip cache-fallback responses — Pinnacle removeu o match mas oddsCache
-                // ainda tem valor antigo (frequentemente == open). Audit 2026-05-01 mostrou
-                // 6/6 tips LPL com clv_odds=open_odds via este path — clv falsificado
-                // sugeria avgCLV=0% mesmo com modelo errado, mascarando leak.
-                if (currentOdds?.fallback === 'pinnacle-cache') {
-                  log('DEBUG', 'CLV', `${t.sport} ${t.p1} vs ${t.p2}: skip retroactive (pinnacle-cache fallback, not real close)`);
-                  continue;
-                }
-                if (currentOdds?.t1 && currentOdds?.t2) {
-                  // CLV = odds de fecho do time APOSTADO. Determina via tip_participant match p1 ou p2.
-                  // Usa mesmo matcher do settlement (nameMatches com aliases pra LoL,
-                  // tennisSinglePlayerNameMatch pra tennis) pra evitar false negatives tipo
-                  // "RNG" vs "Royal Never Give Up" ou "Djokovic" vs "Novak Djokovic".
-                  let isT1 = null;
-                  if (t.sport === 'tennis') {
-                    const m1 = tennisSinglePlayerNameMatch(t.tipParticipant || '', t.p1 || '');
-                    const m2 = tennisSinglePlayerNameMatch(t.tipParticipant || '', t.p2 || '');
-                    if (m1 && !m2) isT1 = true;
-                    else if (m2 && !m1) isT1 = false;
-                    // 2026-05-06: ambos m1+m2 pode acontecer com sobrenomes idênticos
-                    // (Cerundolo F. vs J.M. Cerundolo). Tentar disambiguar via initial;
-                    // se ainda ambíguo, abortar grava CLV (evita closing odd invertida).
-                    else if (m1 && m2) {
-                      const { tennisAmbiguousSurnameMatch } = require('./lib/tennis-match');
-                      const ambig = tennisAmbiguousSurnameMatch(t.p1 || '', t.p2 || '');
-                      if (ambig) {
-                        log('DEBUG', 'CLV-RETRO', `tennis ${t.tipParticipant}: ambiguous surname p1=${t.p1} p2=${t.p2} — skip CLV`);
-                        continue; // próximo tip do for; NÃO return (mataria loop inteiro)
-                      }
-                      // não ambíguo: fica com primeiro match (defensivo)
-                      isT1 = true;
-                    }
-                  } else {
-                    const aliases = (t.sport === 'esports' || t.sport === 'lol') ? LOL_ALIASES : null;
-                    const r1 = nameMatches(t.tipParticipant || '', t.p1 || '', { aliases });
-                    const r2 = nameMatches(t.tipParticipant || '', t.p2 || '', { aliases });
-                    const m1 = r1?.match && r1.method !== 'substring_weak';
-                    const m2 = r2?.match && r2.method !== 'substring_weak';
-                    if (m1 && !m2) isT1 = true;
-                    else if (m2 && !m1) isT1 = false;
-                    else if (m1 && m2) {
-                      // Ambos casaram (ex: "SK" contido em "SK Gaming" e "SK Telecom") —
-                      // fica com maior score. Empate → skip (evita guess errado).
-                      const s1 = r1.score || 0, s2 = r2.score || 0;
-                      if (s1 > s2) isT1 = true;
-                      else if (s2 > s1) isT1 = false;
-                    }
-                  }
-                  if (isT1 === null) {
-                    // Último fallback: norm+includes (comportamento legado)
-                    const tipN = norm(t.tipParticipant || '');
-                    const p1n = norm(t.p1 || ''), p2n = norm(t.p2 || '');
-                    if (tipN && p1n && (tipN === p1n || tipN.includes(p1n) || p1n.includes(tipN))) isT1 = true;
-                    else if (tipN && p2n && (tipN === p2n || tipN.includes(p2n) || p2n.includes(tipN))) isT1 = false;
-                  }
-                  if (isT1 === null) {
-                    log('DEBUG', 'CLV', `${t.sport}: tipParticipant '${t.tipParticipant}' não bate com p1='${t.p1}' p2='${t.p2}' — skip`);
-                    continue;
-                  }
-                  const closingOdd = parseFloat(isT1 ? currentOdds.t1 : currentOdds.t2);
-                  if (closingOdd > 1) {
-                    // 2026-05-03 FIX: usar id direto (precisa) em vez de match+sport
-                    // que escrevia em ambas tips ML opostas do mesmo match.
-                    stmts.updateTipCLVById.run(closingOdd, t.id);
-                    const clvPct = ((parseFloat(t.odds) / closingOdd - 1) * 100).toFixed(1);
-                    log('INFO', 'CLV', `${t.sport} ${t.p1} vs ${t.p2} (bet ${t.tipParticipant}): closing=${closingOdd} tip=${t.odds} CLV=${clvPct}%`);
-                  }
-                }
-              } catch (_) {}
-            }
-          });
-        }
       } catch(e) {
         try {
           const m = require('./lib/metrics');
