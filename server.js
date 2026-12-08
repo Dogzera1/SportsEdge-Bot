@@ -4998,60 +4998,27 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
         && /^(basket_espn_|espn_basket_)/.test(String(tip.match_id || ''));
       // Tentativa 2: fuzzy — só pra ML (MAP tips NÃO podem fallback, senão
       // bateriam com series winner em vez de map winner).
-      if (!row?.winner && !isMapMarket && !_isAuthBasketEspn && tip.participant1 && tip.participant2) {
+      // Window is forward-only for every game: lower bound = one match length before
+      // sent_at where resolved_at is the kickoff (live tip), else 30min slack — never
+      // the pair's previous game (was -4d for non-football, latest-first). Closest
+      // to sent_at first, so a later fixture of the pair does not win either.
+      const _sentRef = tip.sent_at || new Date().toISOString();
+      if (!row?.winner && !isMapMarket && game === 'football' && tip.participant1 && tip.participant2) {
+        // Same row-find as /football-result (_norm/_TEAM_ALIASES, both teams must fit).
+        row = require('./lib/football-poisson-trained')
+          .findFootballFixtureRow(db, tip.participant1, tip.participant2, _sentRef);
+      } else if (!row?.winner && !isMapMarket && !_isAuthBasketEspn && tip.participant1 && tip.participant2) {
         const t1 = `%${tip.participant1}%`;
         const t2 = `%${tip.participant2}%`;
-        // 2026-06-09: forward-guard scoped a football — lower bound -30min (não -4d).
-        // Evita casar a tip com partida ANTERIOR dos mesmos times (rematch BR a poucos
-        // dias; caso #3386 Santos×Coritiba 05-17 settled contra o jogo de 05-13).
-        // Espelha run-settle + /football-result. Outros sports mantêm -4d (sem regressão).
-        const _sentRef = tip.sent_at || new Date().toISOString();
-        const _lowerOff = game === 'football' ? '-30 minutes' : '-4 days';
+        const _lowerOff = `-${require('./lib/constants').settleLookbackMinutes(game)} minutes`;
         row = db.prepare(`
           SELECT * FROM match_results
           WHERE game = ?
             AND ((lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?))
               OR (lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?)))
             AND resolved_at BETWEEN datetime(?, ?) AND datetime(?, '+6 days')
-          ORDER BY resolved_at ${game === 'football' ? 'ASC' : 'DESC'} LIMIT 1
-        `).get(game, t1, t2, t2, t1, _sentRef, _lowerOff, _sentRef);
-        // Football window is forward-only, so ASC = the game closest to sent_at; DESC
-        // took a later fixture of the pair (cup tie / second leg) within 6 days.
-      }
-
-      // Tentativa 3 (football): match normalizado + alias. Mesmo fix de
-      // /football-result (server.js:6996+) — LIKE falha em "Wolves" vs
-      // "Wolverhampton Wanderers" porque substring não bate.
-      // 2026-06-09: window forward-only [-30min, +6d] (era ±4d) — vide Tentativa 2.
-      if (!row?.winner && !isMapMarket && game === 'football' && tip.participant1 && tip.participant2) {
-        try {
-          const { _norm, _TEAM_ALIASES } = require('./lib/football-poisson-trained');
-          const sentRef = tip.sent_at || new Date().toISOString();
-          const candidates = db.prepare(`
-            SELECT * FROM match_results
-            WHERE game = 'football'
-              AND resolved_at BETWEEN datetime(?, '-30 minutes') AND datetime(?, '+6 days')
-            ORDER BY resolved_at ASC
-          `).all(sentRef, sentRef);
-          const variants = (n) => {
-            const norm = _norm(n);
-            const alias = _TEAM_ALIASES[norm];
-            return alias ? [norm, alias] : [norm];
-          };
-          const t1v = variants(tip.participant1);
-          const t2v = variants(tip.participant2);
-          for (const c of candidates) {
-            const cT1n = _norm(c.team1), cT2n = _norm(c.team2);
-            const home = t1v.some(v => v === cT1n || _TEAM_ALIASES[v] === cT1n);
-            const away = t2v.some(v => v === cT2n || _TEAM_ALIASES[v] === cT2n);
-            const homeRev = t1v.some(v => v === cT2n || _TEAM_ALIASES[v] === cT2n);
-            const awayRev = t2v.some(v => v === cT1n || _TEAM_ALIASES[v] === cT1n);
-            if ((home && away) || (homeRev && awayRev)) {
-              row = c;
-              break;
-            }
-          }
-        } catch (_) {}
+          ORDER BY ABS(julianday(resolved_at) - julianday(?)) ASC LIMIT 1
+        `).get(game, t1, t2, t2, t1, _sentRef, _lowerOff, _sentRef, _sentRef);
       }
 
       // 2026-05-28 Layer 2 (P0 LoL #4607 defense-in-depth): valida liga em
@@ -10058,76 +10025,16 @@ setInterval(load, 10000);
         ? db.prepare("SELECT * FROM match_results WHERE match_id = ? AND game = 'football' LIMIT 1").get(canonicalMid)
         : null;
 
-      // 2) Fuzzy por nome + janela FORWARD-ONLY [-30min, +6d] em torno de sentAt.
-      // 2026-06-09: lower bound -4d → -30min (forward-guard, espelha run-settle).
-      // Sem isso, a tip de uma partida casava com partida ANTERIOR dos mesmos times
-      // (caso #3386: Santos×Coritiba 05-17 settled win contra o jogo de 05-13).
+      // 2) Name match (_norm + _TEAM_ALIASES via pairOrientation: both teams must fit)
+      // over the forward-only window around sentAt, closest kickoff first. Replaces
+      // a LIKE '%name%' query plus a bidirectional includes() loop: "Inter" fitted
+      // both "Inter Miami" and "Internacional", and without sentAt it took the
+      // pair's latest game ever. Lower bound = kickoff up to one match length before
+      // sentAt (live tip), never the pair's previous game (#3386 Santos×Coritiba).
       if (!row?.winner) {
-        const t1Like = `%${team1}%`;
-        const t2Like = `%${team2}%`;
-        const stmt = sentAt
-          ? db.prepare(`
-              SELECT * FROM match_results
-              WHERE game = 'football'
-                AND ((lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?))
-                  OR (lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?)))
-                AND resolved_at BETWEEN datetime(?, '-30 minutes') AND datetime(?, '+6 days')
-              ORDER BY ABS(julianday(resolved_at) - julianday(?)) ASC LIMIT 1`)
-          : db.prepare(`
-              SELECT * FROM match_results
-              WHERE game = 'football'
-                AND ((lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?))
-                  OR (lower(team1) LIKE lower(?) AND lower(team2) LIKE lower(?)))
-              ORDER BY resolved_at DESC LIMIT 1`);
-
-        // Closest game to sentAt, not the latest in the window: DESC picked a
-        // later fixture of the same pair (cup tie / second leg) within 6 days.
-        row = sentAt
-          ? stmt.get(t1Like, t2Like, t2Like, t1Like, sentAt, sentAt, sentAt)
-          : stmt.get(t1Like, t2Like, t2Like, t1Like);
-      }
-
-      // 3) Match normalizado + alias. Caso 2026-05-03: tip "Wolves" vs ESPN
-      // "Wolverhampton Wanderers" — LIKE não bate ("wolves" não é substring
-      // de "wolverhampton"). Usa _norm + _TEAM_ALIASES (lib/football-poisson-trained)
-      // pra reconciliar nomes curtos/longos.
-      // 2026-06-09: window forward-only [-30min, +6d] (era ±4d) — vide Tentativa 2.
-      if (!row?.winner && sentAt) {
-        try {
-          const { _norm, _TEAM_ALIASES } = require('./lib/football-poisson-trained');
-          const candidates = db.prepare(`
-            SELECT * FROM match_results
-            WHERE game = 'football'
-              AND resolved_at BETWEEN datetime(?, '-30 minutes') AND datetime(?, '+6 days')
-            ORDER BY ABS(julianday(resolved_at) - julianday(?)) ASC
-          `).all(sentAt, sentAt, sentAt);
-          const variants = (n) => {
-            const norm = _norm(n);
-            const alias = _TEAM_ALIASES[norm];
-            return alias ? [norm, alias] : [norm];
-          };
-          const t1v = variants(team1);
-          const t2v = variants(team2);
-          const matches = (a, b) => {
-            if (!a || !b) return false;
-            const av = variants(a), bv = variants(b);
-            return av.some(x => bv.includes(x)) || a.includes(b) || b.includes(a);
-          };
-          for (const c of candidates) {
-            const cT1n = _norm(c.team1), cT2n = _norm(c.team2);
-            const home = t1v.some(v => v === cT1n || _TEAM_ALIASES[v] === cT1n) || matches(cT1n, _norm(team1));
-            const away = t2v.some(v => v === cT2n || _TEAM_ALIASES[v] === cT2n) || matches(cT2n, _norm(team2));
-            const homeRev = t1v.some(v => v === cT2n || _TEAM_ALIASES[v] === cT2n) || matches(cT2n, _norm(team1));
-            const awayRev = t2v.some(v => v === cT1n || _TEAM_ALIASES[v] === cT1n) || matches(cT1n, _norm(team2));
-            if ((home && away) || (homeRev && awayRev)) {
-              row = c;
-              log('INFO', 'FOOTBALL-RESULT', `fuzzy-norm matched: tip "${team1}" vs "${team2}" → results "${c.team1}" vs "${c.team2}" → winner=${c.winner}`);
-              break;
-            }
-          }
-        } catch (e) {
-          log('DEBUG', 'FOOTBALL-RESULT', `norm match failed: ${e.message}`);
-        }
+        const ref = sentAt || new Date().toISOString();
+        row = require('./lib/football-poisson-trained').findFootballFixtureRow(db, team1, team2, ref);
+        if (row) log('INFO', 'FOOTBALL-RESULT', `name matched: tip "${team1}" vs "${team2}" → results "${row.team1}" vs "${row.team2}" → winner=${row.winner}`);
       }
 
       if (row?.winner) {
@@ -19825,12 +19732,11 @@ load();
                       if (tennisPairMatchesPlayers(t.participant1, t.participant2, c.team1, c.team2)) {
                         matches = [c]; break;
                       }
-                    } else {
-                      // football: name match básico (token-level includes em qualquer direção)
-                      const ta = (c.team1 + '|' + c.team2).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-                      const p1Hit = p1Tokens.every(tok => ta.includes(tok)) || p1Tokens.some(tok => tok.length >= 5 && ta.includes(tok));
-                      const p2Hit = p2Tokens.every(tok => ta.includes(tok)) || p2Tokens.some(tok => tok.length >= 5 && ta.includes(tok));
-                      if (p1Hit && p2Hit) { matches = [c]; break; }
+                    } else if (require('./lib/football-poisson-trained')
+                      .pairOrientation(t.participant1, t.participant2, c.team1, c.team2) != null) {
+                      // football: same _norm/_TEAM_ALIASES pair test as /football-result
+                      // (was a loose token includes() over "team1|team2").
+                      matches = [c]; break;
                     }
                   }
                 }
