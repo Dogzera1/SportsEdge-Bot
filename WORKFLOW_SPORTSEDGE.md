@@ -96,7 +96,6 @@ serverGet('/<sport>-matches')
     ├── football-data.co.uk CSV (xG/SoT/cards/corners — fd_features)
     ├── gol.gg (LoL kills/objectives scraping)
     ├── OracleElixir S3 (LoL feature mining 26k+ rows)
-    ├── Stratz GraphQL (Dota draft matchups — needs token)
     ├── Sherdog/ufcstats (MMA records)
     └── Supabase BR aggregator (vw_jogos_publicos: Bet365/Betano/Sportingbet)
     │
@@ -155,7 +154,6 @@ if (factorCount === 0 || Math.abs(edge) < 3) return; // skip — sem fatores ou 
 - Tennis injury risk (RET/W/O/bagels — downgrade conf + shrink P)
 - Tennis tiebreak rolling (TB W/L per jogador 12m)
 - Tennis momentum (streak+wr_last10+elo_sq)
-- Dota draft matchup (lib/stratz-dota-scraper)
 - Dota side detection (team1IsRadiant via /opendota-live → ±1.5pp shift)
 - CS HLTV form + Elo + per-map CT advantage (Anubis 5%, Dust2 1%)
 - Football fd_features (xG/SoT/cards/corners CSV-driven)
@@ -442,7 +440,6 @@ UPDATE market_tips_shadow SET clv_pct = ?  (mig 026)
 | `kelly_auto_tune` | 24h (8h local) | Per-sport kelly_mult tune | `KELLY_AUTO_TUNE=true` |
 | `roi_drift_cusum` | 24h (9h local) | CUSUM regime change detect | `ROI_CUSUM_DISABLED=false` |
 | `mem_watchdog` | continuous | RSS P95×1.3 baseline | `MEM_WATCHDOG_AUTO=true` |
-| `polymarket_watcher` | 5min | Cross-validation copy-trading | ON |
 | `stale_line_detector` | 5min | Pinnacle moveu vs casa não | `STALE_LINE_DISABLED=false` |
 | `super_odd_detector` | 5min | Book>20% acima Pinnacle | ON |
 | `arb_detector` | 5min | Arb 2-way esports + 3-way football | ON |
@@ -714,41 +711,7 @@ Quando Pinnacle ausente, detectores funcionam com **mediana** das casas como ref
 
 ## 7. Polymarket integration (mini-Predex)
 
-Cross-validation copy-trading (2026-05-04, migs 084-086).
-
-### 7.1 Sinais
-
-- **$1000+ DCA aggregate** — wallets com DCA agressivo recente
-- **Multi-wallet consensus** (≥3 sharps) — DM com tip context
-- **Auto-discovery sport sharps** — wallets recorrentes em sports
-- **Realized PnL via outcome resolution** (mig 086)
-
-### 7.2 Workflow
-
-```
-[lib/polymarket-watcher.js cron 5min]
-    │  Polla wallets known sharps
-    │  Detecta alertas
-    ▼
-[Persiste em polymarket_consensus_alerts]
-    │  Mig 084 + 085 (wallet metadata)
-    ▼
-[DM admin com context cruzado]
-    │  Inclui tips ativas em sport relacionado se sobreposição
-    ▼
-[Resolution capture (mig 086)]
-    │  Update market_resolutions quando outcome conhecido
-    │  Calcula realized PnL
-    ▼
-[Paper trades (mig 087)]
-    │  Simula copy-trade pra validar antes de promote
-```
-
-### 7.3 BI dashboard
-
-`/pm` — Polymarket BI custom (cards consensus alerts, wallet leaderboard, realized PnL).
-
-`POLYMARKET_DISCOVERY_AUTO_APPLY=true` — auto-discovery de sport sharps.
+Removido em 2026-12: `lib/polymarket-watcher.js` era um stub @DORMANT que retornava null (o watcher nunca foi implementado). As tabelas das migs 084-087 ficam no schema, sem escritor.
 
 ---
 
@@ -1217,7 +1180,6 @@ lib/
   oracleselixir-{features,player-features}.js
   dota-{map-model,hero-features,roster-detect,snapshot-collector}.js
   dota-{extras-scanner,fraud-blacklist}.js
-  stratz-dota-scraper.js
   cs-{ml,map-model}.js
   valorant-ml.js
   vlr.js + thespike-valorant-scraper.js
@@ -1307,9 +1269,6 @@ lib/
                                     runNewsMonitor, getDecisionTree
   auto-healer.js                  — registry de fixes + runAutoHealer
   agent-orchestrator.js           — runWorkflow + WORKFLOWS
-
-  # Polymarket
-  polymarket-watcher.js
 
   # Other
   esports-{correlation,model-trained,runtime-features,segment-gate}.js
@@ -1469,7 +1428,6 @@ Em produção (Maio/2026, ~250-500 tips/mês total):
 - **Promover sport NBA shadow?** Critério atingido em 2 semanas? Atual: fase 1 ainda.
 - **Adicionar Bet365 Exchange?** — bloqueia BR via geo
 - **Modelo ML mais sofisticado** (GBDT mais profundo, deep learning)? — sample size atual ainda ~limita
-- **Polymarket promotion** — quando aplicar copy-trade real (não paper)?
 - **Tennis ML auto-route shadow → re-enable?** Trained model shadow performa bem mas variance alta
 
 ---

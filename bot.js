@@ -26574,9 +26574,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   //   preservados pra alert ativo continue visible).
   // - bankroll_drift_log (detected_at): 90d retention (insert hourly em
   //   bankroll-reconciliation, mig 110 sem cleanup).
-  // - polymarket_paper_trades (copied_at): 60d retention (Polymarket
-  //   research-only — paper trades não affect bankroll).
-  // Defaults: 60/90/90/60d, override via env. Idempotente — roda 1×/dia
+  // Defaults: 60/90/90d, override via env. Idempotente — roda 1×/dia
   // às target_hour UTC (default 5 — same horário match_result_sources).
   let _lastAuditRetentionDay = null;
   function runAuditTablesRetention() {
@@ -26595,7 +26593,6 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     const _mlgraDays = Math.max(14, Math.min(180, parseInt(process.env.ML_GATE_REJECTED_AUDIT_RETENTION_DAYS || '60', 10) || 60));
     const _alertsDays = Math.max(14, Math.min(365, parseInt(process.env.ANALYTICS_ALERTS_RETENTION_DAYS || '90', 10) || 90));
     const _driftDays = Math.max(14, Math.min(365, parseInt(process.env.BANKROLL_DRIFT_LOG_RETENTION_DAYS || '90', 10) || 90));
-    const _polyDays = Math.max(14, Math.min(180, parseInt(process.env.POLYMARKET_PAPER_TRADES_RETENTION_DAYS || '60', 10) || 60));
     // 2026-05-25 audit-banco P1-9: market_tips_shadow crescendo sem limite
     // (~5-15k/dia × 11 sports). Sem retention amplifica custo de TODAS queries
     // OLAP (lib/shadow-vs-real-drift, ev-calibration refit, league-trust, etc).
@@ -26613,7 +26610,6 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       { table: 'ml_gate_rejected_audit', col: 'rejected_at', days: _mlgraDays, extraWhere: '' },
       { table: 'analytics_alerts',       col: 'fired_at',    days: _alertsDays, extraWhere: " AND status != 'open'" },
       { table: 'bankroll_drift_log',     col: 'detected_at', days: _driftDays, extraWhere: '' },
-      { table: 'polymarket_paper_trades',col: 'copied_at',   days: _polyDays, extraWhere: '' },
       { table: 'market_tips_shadow',     col: 'created_at',  days: _shadowDays, extraWhere: '' },
       { table: 'tip_factor_log',         col: 'logged_at',   days: _tipFactorDays, extraWhere: '' },
       { table: 'dota_live_snapshots',    col: 'captured_at', days: _dotaSnapDays, extraWhere: '' },
