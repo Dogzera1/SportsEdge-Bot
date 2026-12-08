@@ -4864,6 +4864,10 @@ async function _settleCompletedTipsInner() {
           }
         } catch (e) { log('WARN', 'SETTLE', `basket pre-sync: ${e.message}`); }
       }
+      // Same reason for MMA: results are recorded whether or not a tip is pending.
+      if (sport === 'mma') {
+        try { await syncMmaResults(); } catch (e) { log('WARN', 'SETTLE', `mma pre-sync: ${e.message}`); }
+      }
 
       const unsettled = await serverGet(`/unsettled-tips?days=${unsettledDays}`, sport);
       if (!Array.isArray(unsettled) || !unsettled.length) continue;
@@ -4890,8 +4894,11 @@ async function _settleCompletedTipsInner() {
             const scoreStr = espn.method || espn.detail || '';
             // Rastreia matches únicos pra upsert no fim (evita re-upsert do mesmo match
             // quando há múltiplas tips do mesmo par).
-            if (!_resolvedFights.has(tip.match_id)) {
-              _resolvedFights.set(tip.match_id, { p1: tip.participant1, p2: tip.participant2, winner: winnerName, score: scoreStr });
+            const fightId = _espnMmaMatchId(espn);
+            if (fightId && !_resolvedFights.has(fightId)) {
+              _resolvedFights.set(fightId, { p1: tip.participant1, p2: tip.participant2, winner: winnerName,
+                score: scoreStr, league: String(espn.eventName || 'MMA').slice(0, 120),
+                startedAt: new Date(Date.parse(espn.date)).toISOString().replace('T', ' ').slice(0, 19) });
             }
             await serverPost('/settle', { matchId: tip.match_id, winner: winnerName, score: scoreStr }, 'mma');
             log('INFO', 'SETTLE', `mma: ${tip.participant1} vs ${tip.participant2} → ${winnerName}`);
@@ -4900,22 +4907,15 @@ async function _settleCompletedTipsInner() {
             log('WARN', 'SETTLE', `mma tip ${tip.match_id}: ${e.message}`);
           }
         }
-        // 2026-05-13: upsert match_results pra MMA. Ativa settle path shadow/MT.
-        if (_resolvedFights.size > 0) {
-          let upserted = 0;
-          for (const [mid, info] of _resolvedFights) {
-            try {
-              await serverPost('/admin/upsert-match-result', {
-                match_id: mid, game: 'mma',
-                team1: info.p1, team2: info.p2,
-                winner: info.winner, final_score: info.score,
-                league: 'UFC',
-              }, 'mma').catch(() => null);
-              upserted++;
-            } catch (_) {}
-          }
-          if (upserted > 0) log('INFO', 'SETTLE', `mma: ${upserted} match_results upserted (ativa shadow+MT settle)`);
+        // Same row as syncMmaResults (ESPN fight id); the tip's own names overwrite
+        // ESPN's so the shadow/MT name-match sees the spelling the tip was logged with.
+        // Was a serverPost to /admin/upsert-match-result without the admin key (401,
+        // swallowed by .catch): no MMA row was ever written from here.
+        for (const [mid, info] of _resolvedFights) {
+          stmts.upsertMatchResultWithDate.run(mid, 'mma', info.p1, info.p2, info.winner, info.score,
+            info.league, info.startedAt);
         }
+        if (_resolvedFights.size > 0) log('INFO', 'SETTLE', `mma: ${_resolvedFights.size} match_results upserted (ativa shadow+MT settle)`);
         if (settled > 0) log('INFO', 'SETTLE', `mma: ${settled} tips liquidadas`);
         continue;
       }
@@ -16768,6 +16768,39 @@ function _espnMmaSlugPair(f) {
   const a = slug(f.name1);
   const b = slug(f.name2);
   return a && b ? (a < b ? `${a}|${b}` : `${b}|${a}`) : '';
+}
+
+// One match_results id per ESPN fight (date + sorted pair), shared by the
+// independent sync and the tip path, so a fight is never stored twice.
+function _espnMmaMatchId(f) {
+  const pair = _espnMmaSlugPair(f);
+  if (!pair || !Number.isFinite(Date.parse(f.date || ''))) return null;
+  return `espn_mma_${String(f.date).slice(0, 10).replace(/-/g, '')}_${pair.replace('|', '_')}`;
+}
+
+// match_results for MMA used to be written only for fights with a pending tip (and
+// that write never authenticated), so it stopped at the 2026-05-09 UFCStats import:
+// shadow/MT settle and fight history starved. Upserts every finished fight of the
+// last 3 days from the cached fetchEspnMmaFights (15min TTL: no extra ESPN calls).
+// Direct DB write, same pattern as the tip path below. Existing rows are left alone.
+async function syncMmaResults() {
+  const fights = await fetchEspnMmaFights().catch(() => []);
+  const now = Date.now();
+  const exists = db.prepare(`SELECT 1 FROM match_results WHERE match_id = ? AND game = 'mma'`);
+  let upserted = 0;
+  for (const f of fights) {
+    if (f.statusState !== 'post' || !f.winner) continue;
+    const startMs = Date.parse(f.date || '');
+    if (!Number.isFinite(startMs) || startMs > now || startMs < now - 3 * 86400000) continue;
+    const matchId = _espnMmaMatchId(f);
+    if (!matchId || exists.get(matchId)) continue;
+    const startedAt = new Date(startMs).toISOString().replace('T', ' ').slice(0, 19);
+    const league = String(f.eventName || 'MMA').slice(0, 120);
+    stmts.upsertMatchResultWithDate.run(matchId, 'mma', f.name1, f.name2, f.winner, f.method || '', league, startedAt);
+    stmts.insertMatchResultSource.run(matchId, 'mma', 'espn', f.name1, f.name2, f.winner, f.method || '');
+    upserted++;
+  }
+  if (upserted > 0) log('INFO', 'SETTLE', `mma pre-sync: ${upserted} match_results upserted (espn 3d)`);
 }
 
 function parseEspnMmaScoreboardJson(json) {
