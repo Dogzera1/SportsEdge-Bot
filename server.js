@@ -23892,9 +23892,9 @@ load();
       `).all(...args);
       let cleared = 0;
       if (apply && rows.length) {
-        // Reset clv_odds=open_odds (CLV→0) — não nullifica pra preservar tracking
-        // de que captura foi tentada, só remove a inflação artifact.
-        const upd = db.prepare(`UPDATE tips SET clv_odds = open_odds WHERE id = ?`);
+        // A suspect close is no close: NULL, not open_odds (that fabricated CLV 0,
+        // same class as 3cf9c97). clv_captured_at stays as the trace of the attempt.
+        const upd = db.prepare(`UPDATE tips SET clv_odds = NULL, clv_pct = NULL WHERE id = ?`);
         const tx = db.transaction((ids) => { for (const id of ids) { upd.run(id); cleared++; } });
         tx(rows.map(r => r.id));
       }
