@@ -5,7 +5,8 @@
 //     void games that have not been played, nor settle against the pair's
 //     previous game (forward-only guard).
 const Database = require('better-sqlite3');
-const { settleShadowTips } = require('../lib/market-tips-shadow');
+const { settleShadowTips, parseTennisScore } = require('../lib/market-tips-shadow');
+const { computeMtResultFromScore } = require('../lib/tennis-mt-settle');
 
 function seedDb() {
   // settle keeps a per-id cooldown map in a global; fresh DBs reuse ids.
@@ -127,6 +128,54 @@ module.exports = function (t) {
   t.test('football AH away side uses -line (home line -1.5 → away +1.5 loses)', () => {
     const r = footballCase('handicap', 'away', -1.5);
     t.assert(r === 'loss', `expected loss, got ${r}`);
+  });
+
+  // ── Tennis: retirement without RET token + HG orientation by sets ──
+  t.test('parseTennisScore: "7-6(7-5) 6-4" tiebreak is not an extra set', () => {
+    const p = parseTennisScore('7-6(7-5) 6-4');
+    t.assert(p.setCount === 2 && p.totalGames === 23 && p.hasTiebreak && !p.incomplete,
+      JSON.stringify(p));
+  });
+  t.test('parseTennisScore: incomplete last set / winner < 2 sets / Fast4 complete', () => {
+    t.assert(parseTennisScore('6-2 3-1').incomplete === true, '6-2 3-1');
+    t.assert(parseTennisScore('6-4').incomplete === true, '6-4 single set');
+    t.assert(parseTennisScore('6-4 3-6 7-6(5)').incomplete === false, 'full 3 sets');
+    t.assert(parseTennisScore('6-3 3-6 10-7').incomplete === false, 'super-TB');
+    t.assert(parseTennisScore('4-3(5) 4-2 4-1').incomplete === false, 'Fast4');
+    t.assert(parseTennisScore('6-2 3-1 RET').retired === true, 'RET token');
+  });
+
+  function tennisCase(market, side, line, score, winner) {
+    const db = seedDb();
+    addResult(db, { match_id: 'espn_tennis_9', game: 'tennis', team1: 'Jannik Sinner',
+      team2: 'Carlos Alcaraz', winner, final_score: score, resolved_at: ts(-1) });
+    const id = addTip(db, { sport: 'tennis', team1: 'Jannik Sinner', team2: 'Carlos Alcaraz',
+      market, side, line, created_at: ts(-5), match_start_at: iso(-3) });
+    settleShadowTips(db);
+    return row(db, id).result;
+  }
+  t.test('tennis retirement without token: totalGames is void', () => {
+    const r = tennisCase('totalGames', 'over', 10.5, '6-2 3-1', 'Jannik Sinner');
+    t.assert(r === 'void', `expected void, got ${r}`);
+  });
+  t.test('tennis retirement without token: ML is void (house rule documented)', () => {
+    const r = tennisCase('ML', 'team2', null, '6-2 3-1', 'Jannik Sinner');
+    t.assert(r === 'void', `expected void, got ${r}`);
+  });
+  t.test('tennis HG oriented by sets: winner with fewer games, -0.5 loses', () => {
+    // Sinner wins 2-1 in sets but 17-18 in games.
+    const r = tennisCase('handicapGames', 'team1', -0.5, '7-6 3-6 7-6', 'Jannik Sinner');
+    t.assert(r === 'loss', `expected loss, got ${r}`);
+  });
+  t.test('tennis-mt-settle HG oriented by sets (same case)', () => {
+    const r = computeMtResultFromScore({ market: 'handicapGames', side: 'home', line: -0.5,
+      finalScore: '7-6 3-6 7-6', winnerIs1: true });
+    t.assert(r === 'loss', `expected loss, got ${r}`);
+  });
+  t.test('tennis-mt-settle: "6-2 3-1" without token is void', () => {
+    const r = computeMtResultFromScore({ market: 'totalGames', side: 'under', line: 12.5,
+      finalScore: '6-2 3-1', winnerIs1: true });
+    t.assert(r === 'void', `expected void, got ${r}`);
   });
 };
 

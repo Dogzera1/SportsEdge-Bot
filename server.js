@@ -11972,7 +11972,8 @@ setInterval(load, 10000);
       const winner = best.winner;
       const score = best.final_score || '';
       const _walkoverRe = /\b(ret|retir|w\.?o\.?|walkover|abandoned|cancell?ed|no\s*contest|w\/o|wd\b|withdrew|disqualif|\bdq\b|\bnc\b|overturned|forfeit|forfeited)\b/i;
-      const isWalkover = score && _walkoverRe.test(score);
+      const isWalkover = score && (_walkoverRe.test(score)
+        || require('./lib/market-tips-shadow').tennisMatchNotCompleted(score));
       const nameMatched = tennisSinglePlayerNameMatch(tip.tip_participant, winner);
       const result = isWalkover ? 'void' : (nameMatched ? 'win' : 'loss');
       const settleResult = db.transaction(() => {
@@ -19821,8 +19822,10 @@ load();
           }
           if (!matches.length) { summary.skipped++; continue; }
           const m = matches[0];
-          // Walkover detection
-          const isWalkover = _walkoverRe.test(String(m.final_score || ''));
+          // Walkover detection (+ tennis structurally incomplete score, e.g. "6-2 3-1"
+          // with no RET token: void every market, same rule as the token).
+          const isWalkover = _walkoverRe.test(String(m.final_score || ''))
+            || (t.sport === 'tennis' && require('./lib/market-tips-shadow').tennisMatchNotCompleted(m.final_score));
 
           if (isWalkover) {
             result = 'void';
@@ -19886,7 +19889,9 @@ load();
               // Sintoma: Cobolli vs Zverev "6-1 6-4" (Zverev won), tip "Zverev -2.5"
               // settled loss porque t1Games=12 (Zverev positional) era atribuído a
               // Cobolli (participant1). Fix: alinhar via winnerIsT1.
-              const posT1Won = t1Games > t2Games;
+              // Positional winner = more SETS, not more games ("7-6 3-6 7-6").
+              if (parsed.t1Sets === parsed.t2Sets) { summary.skipped++; continue; }
+              const posT1Won = parsed.t1Sets > parsed.t2Sets;
               if (posT1Won !== winnerIsT1) {
                 [t1Games, t2Games] = [t2Games, t1Games];
               }
@@ -27821,7 +27826,7 @@ load();
         }
         if (!mr) { results.skipped++; continue; }
         // Walkover
-        if (/\b(walkover|w\/o|retired|retirement|abandoned|cancelled|canceled|disqualifi|ret\b)\b/i.test(String(mr.final_score || ''))) {
+        if (require('./lib/market-tips-shadow').tennisMatchNotCompleted(mr.final_score)) {
           if (apply) {
             db.prepare(`UPDATE tips SET result='void', settled_at=datetime('now'), profit_reais=0 WHERE id=?`).run(t.id);
             results.voided++;
@@ -27835,7 +27840,8 @@ load();
         let gT1 = parsed.sets.reduce((s,st)=>s+st.t1,0), gT2 = parsed.sets.reduce((s,st)=>s+st.t2,0);
         // Winner-frame swap (mesma lógica do fix)
         const winnerIsT1 = _norm(mr.winner) === _norm(t.participant1) || _norm(mr.winner).includes(_norm(t.participant1));
-        const posT1Won = gT1 > gT2;
+        if (parsed.t1Sets === parsed.t2Sets) { results.skipped++; continue; }
+        const posT1Won = parsed.t1Sets > parsed.t2Sets; // sets, not games ("7-6 3-6 7-6")
         if (posT1Won !== winnerIsT1) { [gT1, gT2] = [gT2, gT1]; }
         // Parse line do match_id (lnPx.x ou lnNx.x ou ln0), fallback model_label / tip_participant.
         // 2026-05-07 (audit P2): regex aceita N|P opcional pra cobrir ln=0 (bare zero
@@ -35937,7 +35943,10 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
         // tip do perdedor virava loss fantasma.
         const _scoreStr = String(score || '').trim();
         const _walkoverRe = /\b(ret|retir|w\.?o\.?|walkover|abandoned|cancell?ed|no\s*contest|w\/o|wd\b|withdrew|disqualif|\bdq\b|\bnc\b|overturned|forfeit|forfeited)\b/i;
-        const _isWalkover = _scoreStr && _walkoverRe.test(_scoreStr);
+        // Tennis: a structurally incomplete set-by-set score ("6-2 3-1", no RET token)
+        // is a retirement too. Set-count strings ("2-1 completed") parse to null → false.
+        const _isWalkover = _scoreStr && (_walkoverRe.test(_scoreStr)
+          || (sport === 'tennis' && require('./lib/market-tips-shadow').tennisMatchNotCompleted(_scoreStr)));
         // HARD GUARD: MT-promoted tips (match_id LIKE '%::mt::%' OR market_type non-ML)
         // jamais passam pelo /settle name-match — esse endpoint só sabe casar winner
         // com tip_participant, o que falha pra HANDICAP/TOTAL/TIEBREAK e marca loss
