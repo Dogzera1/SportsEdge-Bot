@@ -5118,7 +5118,8 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
         nameMatched = tennisSinglePlayerNameMatch(tip.tip_participant, row.winner);
         matchMethod = nameMatched ? 'tennis' : 'none';
       } else {
-        const aliases = sport === 'esports' ? LOL_ALIASES
+        // game, not sport: tips are stored as 'lol' (and legacy 'esports' → deriveGame).
+        const aliases = game === 'lol' ? LOL_ALIASES
           : sport === 'football' ? FOOTBALL_ALIASES
           : null;
         const r = nameMatches(tip.tip_participant, row.winner, { aliases });
@@ -36168,7 +36169,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
               matchMethod = nameMatched ? 'tennis' : 'none';
               matchScore = nameMatched ? 1.0 : 0;
             } else {
-              const aliases = sport === 'esports' ? LOL_ALIASES
+              const aliases = (sport === 'esports' || sport === 'lol') ? LOL_ALIASES
                 : sport === 'football' ? FOOTBALL_ALIASES
                 : null;
               const r = nameMatches(tip.tip_participant, winner, { aliases });
