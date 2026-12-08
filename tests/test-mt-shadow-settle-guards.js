@@ -100,6 +100,34 @@ module.exports = function (t) {
     settleShadowTips(db, { force: true });
     t.assert(row(db, id).result === 'win', `expected win, got ${row(db, id).result}`);
   });
+
+  // Football: shadow home "Wolves" (Pinnacle) vs ESPN row reversed + long name.
+  function footballCase(market, side, line) {
+    const db = seedDb();
+    addResult(db, { match_id: 'espn_1', game: 'football', team1: 'Chelsea',
+      team2: 'Wolverhampton Wanderers', winner: 'Wolverhampton Wanderers', final_score: '1-3',
+      resolved_at: ts(-2) });
+    const id = addTip(db, { sport: 'football', team1: 'Wolves', team2: 'Chelsea', market, side, line,
+      created_at: ts(-30), match_start_at: iso(-3) });
+    settleShadowTips(db);
+    return row(db, id).result;
+  }
+  t.test('football ML: alias row-find + reversed row → home pick wins', () => {
+    const r = footballCase('ML', 'home', null);
+    t.assert(r === 'win', `expected win, got ${r}`);
+  });
+  t.test('football ML: away pick loses', () => {
+    const r = footballCase('ML', 'away', null);
+    t.assert(r === 'loss', `expected loss, got ${r}`);
+  });
+  t.test('football AH home -1.5 covers a 2-goal win (row reversed, 3-1)', () => {
+    const r = footballCase('handicap', 'home', -1.5);
+    t.assert(r === 'win', `expected win, got ${r}`);
+  });
+  t.test('football AH away side uses -line (home line -1.5 → away +1.5 loses)', () => {
+    const r = footballCase('handicap', 'away', -1.5);
+    t.assert(r === 'loss', `expected loss, got ${r}`);
+  });
 };
 
 module.exports.helpers = { seedDb, ts, iso, addTip, addResult, row };
