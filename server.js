@@ -3905,6 +3905,8 @@ async function getPinnacleCsMatches() {
       const isCsGroup = /counter.?strike|cs\s*2|cs:?go/.test(group);
       const isCsName = /(counter-?strike|cs\s*2|cs:?go)/.test(name);
       const isCsTournament = /(esea|esl|blast|iem|major|katowice|cologne|riyadh|ewc|cct|epl)/i.test(name);
+      // Mirror do filtro Valorant: "Dota 2 - EPL Masters" casava o wildcard 'epl' e virava CS.
+      if (/league of legends|dota|valorant|starcraft|overwatch|rocket league|king of glory/.test(name)) return false;
       // Accept se: group confirma CS OR name explicit CS OR (tournament-only AND group nao-LoL).
       if (!isCsGroup && !isCsName) {
         if (!isCsTournament) return false;
