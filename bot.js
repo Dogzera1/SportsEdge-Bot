@@ -1804,7 +1804,8 @@ function tgRequest(token, method, params) {
       } catch (e) {
         lastErr = e;
         const msg = String(e && e.message || '');
-        if (a < maxAttempts && (msg.includes('TelegramTimeout') || msg.includes('ETIMEDOUT'))) {
+        // Transient network errors are retried like timeouts (ECONNRESET aborted a boot 2026-12-08).
+        if (a < maxAttempts && /TelegramTimeout|ETIMEDOUT|ECONNRESET|EAI_AGAIN|ECONNREFUSED/.test(msg)) {
           await new Promise(r => setTimeout(r, 1500 * a));
           continue;
         }
@@ -25948,8 +25949,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       continue;
     }
 
-    // Verify token
-    const r = await tgRequest(config.token, 'getMe', {});
+    // Verify token. A network error for one bot must not abort the boot of the others
+    // (the rejection escaped and skipped every background task below).
+    let r;
+    try { r = await tgRequest(config.token, 'getMe', {}); }
+    catch (e) { log('ERROR', 'BOOT', `${sport}: getMe falhou (${e.message}) — sport sem Telegram nesta sessão`); continue; }
     if (r.ok) {
       log('INFO', 'BOOT', `${sport}: ${r.result.first_name} (@${r.result.username})`);
       // Dedup: se token é compartilhado (ex: valorant reusa CS), poll só 1x.
