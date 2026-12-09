@@ -15776,10 +15776,10 @@ function rankingToEnrich(rankStr1, rankStr2, surface = 'dura') {
   };
 }
 
-// Pinnacle live de-vigged line + minimum odd worth taking at a BR book (server /lol-live-fair).
-async function _lolLiveFairSection() {
-  const r = await serverGet('/lol-live-fair').catch(e => {
-    log('WARN', 'LOL-LIVE-FAIR', `/lol-live-fair: ${e.message}`);
+// Pinnacle live de-vigged line + minimum odd worth taking at a BR book (server /live-fair, lol|cs).
+async function _liveFairSection(liveSport) {
+  const r = await serverGet(`/live-fair?sport=${liveSport}`).catch(e => {
+    log('WARN', 'LIVE-FAIR', `/live-fair?sport=${liveSport}: ${e.message}`);
     return null;
   });
   const quotes = Array.isArray(r?.quotes) ? r.quotes : [];
@@ -15798,7 +15798,14 @@ async function _lolLiveFairSection() {
 async function handleFairOdds(token, chatId, sport) {
   try {
     await send(token, chatId, '⏳ _Calculando fair odds do modelo..._');
-    const liveFair = (sport === 'esports' || sport === 'lol') ? await _lolLiveFairSection() : '';
+    if (sport === 'cs') {
+      // CS has no model fair-odds view here (the default branch below is LoL's /lol-matches): live section only.
+      await send(token, chatId, (await _liveFairSection('cs'))
+        || '❌ *Nenhuma partida de CS2 ao vivo com linha Pinnacle.*\n\n_Tente novamente durante um jogo._',
+        getMenu(sport));
+      return;
+    }
+    const liveFair = (sport === 'esports' || sport === 'lol') ? await _liveFairSection('lol') : '';
 
     const endpoint = sport === 'mma' ? '/mma-matches'
       : sport === 'tennis' ? '/tennis-matches'
@@ -16147,12 +16154,12 @@ async function poll(token, sport) {
               let tip = null;
               let notFoundMsg = null;
               if (cmd.tipId) {
-                // lol-live-fair alerts carry "#<id>": exact row. They are shadow by design (P2) —
+                // live-fair alerts (lol/cs) carry "#<id>": exact row. They are shadow by design (P2) —
                 // confirming records the user's action only; no bankroll path reads it.
                 tip = db.prepare(`
                   SELECT ${TIP_COLS} FROM tips
                   WHERE id = ? AND COALESCE(archived, 0) = 0
-                    AND (COALESCE(is_shadow, 0) = 0 OR model_label = 'lol-live-fair')
+                    AND (COALESCE(is_shadow, 0) = 0 OR model_label IN ('lol-live-fair', 'cs-live-fair'))
                 `).get(cmd.tipId) || null;
                 if (!tip) notFoundMsg = `⚠️ Tip #${cmd.tipId} não encontrada.`;
               } else {

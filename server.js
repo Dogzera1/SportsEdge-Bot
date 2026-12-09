@@ -2031,10 +2031,28 @@ async function fetchEsportsOddsOneBatch(batch, batchIndex0, totalBatches) {
   return { ok: true, status: 200 };
 }
 
-// ── LoL live fair-odds alerts (docs/superpowers/specs/2026-12-09-lol-live-fair-odds-design.md) ──
-// Runs right after each Pinnacle LoL live refresh (no own cron). On a ≥5pp move of the de-vigged
-// line it DMs the admin the minimum odd worth taking at a BR book and records a SHADOW tip (P2).
-const _lolLiveFair = { tracker: null, quotes: [] };
+// ── Live fair-odds alerts, LoL + CS2 (docs/superpowers/specs/2026-12-09-lol-live-fair-odds-design.md,
+// 2026-12-09-cs-live-fair-odds-design.md) ──
+// Runs right after each Pinnacle live refresh (no own cron). On a ≥5pp move of the de-vigged line it
+// DMs the admin the minimum odd worth taking at a BR book and records a SHADOW tip (P2).
+// Getters, not values: LOL_ALIASES is declared further down this file (TDZ at module load).
+const _LIVE_FAIR_SPORTS = {
+  lol: {
+    enabledEnv: 'LOL_LIVE_FAIR_ENABLED', tokenEnv: 'TELEGRAM_TOKEN_ESPORTS', tag: 'LOL-LIVE-FAIR', psPrefix: 'ps_',
+    psMatches: () => getPandaScoreLolMatches(), aliases: () => LOL_ALIASES,
+    entries: async () => require('./lib/lol-live-fair').lolEntriesFromOddsCache(oddsCache),
+  },
+  cs: {
+    enabledEnv: 'CS_LIVE_FAIR_ENABLED', tokenEnv: 'TELEGRAM_TOKEN_CS', tag: 'CS-LIVE-FAIR', psPrefix: 'cs_ps_',
+    psMatches: () => getPandaScoreCsMatches(), aliases: () => ({}),
+    entries: async () => require('./lib/lol-live-fair').csEntriesFromPinnacle(await getPinnacleCsMatches()),
+  },
+};
+const _liveFair = { lol: { tracker: null, quotes: [] }, cs: { tracker: null, quotes: [] } };
+
+function _liveFairEnabled(sport) {
+  return /^(1|true|yes)$/i.test(String(process.env[_LIVE_FAIR_SPORTS[sport].enabledEnv] || ''));
+}
 
 function _postLocalJson(pathAndQuery, body) {
   return new Promise((resolve, reject) => {
@@ -2054,28 +2072,30 @@ function _postLocalJson(pathAndQuery, body) {
 }
 
 // PandaScore live entry for the Pinnacle pair (either order) → ps id + series score oriented to team1.
-// Same name matcher /settle uses (LOL_ALIASES); weak substring hits are rejected like settle does.
-async function _findLivePsMatch(team1, team2) {
-  const list = await getPandaScoreLolMatches().catch(() => []);
+// Same name matcher /settle uses; weak substring hits are rejected like settle does.
+async function _findLivePsMatch(sport, team1, team2) {
+  const cfg = _LIVE_FAIR_SPORTS[sport];
+  const list = await cfg.psMatches().catch(() => []);
   const same = (x, y) => {
-    const r = nameMatches(x, y, { aliases: LOL_ALIASES });
+    const r = nameMatches(x, y, { aliases: cfg.aliases() });
     return r.match && r.method !== 'substring_weak';
   };
   for (const m of Array.isArray(list) ? list : []) {
-    if (m.status !== 'live' || !String(m.id).startsWith('ps_')) continue;
-    const psId = String(m.id).slice(3);
+    if (m.status !== 'live' || !String(m.id).startsWith(cfg.psPrefix)) continue;
+    const psId = String(m.id).slice(cfg.psPrefix.length);
     if (same(team1, m.team1) && same(team2, m.team2)) return { psId, score1: m.score1, score2: m.score2 };
     if (same(team1, m.team2) && same(team2, m.team1)) return { psId, score1: m.score2, score2: m.score1 };
   }
-  log('WARN', 'LOL-LIVE-FAIR', `sem match PandaScore live p/ ${team1} vs ${team2} — alerta não gravado (sem #id)`);
+  log('WARN', cfg.tag, `sem match PandaScore live p/ ${team1} vs ${team2} — alerta não gravado (sem #id)`);
   return null;
 }
 
-async function _sendLolLiveFairDm(text) {
+async function _sendLiveFairDm(sport, text) {
   const { httpsPost } = require('./lib/utils');
-  const token = String(process.env.TELEGRAM_TOKEN_ESPORTS || '').trim();
+  const cfg = _LIVE_FAIR_SPORTS[sport];
+  const token = String(process.env[cfg.tokenEnv] || '').trim();
   const ids = String(process.env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
-  if (!token || !ids.length) { log('WARN', 'LOL-LIVE-FAIR', 'TELEGRAM_TOKEN_ESPORTS/ADMIN_USER_IDS ausente'); return; }
+  if (!token || !ids.length) { log('WARN', cfg.tag, `${cfg.tokenEnv}/ADMIN_USER_IDS ausente`); return; }
   const url = `https://api.telegram.org/bot${token}/sendMessage`;
   for (const chatId of ids) {
     try {
@@ -2083,31 +2103,32 @@ async function _sendLolLiveFairDm(text) {
       // 400 = Markdown parse error (team names with "_" / "*") → resend plain rather than lose the alert.
       if (r.status === 400) r = await httpsPost(url, { chat_id: chatId, text: text.replace(/[*`]/g, '') }, {}, 10000);
       if (r.status !== 200) {
-        log('WARN', 'LOL-LIVE-FAIR', `DM ${chatId} HTTP ${r.status}: ${String(r.body).slice(0, 120)}`);
+        log('WARN', cfg.tag, `DM ${chatId} HTTP ${r.status}: ${String(r.body).slice(0, 120)}`);
       }
     } catch (e) {
-      log('WARN', 'LOL-LIVE-FAIR', `DM ${chatId}: ${e.message}`);
+      log('WARN', cfg.tag, `DM ${chatId}: ${e.message}`);
     }
   }
 }
 
-async function _sendLolLiveFairAlert(q, move, quotes) {
+async function _sendLiveFairAlert(sport, q, move, quotes) {
   const LF = require('./lib/lol-live-fair');
+  const { tag } = _LIVE_FAIR_SPORTS[sport];
   const pickFor = side => (side === 1
     ? { pick: q.team1, minOdd: q.minOdd1, fairP: q.fairP1, fairOdd: q.fairOdd1 }
     : { pick: q.team2, minOdd: q.minOdd2, fairP: q.fairP2, fairOdd: q.fairOdd2 });
   const p = pickFor(move.side);
-  const ps = await _findLivePsMatch(q.team1, q.team2);
+  const ps = await _findLivePsMatch(sport, q.team1, q.team2);
   // Epoch seconds, not a counter: a counter restarts at 1 after a reboot and collides with the
   // still-active row (idx_tips_unique_active) → no tipId. One alert per key per cycle → unique.
   const seq = Math.floor(Date.now() / 1000);
-  const record = LF.buildAlertRecord({ psId: ps?.psId, market: q.market, period: q.period, side: move.side,
-    team1: q.team1, team2: q.team2, league: q.league, minOdd: p.minOdd, fairP: p.fairP, seq });
+  const record = LF.buildAlertRecord({ sport, psId: ps?.psId, market: q.market, period: q.period,
+    side: move.side, team1: q.team1, team2: q.team2, league: q.league, minOdd: p.minOdd, fairP: p.fairP, seq });
   let tipId = null;
   if (record) {
-    const rec = await _postLocalJson('/record-tip?sport=lol', record).catch(e => ({ error: e.message }));
+    const rec = await _postLocalJson(`/record-tip?sport=${sport}`, record).catch(e => ({ error: e.message }));
     tipId = rec?.tipId || null;
-    if (!tipId) log('WARN', 'LOL-LIVE-FAIR', `record-tip sem tipId: ${rec?.reason || rec?.error || 'n/a'}`);
+    if (!tipId) log('WARN', tag, `record-tip sem tipId: ${rec?.reason || rec?.error || 'n/a'}`);
   }
   const s = quotes.find(x => x.matchupId === q.matchupId && x.market === 'series');
   const sp = s && (move.side === 1 ? { fair: s.fairOdd1, min: s.minOdd1 } : { fair: s.fairOdd2, min: s.minOdd2 });
@@ -2115,26 +2136,28 @@ async function _sendLolLiveFairAlert(q, move, quotes) {
     ? `Série: ${p.pick} justa ${sp.fair.toFixed(2)}${sp.min ? ` · mín ${sp.min.toFixed(2)}` : ''}` : null;
   const marketLabel = q.market === 'map'
     ? `Mapa ${q.period}${ps ? ` (série ${ps.score1}-${ps.score2})` : ''}` : 'Série';
-  await _sendLolLiveFairDm(LF.formatAlert({ team1: q.team1, team2: q.team2, league: q.league, marketLabel,
-    pick: p.pick, minOdd: p.minOdd, fairOdd: p.fairOdd, fairP: p.fairP, pinAgeSec: q.pinAgeSec,
+  await _sendLiveFairDm(sport, LF.formatAlert({ sport, team1: q.team1, team2: q.team2, league: q.league,
+    marketLabel, pick: p.pick, minOdd: p.minOdd, fairOdd: p.fairOdd, fairP: p.fairP, pinAgeSec: q.pinAgeSec,
     deltaPp: move.deltaPp, tipId, seriesLine }));
-  log('INFO', 'LOL-LIVE-FAIR', `alert ${q.team1} vs ${q.team2} ${marketLabel}: ${p.pick} ≥${p.minOdd.toFixed(2)}` +
+  log('INFO', tag, `alert ${q.team1} vs ${q.team2} ${marketLabel}: ${p.pick} ≥${p.minOdd.toFixed(2)}` +
     ` (+${move.deltaPp.toFixed(1)}pp) tip=${tipId || '-'}`);
 }
 
-async function runLolLiveFairCycle() {
-  if (!/^(1|true|yes)$/i.test(String(process.env.LOL_LIVE_FAIR_ENABLED || ''))) return;
+async function runLiveFairCycle(sport) {
+  if (!_liveFairEnabled(sport)) return;
   const LF = require('./lib/lol-live-fair');
-  if (!_lolLiveFair.tracker) _lolLiveFair.tracker = LF.createMoveTracker();
+  const cfg = _LIVE_FAIR_SPORTS[sport];
+  const state = _liveFair[sport];
+  if (!state.tracker) state.tracker = LF.createMoveTracker();
   const refreshMin = Math.max(1, parseInt(process.env.PINNACLE_LOL_LIVE_REFRESH_MIN || '2', 10) || 2);
   const now = Date.now();
   const quotes = [];
-  const { liveMatchupIds, fresh } = LF.selectLiveEntries(LF.lolEntriesFromOddsCache(oddsCache), now, refreshMin);
-  _lolLiveFair.tracker.retain(liveMatchupIds);
+  const { liveMatchupIds, fresh } = LF.selectLiveEntries(await cfg.entries(), now, refreshMin);
+  state.tracker.retain(liveMatchupIds);
   for (const e of fresh) {
     const { matchupId } = e;
     const base = { matchupId, team1: e.team1, team2: e.team2, league: e.league };
-    const series = LF.quoteLegs(e.odds1, e.odds2);
+    const series = LF.quoteLegs(e.odds1, e.odds2, process.env, sport);
     if (series) {
       quotes.push({ ...base, pinFetchedAt: e.fetchedAt, pinAgeSec: (now - e.fetchedAt) / 1000,
         market: 'series', period: null, ...series });
@@ -2146,18 +2169,18 @@ async function runLolLiveFairCycle() {
     }
     const period = LF.pickCurrentMapPeriod(periods);
     const line = period ? periods.find(r => r && r.period === period) : null;
-    const map = line ? LF.quoteLegs(line.oddsHome, line.oddsAway) : null;
+    const map = line ? LF.quoteLegs(line.oddsHome, line.oddsAway, process.env, sport) : null;
     // Map line was just fetched (markets cache ≤10s), not at the series cache's time.
     if (map) quotes.push({ ...base, pinFetchedAt: Date.now(), pinAgeSec: 0, market: 'map', period, ...map });
   }
-  _lolLiveFair.quotes = quotes;
+  state.quotes = quotes;
   for (const q of quotes) {
     const key = `${q.matchupId}|${q.market === 'map' ? `map${q.period}` : 'series'}`;
-    const move = _lolLiveFair.tracker.observe(key, q.matchupId, q.fairP1,
+    const move = state.tracker.observe(key, q.matchupId, q.fairP1,
       side => (side === 1 ? q.minOdd1 : q.minOdd2) != null);
     if (!move) continue;
-    await _sendLolLiveFairAlert(q, move, quotes)
-      .catch(err => log('WARN', 'LOL-LIVE-FAIR', `alert ${q.team1} vs ${q.team2}: ${err.message}`));
+    await _sendLiveFairAlert(sport, q, move, quotes)
+      .catch(err => log('WARN', cfg.tag, `alert ${q.team1} vs ${q.team2}: ${err.message}`));
   }
 }
 
@@ -5420,12 +5443,14 @@ const server = http.createServer(async (req, res) => {
   if (needsAdmin && !requireAdmin(req, res)) return;
 
   // ── Esports Endpoints (sem scrapers) ──
-  // Current LoL live fair/min odds (last runLolLiveFairCycle) — feeds the bot's "⚖️ Fair Odds" button.
-  if (p === '/lol-live-fair') {
+  // Current live fair/min odds per sport (last runLiveFairCycle) — feeds the bot's "⚖️ Fair Odds" button.
+  if (p === '/live-fair') {
     if (!requireLoopbackOrAdmin(req, res)) return;
-    const enabled = /^(1|true|yes)$/i.test(String(process.env.LOL_LIVE_FAIR_ENABLED || ''));
+    const sport = String(parsed.query.sport || 'lol');
+    if (!_LIVE_FAIR_SPORTS[sport]) { sendJson(res, { ok: false, error: 'sport must be lol|cs' }, 400); return; }
+    const enabled = _liveFairEnabled(sport);
     const refreshMin = Math.max(1, parseInt(process.env.PINNACLE_LOL_LIVE_REFRESH_MIN || '2', 10) || 2);
-    const quotes = require('./lib/lol-live-fair').servableQuotes(_lolLiveFair.quotes, Date.now(), refreshMin);
+    const quotes = require('./lib/lol-live-fair').servableQuotes(_liveFair[sport].quotes, Date.now(), refreshMin);
     sendJson(res, { ok: true, enabled, quotes });
     return;
   }
@@ -40707,10 +40732,13 @@ server.listen(PORT, BIND_HOST, () => {
     // Refresh rápido apenas quando há matches live cacheados (odds live mudam rápido)
     setInterval(_wrapServerCron('pinnacle_lol_live_refresh', () => {
       const hasLive = Object.values(oddsCache).some(v => v?.source === 'pinnacle' && v?.isLive);
-      if (hasLive) {
-        return fetchLoLOddsFromPinnacle().then(() => runLolLiveFairCycle()
-          .catch(e => log('WARN', 'LOL-LIVE-FAIR', `cycle: ${e.message}`)));
-      }
+      const lol = hasLive
+        ? fetchLoLOddsFromPinnacle().then(() => runLiveFairCycle('lol'))
+          .catch(e => log('WARN', 'LOL-LIVE-FAIR', `cycle: ${e.message}`))
+        : null;
+      // CS2 Pinnacle odds are pulled on demand (3-min cache); this tick keeps them fresh while CS alerts are on.
+      const cs = runLiveFairCycle('cs').catch(e => log('WARN', 'CS-LIVE-FAIR', `cycle: ${e.message}`));
+      return Promise.all([lol, cs]);
     }), pinLiveMin * 60 * 1000);
     log('INFO', 'ODDS', `Pinnacle LoL: refresh full=${pinRefreshMin}min, live=${pinLiveMin}min (quando há live)`);
   }

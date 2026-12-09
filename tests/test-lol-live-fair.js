@@ -156,6 +156,13 @@ module.exports = function (t) {
     assert.strictEqual('fairP1' in out[0], false);
   });
 
+  t.test('formatAlert: CS alert is labelled CS2, LoL default unchanged', () => {
+    const a = { team1: 'NAVI', team2: 'FaZe', league: 'IEM', marketLabel: 'Mapa 1', pick: 'NAVI', minOdd: 1.85,
+      fairOdd: 1.79, fairP: 0.559, pinAgeSec: 40, deltaPp: 7, tipId: 1, seriesLine: null };
+    assert.ok(L.formatAlert({ ...a, sport: 'cs' }).startsWith('⚡ *CS2 LIVE*'));
+    assert.ok(L.formatAlert(a).startsWith('⚡ *LoL LIVE*'));
+  });
+
   t.test('formatAlert: shows the minimum odd and the #id /confirm needs', () => {
     const txt = L.formatAlert({ team1: 'T1', team2: 'Gen.G', league: 'LCK', marketLabel: 'Mapa 2', pick: 'T1',
       minOdd: 1.85, fairOdd: 1.79, fairP: 0.559, pinAgeSec: 40, deltaPp: 7, tipId: 4821, seriesLine: null });
