@@ -4337,7 +4337,8 @@ function _adminKeyEq(provided) {
 }
 
 function isAdminRequest(req) {
-  if (!ADMIN_KEY) return false;
+  // Open mode (no key + ADMIN_KEY_OPEN=true) is a local-dev escape: trust loopback only.
+  if (!ADMIN_KEY) return ADMIN_OPEN_OPT_OUT && _isLoopbackReq(req);
   // Header path (CLI / API consumers, IPC bot↔server)
   const xk = (req.headers['x-admin-key'] || '').toString().trim();
   if (_adminKeyEq(xk)) return true;
@@ -4357,10 +4358,12 @@ function isAdminRequest(req) {
 // 127.0.0.1, bot.js:228) mas ficam expostos no URL público Railway. Permite
 // loopback OU admin key. Mesmo padrão de /metrics/ingest (server.js ~8688).
 // Retorna false + responde 403 quando bloqueia (caller deve `return`).
-function requireLoopbackOrAdmin(req, res) {
+function _isLoopbackReq(req) {
   const remote = String(req.socket?.remoteAddress || '');
-  const isLoopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
-  if (!isLoopback && !isAdminRequest(req)) { sendJson(res, { ok: false, error: 'forbidden' }, 403); return false; }
+  return remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+}
+function requireLoopbackOrAdmin(req, res) {
+  if (!_isLoopbackReq(req) && !isAdminRequest(req)) { sendJson(res, { ok: false, error: 'forbidden' }, 403); return false; }
   return true;
 }
 

@@ -574,19 +574,23 @@
 
   const STATUS_LABEL = { ok: 'TUDO OK', warn: 'ATENCAO', err: 'PROBLEMA' };
 
-  // ── Admin key (pedida uma vez por sessão; guardada em sessionStorage) ──
-  function getAdminKey() {
-    let key = sessionStorage.getItem('ADMIN_KEY') || '';
-    if (!key) {
-      key = prompt('Admin key (x-admin-key):') || '';
-      if (key) sessionStorage.setItem('ADMIN_KEY', key);
-    }
-    return key;
+  // ── Admin key: só pedida se o server exigir (401/403). Server em modo aberto
+  // (sem ADMIN_KEY, localhost) não pede nada. Guardada em sessionStorage. ──
+  let _keyPrompted = false;
+  function _fetchWithKey(path, opts, key) {
+    const headers = Object.assign({}, opts.headers || {}, key ? { 'x-admin-key': key } : {});
+    return fetch(path, Object.assign({}, opts, { headers }));
   }
   async function apiFetch(path, opts = {}) {
-    const key = getAdminKey();
-    const headers = Object.assign({}, opts.headers || {}, { 'x-admin-key': key });
-    const r = await fetch(path, Object.assign({}, opts, { headers }));
+    let r = await _fetchWithKey(path, opts, sessionStorage.getItem('ADMIN_KEY') || '');
+    if ((r.status === 401 || r.status === 403) && !_keyPrompted) {
+      _keyPrompted = true;
+      const key = prompt('Admin key (x-admin-key):') || '';
+      if (key) {
+        sessionStorage.setItem('ADMIN_KEY', key);
+        r = await _fetchWithKey(path, opts, key);
+      }
+    }
     if (r.status === 401 || r.status === 403) {
       sessionStorage.removeItem('ADMIN_KEY');
       throw new Error('Admin key inválida/ausente (recarregue a página)');
