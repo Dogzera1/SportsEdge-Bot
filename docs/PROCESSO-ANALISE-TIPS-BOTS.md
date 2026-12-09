@@ -69,7 +69,6 @@ Fonte de partidas: **`GET /lol-matches`** (Riot + PandaScore mesclados no server
 - Chama **`POST /claude`** no server (modelo configurável, ex. DeepSeek) com prompt que exige formato **`TIP_ML:...`** ou **`SEM_EDGE`**.
 - **Prompt LoL (`buildEsportsPrompt`):** bloco `LOL_PROMPT_RESEARCH_HINTS` — teses de edge da literatura quant (ritmo early/jungle, objetivos vs. só ouro, série Bo3/Bo5), alinhadas a ideias de projetos como [lol-betting-pipeline](https://github.com/chdoyle1/lol-betting-pipeline); **sem** Python/GRID no runtime. Checklist ampliado (8 itens) + contador separado **Conf pré-modelo** (0–6) dos sinais de enrichment.
 - Se houver tip parseada: **Kelly** (`calcKellyWithP` / `calcKellyFraction`) por confiança (ALTA ¼, MÉDIA ⅙, BAIXA 1/10) → **`applyGlobalRisk('esports', ...)`** → **`POST /record-tip`** → DM inscritos → opcional **`/log-tip-factors`**.
-- Opcional: segunda tip **HANDICAP** (mercado via `/handicap-odds`) se não for live no mapa — stake limitado, confiança BAIXA.
 
 ### 4.3 Upcoming (próximas 24h)
 

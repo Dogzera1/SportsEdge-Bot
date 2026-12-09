@@ -4126,105 +4126,6 @@ async function runAutoAnalysis() {
           if (result.debugVars) {
             log('INFO', 'TIP-VARS', `${tipTeam} @ ${tipOdd} | ${result.tipReason || '-'} | ${match.team1} vs ${match.team2}`, result.debugVars);
           }
-
-          // Ao vivo: apenas ML do mapa (não enviar outros mercados após live)
-          // ── Handicap tip (desativado em live) ──
-          try {
-            if (result.hasLiveStats) throw new Error('skip_live_markets');
-            const hOdds = await serverGet(`/handicap-odds?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}`).catch(() => null);
-            if (hOdds?.markets?.length) {
-              const { calcHandicapScore } = require('./lib/ml');
-              const enrich = result.enrich || {};
-              const hScore = calcHandicapScore(match, enrich, result.o);
-
-              for (const mkt of hOdds.markets.slice(0, 2)) {
-                const mktName = mkt.name || '';
-                const hOdd1 = parseFloat(mkt.t1Odds);
-                const hOdd2 = parseFloat(mkt.t2Odds);
-                if (!hOdd1 || !hOdd2 || hOdd1 <= 1.0 || hOdd2 <= 1.0) continue;
-
-                const isT1Fav = hScore.cleanSweepP1 >= hScore.cleanSweepP2;
-                const modelP  = isT1Fav ? hScore.cleanSweepP1 : hScore.cleanSweepP2;
-                const hOdd    = isT1Fav ? hOdd1 : hOdd2;
-                const favTeam = isT1Fav ? match.team1 : match.team2;
-                const hEV     = (modelP * hOdd - 1) * 100;
-
-                if (hEV < 5.0) continue;
-                if (hOdd < 1.30 || hOdd > 4.00) continue;
-
-                // 2026-05-21: migrado de Math.max(0.5, Math.min(2.0, (hEV/100)*10))
-                // pra calcKellyWithP. modelP=cleanSweepP é P(handicap -1.5 covered)
-                // válida em Bo3 LoL (line típica market). 1/10 Kelly + confKey=BAIXA
-                // respeita KELLY_PRODUCT_CAP_FRAC (lib/utils.js:340) + EV throttle +
-                // _kellyCal global. Strip 'u' suffix pra preservar formato hStake.
-                const _hStakeRaw = calcKellyWithP(modelP, hOdd, 1/10, { sport: 'lol', confKey: 'BAIXA' });
-                const hStake = String(_hStakeRaw).replace('u', '');
-                if (hStake === '0' || parseFloat(hStake) <= 0) continue; // Kelly negativo / fail-safe
-                const hMsg = buildTipMessage({
-                  sport: 'lol', marketType: 'HANDICAP',
-                  sportIconOverride: '🎮 ♟️', sportLabelOverride: 'HANDICAP',
-                  match: { team1: match.team1, team2: match.team2, league: match.league },
-                  pick: `${favTeam} ${mktName}`, odd: hOdd.toFixed(2), ev: hEV.toFixed(1),
-                  stake: formatStakeWithReais('lol', hStake + 'u'),
-                  conf: 'BAIXA', isLive: false,
-                  minTake: calcMinTakeOdds(hOdd) || undefined,
-                  extraNotes: ['_Mercado de handicap — menor liquidez. Aposte com cautela._'],
-                  seed: String(match.id || `${match.team1}|${match.team2}|handicap`),
-                });
-
-                if (isLeagueBlocked('lol', match.league, 'ML')) {
-                  log('INFO', 'AUTO', `[BLOCK] lol HANDICAP ${match.league} — suprimido`);
-                  break;
-                }
-                // 2026-05-18 (P2 pendency): gates_evaluated forensics symmetry
-                // — handicap path tem gates inline próprios. Snapshot best-effort
-                // dos checks que passaram. Compat com shouldSendMarketTip shape.
-                const _mlGatesLolH = [
-                  { gate: 'h_ev_min', passed: true, value: +hEV.toFixed(1), threshold: 5.0 },
-                  { gate: 'h_odd_min', passed: true, value: hOdd, threshold: 1.30 },
-                  { gate: 'h_odd_max', passed: true, value: hOdd, threshold: 4.00 },
-                  { gate: 'league_allowed', passed: true, value: match.league || null, threshold: 'isLeagueBlocked(lol,ML)=false' },
-                ];
-                // 2026-05-21 fix: capture rec + tipId guard + _isShadowDispatch (P5).
-                // Antes: fire-and-forget /record-tip + isBucketShadowed só lia env.
-                // Server podia rejeitar via badRequest/dedup/news-impact mas DM
-                // disparava igual. _isShadowDispatch checa rec.autoShadowed (server
-                // rotation) + rec.isShadow + isBucketShadowed (fallback).
-                const recHa = await serverPost('/record-tip', {
-                  matchId: canonicalMatchId('esports', String(match.id) + '_H'), eventName: match.league,
-                  p1: match.team1, p2: match.team2, tipParticipant: favTeam,
-                  odds: String(hOdd), ev: String(hEV.toFixed(1)), stake: String(hStake),
-                  confidence: 'BAIXA', isLive: true, market_type: 'HANDICAP',
-                  sport: 'lol',
-                  isShadow: isBucketShadowed('lol', match.league) ? 1 : 0,
-                  gates_evaluated: _mlGatesLolH,
-                }, 'lol');
-
-                if (!recHa?.tipId) {
-                  const why = (recHa?.reason || recHa?.error)
-                    ? ` (${recHa.reason || recHa.error}${recHa?.__status ? ' [HTTP ' + recHa.__status + ']' : ''})`
-                    : '';
-                  log(recHa?.skipped ? 'INFO' : 'WARN', 'AUTO', `LoL HANDICAP record-tip falhou para ${favTeam} @ ${hOdd}${why} — tip abortada`);
-                  break;
-                }
-
-                if (_isShadowDispatch(recHa, 'lol', match.league)) {
-                  log('INFO', 'AUTO', `[SHADOW] LoL HANDICAP ${favTeam} @ ${hOdd} — DM suprimida${recHa?.autoShadowed ? ' (auto-shadow)' : ''}`);
-                } else {
-                  let _dmOkLolHa = false;
-                  for (const [userId, prefs] of subscribedUsers) {
-                    if (!_shouldDispatchToSubscriber(userId, prefs, 'esports')) continue;
-                    try { await sendDM(resolveTipsToken('esports'), userId, hMsg); _dmOkLolHa = true; } catch(_) {}
-                  }
-                  if (_dmOkLolHa) _markDmDispatched(recHa.tipId);
-                  fireAutoBetHook(db, { tipId: recHa.tipId, eventId: match.id, marketId: 'HANDICAP', side: isT1Fav ? 't1' : 't2', expectedOdd: hOdd, evPct: hEV, sport: 'lol', league: match.league });
-                }
-                break;
-              }
-            }
-          } catch(hErr) {
-            if (hErr.message !== 'skip_live_markets') log('WARN', 'AUTO', `Handicap check falhou: ${hErr.message}`);
-          }
         }
         await new Promise(r => setTimeout(r, 2000));
       }
@@ -7692,7 +7593,7 @@ async function _mtTryRecordAndShouldDm({ sport, recordSport, match, tip, stake, 
   // confirmou 15 tips LoL reais apesar de LOL_SHADOW=true setado (eram MT).
   // isBucketShadowed checa lib/sports + _splitBucketShadow (game-level env override).
   // Cobre 14 callers MT cross-sport via fix único (P5).
-  if (isBucketShadowed(sport) || (recordSport && isBucketShadowed(recordSport))) {
+  if (isBucketShadowed(sport, match?.league) || (recordSport && isBucketShadowed(recordSport, match?.league))) {
     return { tipId: null, allowDm: false, stakeFinal: null };
   }
   const promoteEnabled = isMarketTipsPromoteEnabled(sport, tip?.market);
@@ -11709,6 +11610,13 @@ async function autoAnalyzeMatch(token, match) {
       logRejection('lol', `${match.team1} vs ${match.team2}`, 'ml_prefilter_edge', { edge: +mlResult.score.toFixed(2) });
       return _returnNull('ml_prefilter', `edge=${mlResult.score.toFixed(1)}pp`);
     }
+    // Segment gate (tier × Bo backtest), same rule as CS/Valorant: edge ≥ 3.0pp + segment bonus.
+    const _segGateLol = esportsSegmentGate('lol', match.league, match.format);
+    if (mlPrefilterOn && _segGateLol.minEdgeBonus > 0 && mlResult.score < 3.0 + _segGateLol.minEdgeBonus) {
+      logRejection('lol', `${match.team1} vs ${match.team2}`, 'segment_edge',
+        { edge: +mlResult.score.toFixed(2), bonus: _segGateLol.minEdgeBonus, reason: _segGateLol.reason });
+      return _returnNull('segment_edge', `edge=${mlResult.score.toFixed(1)}pp < ${3.0 + _segGateLol.minEdgeBonus}pp`);
+    }
 
     const hasRealOdds = !!(oddsToUse?.t1 && parseFloat(oddsToUse.t1) > 1);
     // Sem odds reais: não chamar IA (não dá para gerar TIP_ML/EV)
@@ -11732,7 +11640,8 @@ async function autoAnalyzeMatch(token, match) {
       const _hybMinConf = parseFloat(process.env.LOL_HYBRID_MIN_CONF || '0.65');
       const _hybMinEdge = parseFloat(process.env.LOL_HYBRID_MIN_EDGE_PP || '8');
       const _hybMinOdd = parseFloat(process.env.LOL_HYBRID_MIN_ODD || '1.30');
-      const _hybMaxOdd = parseFloat(process.env.LOL_HYBRID_MAX_ODD || '6.00');
+      // Default = the /record-tip LoL ceiling (LOL_MAX_ODDS, 4.00): above it the server answers 400.
+      const _hybMaxOdd = parseFloat(process.env.LOL_HYBRID_MAX_ODD || process.env.LOL_MAX_ODDS || '4.00');
       const _hybMinP = parseFloat(process.env.LOL_HYBRID_MIN_P || '0.30');
       if (lolModel.confidence >= _hybMinConf) {
         const _odd1 = parseFloat(oddsToUse?.t1) || 0;
@@ -17564,12 +17473,13 @@ async function _pollDotaInner(runOnce = false) {
       // impede a IA de derivar EV absurdo (>50%) que o sanity gate em bot.js rejeita.
       const dotaMaxDiv = parseFloat(process.env.DOTA_ML_MAX_DIVERGENCE ?? '0.15') || 0.15;
       const mlResult = esportsPreFilter(match, o, enrich, isLive, dotaLiveContext, null, stmts, { maxDivergence: dotaMaxDiv, sport: 'dota2' });
-      if (!mlResult.pass) {
+      // A failed ML prefilter stops only the ML path (after the MT scan below), like LoL/CS/Val:
+      // the MT scan prices off mlResult.modelP1, which the prefilter computes either way.
+      const _dotaMlPrefilterFail = !mlResult.pass;
+      if (_dotaMlPrefilterFail) {
         log('INFO', 'AUTO-DOTA', `Pré-filtro: edge insuficiente (${mlResult.score.toFixed(1)}pp) para ${match.team1} vs ${match.team2}`);
         logRejection('dota2', `${match.team1} vs ${match.team2}`, 'ml_prefilter_edge', { edge: +mlResult.score.toFixed(2) });
-        setDotaAnalyzed({ ts: now, tipSent: false, noEdge: true });
         _dotaCycleSkips.ml_prefilter++;
-        continue;
       }
       if ((mlResult.rawEdge || 0) > 15) {
         log('DEBUG', 'AUTO-DOTA', `ML edge bruto=${mlResult.rawEdge.toFixed(1)}pp (clamped→${mlResult.score.toFixed(1)}pp) | modelP1Raw=${(mlResult.modelP1Raw*100).toFixed(1)}% impliedP1=${(mlResult.impliedP1*100).toFixed(1)}% scorePts=${(mlResult.scorePoints||0).toFixed(1)} factors=[${(mlResult.factorActive||[]).join(',')}] ${match.team1} vs ${match.team2}`);
@@ -17825,6 +17735,7 @@ async function _pollDotaInner(runOnce = false) {
         } catch (e) { reportBug('DOTA-MARKETS', e); }
       }
 
+      if (_dotaMlPrefilterFail) { setDotaAnalyzed({ ts: now, tipSent: false, noEdge: true }); continue; }
       if (!isLive && _prematchMlOff('dota2')) continue;
 
       // ── Dados para o prompt ──
@@ -18298,8 +18209,8 @@ Máximo 200 palavras.`;
             } catch (_) { return null; }
           })(),
           isShadow: _dotaPerMapEnabled
-            ? (_dotaPerMapShadow ? 1 : (isBucketShadowed('dota2') ? 1 : 0))
-            : (isBucketShadowed('dota2') ? 1 : 0),
+            ? (_dotaPerMapShadow ? 1 : (isBucketShadowed('dota2', match.league) ? 1 : 0))
+            : (isBucketShadowed('dota2', match.league) ? 1 : 0),
           oddsFetchedAt: o._fetchedAt || null,
           lineShopOdds: o || null,
           pickSide: isT1bet ? 't1' : 't2',
@@ -18323,7 +18234,7 @@ Máximo 200 palavras.`;
           await _sleep(2000); continue;
         }
 
-        if (_isShadowDispatch(rec, 'dota2')) {
+        if (_isShadowDispatch(rec, 'dota2', match.league)) {
           log('INFO', 'AUTO-DOTA', `[SHADOW] ${tipTeam} @ ${tipOdd} | EV:${tipEV} | ${tipStakeAdj} | ${tipConf} — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
         } else {
           const _betBtnDota = _buildTipBetButton('dota2', o, isT1bet ? 't1' : 't2', match, tipStakeAdj, tipOdd);
@@ -18551,7 +18462,7 @@ async function analyzeDotaMapTip(match, token) {
       modelPPick: pickP,
       modelLabel: `dota-map-${mapN} (${pred.factors.map(f => f.name).join('+') || 'base'})`,
       tipReason: pred.reason.slice(0, 160),
-      isShadow: isBucketShadowed('dota2') ? 1 : 0,
+      isShadow: isBucketShadowed('dota2', match.league) ? 1 : 0,
       oddsFetchedAt: null,
       lineShopOdds: match.mapOdds || null,
       pickSide: pickDir,
@@ -18568,7 +18479,7 @@ async function analyzeDotaMapTip(match, token) {
         ` (${rec?.error || rec?.reason || 'sem resposta'}) — tip abortada`);
       return;
     }
-    if (_isShadowDispatch(rec, 'dota2')) {
+    if (_isShadowDispatch(rec, 'dota2', match.league)) {
       log('INFO', 'AUTO-DOTA-MAP', `[SHADOW] MAPA ${mapN}: ${pickTeam} @ ${pickOdd} — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
     } else {
       let _dmOkDotaMap = false;
@@ -19362,7 +19273,7 @@ Máximo 220 palavras. Seja direto e fundamentado.`;
           modelPPick: modelPPickMma,
           modelLabel: fairLabelMma + (_mmaHybridTip ? '+hybrid' : (_mmaFromOverride ? '+override' : '')),
           tipReason: tipReasonMma,
-          isShadow: mmaConfig.shadowMode ? 1 : 0,
+          isShadow: isBucketShadowed('mma', recEventName) ? 1 : 0,
           lineShopOdds: fight.odds || null,
           pickSide: _pickSideMma,
           gates_evaluated: _mlGatesMma,
@@ -19401,7 +19312,7 @@ Máximo 220 palavras. Seja direto e fundamentado.`;
         // rotar pra shadow via _autoRouteToShadow (ml_disabled / SHADOW_LEAGUES /
         // ml_bucket_blocked) e DM disparava igual. Helper checa rec.isShadow +
         // rec.autoShadowed + isBucketShadowed. Mirror LoL/Dota/CS/VAL.
-        if (_isShadowDispatch(rec, 'mma')) {
+        if (_isShadowDispatch(rec, 'mma', recEventName)) {
           log('INFO', 'AUTO-MMA', `[SHADOW] ${tipTeam} @ ${tipOdd} | EV:${tipEV}% | ${tipConf} — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
           analyzedMma.set(key, { ts: now, tipSent: true });
           await new Promise(r => setTimeout(r, 3000));
@@ -21138,7 +21049,7 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
           modelPPick: modelPPick,
           modelLabel: fairLabelTennis + (_tennisHybridText ? '+hybrid' : (_tennisFromOverride ? '+override' : '')) + (_tennisMlShadowEffective ? '+shadowonly' : (_tennisMlPromoteFilter ? '+promote-wta-main-ev' : '')),
           tipReason: tipReasonTennis,
-          isShadow: (_tennisMlShadowEffective || tennisConfig.shadowMode) ? 1 : 0,
+          isShadow: (_tennisMlShadowEffective || isBucketShadowed('tennis', match.league)) ? 1 : 0,
           oddsFetchedAt: o._fetchedAt || null,
           lineShopOdds: o || null,
           pickSide: pickIsT1 ? 't1' : 't2',
@@ -21186,7 +21097,7 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
         // podia rotar pra shadow (_autoRouteToShadow) e DM disparava — _tennisMlShadow
         // local var não pegava rec.autoShadowed. Helper preserva research existente
         // (_tennisShadowOnly) + bloqueia server-side flip.
-        const _tennisShadowDispatched = _tennisMlShadowEffective || _isShadowDispatch(rec, 'tennis');
+        const _tennisShadowDispatched = _tennisMlShadowEffective || _isShadowDispatch(rec, 'tennis', match.league);
         if (!_tennisShadowDispatched) {
           let _dmOkTen = false;
           for (const [userId, prefs] of subscribedUsers) {
@@ -21199,7 +21110,7 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
         analyzedTennis.set(key, Object.assign({}, analyzedTennis.get(key) || {}, { ts: now, [isLivePhase ? 'tipSentLive' : 'tipSentPre']: true, [isLivePhase ? 'tsLive' : 'tsPre']: now }));
         const shadowReason = _tennisMlShadowEffective
           ? (_tennisShadowOnly ? ' [SHADOW non-top-tier]' : ' [SHADOW ml-validation]')
-          : (_isShadowDispatch(rec, 'tennis')
+          : (_isShadowDispatch(rec, 'tennis', match.league)
               ? (rec?.autoShadowed ? ' [SHADOW auto-rotated]' : ' [SHADOW server-flag]')
               : (_tennisMlPromoteFilter ? ' [PROMOTED wta-main-ev]' : ''));
         log('INFO', 'AUTO-TENNIS', `Tip ${_tennisShadowDispatched ? 'shadow-only' : 'enviada'}${isLivePhase ? ' (LIVE)' : ''}${shadowReason}: ${tipPlayer} @ ${tipOdd} | EV:${tipEV}% | ${tipConf}`);
@@ -22675,7 +22586,7 @@ Máximo 200 palavras.`;
           if (!_isFootballMlEquivalent) return null;
           if (!/^(true|1|yes|on)$/i.test(String(process.env.FOOTBALL_ML_PROMOTE_FILTER ?? 'false'))) return null;
           // Never promote over FOOTBALL_SHADOW=true (server /record-tip doesn't re-apply the env).
-          if (fbConfig?.shadowMode) return null;
+          if (isBucketShadowed('football', match.league)) return null;
           const lg = String(match.league || '');
           // Exclude false-positives no substring match (Russian Premier League etc).
           // Mirror lib/league-rollup.js football exclude.
@@ -22726,7 +22637,7 @@ Máximo 200 palavras.`;
           confidence: tipConf, isLive: isFbLive, market_type: _recordMarketType,
           isShadow: _fbMlPromoteFilter === true ? 0
                   : _fbMlPromoteFilter === false ? 1
-                  : (fbConfig?.shadowMode ? 1 : 0),
+                  : (isBucketShadowed('football', match.league) ? 1 : 0),
           modelP1: fbModelP1, modelP2: fbModelP2, modelPPick: fbModelPPick,
           modelLabel: (elo ? 'football-elo+poisson' : 'football-poisson') + (_fbHybridText ? '+hybrid' : (_fbFromOverride ? '+override' : '')),
           tipReason: fbTipReason,
@@ -22761,7 +22672,7 @@ Máximo 200 palavras.`;
         // em vez de fbConfig.shadowMode (env sport-level). Server pode rotar tip pra
         // shadow via _autoRouteToShadow (ml_disabled, SHADOW_LEAGUES, ml_bucket_blocked)
         // — helper pega rec.autoShadowed que env-check ignorava.
-        if (_isShadowDispatch(recFb, 'football')) {
+        if (_isShadowDispatch(recFb, 'football', match.league)) {
           analyzedFootball.set(key, { ts: now, tipSent: true });
           log('INFO', 'AUTO-FOOTBALL', `[SHADOW] ${tipTeam} @ ${tipOdd} | ${_recordMarketType} | EV:${tipEV}% | ${tipConf} (DB log only)${recFb?.autoShadowed ? ' (auto-shadow)' : ''}${_fbMlPromoteFilter === false ? ' (promote-filter-miss)' : ''}`);
           continue;
@@ -23002,7 +22913,7 @@ async function pollTableTennis(runOnce = false) {
           modelP1, modelP2, modelPPick: pickP,
           modelLabel: useElo ? 'tabletennis-elo' : 'tabletennis-ml',
           tipReason,
-          isShadow: ttConfig.shadowMode ? 1 : 0,
+          isShadow: isBucketShadowed('tabletennis', match.league) ? 1 : 0,
           lineShopOdds: match.odds || null,
           pickSide: direction,
         }, 'tabletennis');
@@ -23016,7 +22927,7 @@ async function pollTableTennis(runOnce = false) {
         analyzedTT.set(key, { ts: now, tipSent: true });
         if (rec?.skipped) continue;
 
-        if (ttConfig.shadowMode) {
+        if (isBucketShadowed('tabletennis', match.league)) {
           log('INFO', 'AUTO-TT', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${stakeAdj}u | ${conf} | ${tipReason}`);
           continue;
         }
@@ -23040,7 +22951,7 @@ async function pollTableTennis(runOnce = false) {
         // 2026-05-21 P5 cross-sport fix (extensão commit ade938a): gate shadow
         // ANTES do DM dispatch. Antes, TT NÃO tinha gate algum — server podia rotar
         // pra shadow e DM disparava. Helper checa rec.isShadow + rec.autoShadowed.
-        if (_isShadowDispatch(rec, 'tabletennis')) {
+        if (_isShadowDispatch(rec, 'tabletennis', match.league)) {
           log('INFO', 'AUTO-TT', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${conf} — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
           await new Promise(r => setTimeout(r, 3000));
           continue;
@@ -24041,8 +23952,8 @@ Máximo 200 palavras.`;
               ? `CS ML per-map (live map ${csMapNum}, cs-map-model)${aiTag}`
               : tipReason,
             isShadow: _csLiveConfShadow ? 1 : _csPerMapEnabled
-              ? (_csPerMapShadow ? 1 : (csConfig.shadowMode ? 1 : 0))
-              : (csConfig.shadowMode ? 1 : 0),
+              ? (_csPerMapShadow ? 1 : (isBucketShadowed('cs', match.league) ? 1 : 0))
+              : (isBucketShadowed('cs', match.league) ? 1 : 0),
             sport: 'cs',
             lineShopOdds: match.odds || null,
             pickSide: direction,
@@ -24071,7 +23982,7 @@ Máximo 200 palavras.`;
         // CS_ML_PER_MAP_SHADOW=true (default) gravava tip is_shadow=1 mas DM Telegram
         // disparava porque gate só checava CS_SHADOW. Helper checa rec.isShadow +
         // rec.autoShadowed (server retorna desde 2026-05-06). Mirror LoL/Dota.
-        if (_isShadowDispatch(rec, 'cs')) {
+        if (_isShadowDispatch(rec, 'cs', match.league)) {
           log('INFO', 'AUTO-CS', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${stakeAdj}u | ${conf} | ${tipReason}${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
           continue;
         }
@@ -24974,7 +24885,7 @@ Máximo 180 palavras.`;
         // em vez de effectiveShadow (sport-level). Antes, VALORANT_ML_PER_MAP=1 +
         // VALORANT_ML_PER_MAP_SHADOW=true (default) gravava tip is_shadow=1 mas DM Telegram
         // disparava. Helper checa rec.isShadow + rec.autoShadowed. Mirror LoL/Dota.
-        if (_isShadowDispatch(rec, 'valorant')) {
+        if (_isShadowDispatch(rec, 'valorant', match.league)) {
           log('INFO', 'AUTO-VAL', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${stakeAdj}u | ${conf} | ${tipReason}${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
           continue;
         }
@@ -25206,6 +25117,10 @@ async function runAutoDarts() {
           if (_ev1Da > -999 && _ev2Da > -999) ml.direction = _ev1Da >= _ev2Da ? 't1' : 't2';
           const pickTeam = ml.direction === 't1' ? match.team1 : match.team2;
           const pickOdd = ml.direction === 't1' ? _odd1Da : _odd2Da;
+          // ML odds range, same defaults as this sport's MT scan (DARTS_MT_MIN/MAX_ODD).
+          const _minOddDARTS = parseFloat(process.env.DARTS_MIN_ODDS || '1.40');
+          const _maxOddDARTS = parseFloat(process.env.DARTS_MAX_ODDS || '4.50');
+          if (!(pickOdd >= _minOddDARTS && pickOdd <= _maxOddDARTS)) { analyzedDarts.set(key, { ts: now, tipSent: false }); continue; }
           const pickP   = ml.direction === 't1' ? ml.modelP1 : ml.modelP2;
           const evPct   = ((pickP * pickOdd - 1) * 100);
 
@@ -25305,7 +25220,7 @@ async function runAutoDarts() {
             modelP1: ml.modelP1, modelP2: ml.modelP2, modelPPick: pickP,
             modelLabel: 'darts-ml (3DA + WR)',
             tipReason,
-            isShadow: dartsConfig.shadowMode ? 1 : 0,
+            isShadow: isBucketShadowed('darts', match.league) ? 1 : 0,
             lineShopOdds: match.odds || null,
             pickSide: ml.direction,
             // 2026-05-18 (P5 cross-sport): gates_evaluated darts ML.
@@ -25326,7 +25241,7 @@ async function runAutoDarts() {
           if (rec?.skipped) continue;
 
           // Shadow mode: NÃO envia DM — apenas loga
-          if (dartsConfig.shadowMode) {
+          if (isBucketShadowed('darts', match.league)) {
             log('INFO', 'AUTO-DARTS', `[SHADOW] Tip registrada: ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${stakeAdj}u | edge=${ml.score}pp`);
             continue;
           }
@@ -25351,7 +25266,7 @@ async function runAutoDarts() {
           // 2026-05-21 P5 cross-sport fix (extensão commit ade938a): gate shadow
           // ANTES do DM dispatch. Antes, darts NÃO tinha gate — server podia rotar
           // pra shadow e DM disparava. Helper checa rec.isShadow + rec.autoShadowed.
-          if (_isShadowDispatch(rec, 'darts')) {
+          if (_isShadowDispatch(rec, 'darts', match.league)) {
             log('INFO', 'AUTO-DARTS', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
             await new Promise(r => setTimeout(r, 3000));
             continue;
@@ -25525,6 +25440,10 @@ async function runAutoSnooker() {
           if (_ev1Sn > -999 && _ev2Sn > -999) ml.direction = _ev1Sn >= _ev2Sn ? 't1' : 't2';
           const pickTeam = ml.direction === 't1' ? match.team1 : match.team2;
           const pickOdd = ml.direction === 't1' ? _odd1Sn : _odd2Sn;
+          // ML odds range, same defaults as this sport's MT scan (SNOOKER_MT_MIN/MAX_ODD).
+          const _minOddSNOOKER = parseFloat(process.env.SNOOKER_MIN_ODDS || '1.40');
+          const _maxOddSNOOKER = parseFloat(process.env.SNOOKER_MAX_ODDS || '4.50');
+          if (!(pickOdd >= _minOddSNOOKER && pickOdd <= _maxOddSNOOKER)) { analyzedSnooker.set(key, { ts: now, tipSent: false }); continue; }
           const pickP   = ml.direction === 't1' ? ml.modelP1 : ml.modelP2;
           const evPct   = ((pickP * pickOdd - 1) * 100);
           // Audit 2026-04-21: Snooker lift ≈3.4% + ECE 0.061 (miscalibrado) → EV min default 10% (era 3%); override SNOOKER_MIN_EV
@@ -25583,7 +25502,7 @@ async function runAutoSnooker() {
             modelP1: ml.modelP1, modelP2: ml.modelP2, modelPPick: pickP,
             modelLabel: 'snooker-ml (rank + WR)',
             tipReason,
-            isShadow: snookerConfig.shadowMode ? 1 : 0,
+            isShadow: isBucketShadowed('snooker', match.league) ? 1 : 0,
             lineShopOdds: match.odds || null,
             pickSide: ml.direction,
           }, 'snooker');
@@ -25597,7 +25516,7 @@ async function runAutoSnooker() {
           analyzedSnooker.set(key, { ts: now, tipSent: true });
           if (rec?.skipped) continue;
 
-          if (snookerConfig.shadowMode) {
+          if (isBucketShadowed('snooker', match.league)) {
             log('INFO', 'AUTO-SNOOKER', `[SHADOW] Tip: ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${stakeAdj}u | edge=${ml.score}pp`);
             continue;
           }
@@ -25622,7 +25541,7 @@ async function runAutoSnooker() {
           // 2026-05-21 P5 cross-sport fix (extensão commit ade938a): gate shadow
           // ANTES do DM dispatch. Antes, snooker NÃO tinha gate — server podia rotar
           // pra shadow e DM disparava. Helper checa rec.isShadow + rec.autoShadowed.
-          if (_isShadowDispatch(rec, 'snooker')) {
+          if (_isShadowDispatch(rec, 'snooker', match.league)) {
             log('INFO', 'AUTO-SNOOKER', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
             await new Promise(r => setTimeout(r, 3000));
             continue;
@@ -25695,6 +25614,7 @@ async function runAutoBasket() {
         _basketNoOddsTotal++;
         continue;
       }
+      if (!isOddsFresh(match.odds, isLiveBasket, 'basket')) continue;
       const key = `basket_${match.id}`;
       const prev = analyzedBasket.get(key);
       if (prev?.tipSent) continue;
@@ -25963,6 +25883,11 @@ async function runAutoBasket() {
       // de underdog NBA que sangra ROI na realização. Cap default 5.0 (cobre
       // dogs honestos tipo Wizards@Heat sem deixar entrar moonshot G7 underdog).
       const maxOdd = parseFloat(process.env.BASKET_MAX_ODD || '5.0');
+      const minOdd = parseFloat(process.env.BASKET_MIN_ODD || '1.40'); // same floor as MT_MIN_ODD
+      if (pickOdd < minOdd) {
+        analyzedBasket.set(key, { ts: now, tipSent: false });
+        continue;
+      }
       if (pickOdd > maxOdd) {
         analyzedBasket.set(key, { ts: now, tipSent: false });
         log('INFO', 'AUTO-BASKET', `Longshot cap: ${pickTeam} @ ${pickOdd} > ${maxOdd} (P=${(pickP*100).toFixed(1)}% EV=${evPct.toFixed(1)}%)`);
@@ -26021,7 +25946,7 @@ async function runAutoBasket() {
         modelP1: pHome, modelP2: pAway, modelPPick: pickP,
         modelLabel,
         tipReason,
-        isShadow: basketConfig.shadowMode ? 1 : 0,
+        isShadow: isBucketShadowed('basket', match.league) ? 1 : 0,
         lineShopOdds: match.odds || null,
         pickSide: direction,
         // 2026-05-18 (P5 cross-sport): gates_evaluated basket ML.
@@ -26044,7 +25969,7 @@ async function runAutoBasket() {
 
       log('INFO', 'AUTO-BASKET', `[${basketConfig.shadowMode ? 'SHADOW' : 'LIVE'}] Tip: ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${stakeAdj}u | ${tipReason}`);
       // Shadow mode: não envia DM. Promote (BASKET_SHADOW=false) → DM stub abaixo.
-      if (basketConfig.shadowMode) continue;
+      if (isBucketShadowed('basket', match.league)) continue;
       // DM path (futuro, não usado em fase 1):
       const _matchTimeBk = match.time ? fmtMatchTime(match.time) : '';
       const _timeLineBk = _matchTimeBk ? `🕐 ${_matchTimeBk} (BRT)\n` : '';
@@ -26063,7 +25988,7 @@ async function runAutoBasket() {
       // 2026-05-21 P5 cross-sport fix (extensão commit ade938a): gate shadow
       // ANTES do DM dispatch. Antes, basket NÃO tinha gate — server podia rotar
       // pra shadow e DM disparava. Helper checa rec.isShadow + rec.autoShadowed.
-      if (_isShadowDispatch(rec, 'basket')) {
+      if (_isShadowDispatch(rec, 'basket', match.league)) {
         log('INFO', 'AUTO-BASKET', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
       } else {
         let _dmOkBk = false;

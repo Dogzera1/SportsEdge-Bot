@@ -4785,7 +4785,6 @@ const ADMIN_ROUTES_POST = new Set([
 const EXPENSIVE_ROUTES = new Set([
   '/claude',
   '/odds',
-  '/handicap-odds',
   '/mma-odds',
 ]);
 
@@ -8768,72 +8767,6 @@ const server = http.createServer(async (req, res) => {
       const names = entries.map(([k, m]) => String((m?.bookmakerMarketId || m?.marketId || k || '')).toString());
       const mapOdds = await getMapMlOddsFromFixture(t1, t2, mapNumber);
       sendJson(res, { fixtureId, map: mapNumber, mapOdds, markets: names.slice(0, 80) });
-    } catch(e) {
-      sendJson(res, { error: e.message }, 500);
-    }
-    return;
-  }
-
-  if (p === '/handicap-odds') {
-    const t1 = parsed.query.team1 || '';
-    const t2 = parsed.query.team2 || '';
-    if (!t1 || !t2) { sendJson(res, { error: 'team1 e team2 obrigatórios' }, 400); return; }
-    try {
-      const nt1 = norm(t1), nt2 = norm(t2);
-      const entry = Object.values(oddsCache).find(v => {
-        const cs = v.combinedSlug || '';
-        return cs.includes(nt1) && cs.includes(nt2);
-      });
-      if (!entry || !entry.fixtureId) { sendJson(res, { error: 'not_found' }); return; }
-      const { fixtureId } = entry;
-      const ttlMsRaw = parseInt(process.env.HTTP_CACHE_ODDSPAPI_FIXTURE_TTL_MS || '', 10);
-      const ttlMs = Number.isFinite(ttlMsRaw) ? ttlMsRaw : 0;
-
-      const fixtureIdStr = String(fixtureId);
-      const fixtureCandidates = [fixtureIdStr];
-      if (fixtureIdStr.startsWith('id') && fixtureIdStr.length > 4) fixtureCandidates.push(fixtureIdStr.slice(2));
-      if (!fixtureIdStr.startsWith('id') && fixtureIdStr.length > 4) fixtureCandidates.push('id' + fixtureIdStr);
-      const uniqCandidates = [...new Set(fixtureCandidates)];
-
-      let r = null;
-      let fixtureJson = null;
-      for (const fid of uniqCandidates) {
-        const url = `https://api.oddspapi.io/v4/odds?fixtureId=${fid}&oddsFormat=decimal&verbosity=5&apiKey=${ODDSPAPI_KEY}`;
-        r = await cachedHttpGet(url, { provider: 'oddspapi', ttlMs }).catch(() => null);
-        if (r && r.status === 200) {
-          fixtureJson = safeParse(r.body, null);
-          if (fixtureJson) break;
-        }
-      }
-      if (!fixtureJson) { sendJson(res, { error: 'not_found' }); return; }
-
-      const bkOdds = fixtureJson.bookmakerOdds || fixtureJson.bookmakersOdds || {};
-      const bk = bkOdds['1xbet'] || bkOdds['1xBet'] || bkOdds['1XBET'] || null;
-      const marketsObj = bk?.markets || {};
-      const marketsRaw = Object.entries(marketsObj || {}).map(([k, v]) => ({ ...(v || {}), _key: String(k) }));
-
-      const mkName = (m) => (m?.bookmakerMarketId || m?.marketId || m?._key || '').toString().toLowerCase();
-      const pickPrice = (o) => {
-        const players = o?.players || o?.playerOdds || {};
-        const first = players['0'] || players[0] || Object.values(players || {})[0] || null;
-        return extractPrice(first || o);
-      };
-
-      const handicapMarkets = marketsRaw.filter(m => {
-        const name = mkName(m);
-        return name.includes('handicap') || name.includes('map');
-      });
-
-      const markets = handicapMarkets.slice(0, 12).map(m => {
-        const outcomesObj = m?.outcomes || {};
-        const outcomes = Object.values(outcomesObj || {});
-        return {
-          name: m?.bookmakerMarketId || m?.marketId || '',
-          t1Odds: outcomes[0] ? pickPrice(outcomes[0]) : null,
-          t2Odds: outcomes[1] ? pickPrice(outcomes[1]) : null
-        };
-      });
-      sendJson(res, { fixtureId: fixtureIdStr, markets });
     } catch(e) {
       sendJson(res, { error: e.message }, 500);
     }
@@ -30540,7 +30473,8 @@ load();
         // ligas em <SPORT>_ML_TIER1_LEAGUES csv (substring match em event_name).
         // Shadow puro bypass: ML disable é gate do dispatch real, não do study DB.
         const _mtKindGate = String(t.market_type || 'ML').toUpperCase();
-        if (_mtKindGate === 'ML' && !_isSignalTip && !_bypassFiltersForShadow) {
+        // Per-map winner (MAP{n}_WINNER) is a winner pick like ML: same model gates.
+        if ((_mtKindGate === 'ML' || /^MAP\d+_WINNER$/.test(_mtKindGate)) && !_isSignalTip && !_bypassFiltersForShadow) {
           const _spU = String(sport || '').toUpperCase();
           const _mlDisabled = /^(1|true|yes)$/i.test(String(process.env[`${_spU}_ML_DISABLED`] || ''));
           if (_mlDisabled) {

@@ -996,7 +996,7 @@ GET /migrations-status   # check applied vs available
 - `/lol-matches`, `/dota-matches`, `/cs-matches`, `/valorant-matches`, `/mma-odds`, `/basket-matches`
 - `/lol-slugs`, `/lol-raw`, `/live-gameids`, `/ps-compositions`, `/debug-livestats`
 - `/opendota-live`, `/ps-dota-live`, `/live-game`
-- `/odds`, `/odds-markets`, `/handicap-odds`, `/player-props-debug`, `/sx-status`, `/debug-odds`
+- `/odds`, `/odds-markets`, `/player-props-debug`, `/sx-status`, `/debug-odds`
 - `/dota-map-result`, `/live-snapshot`, `/upcoming-snapshot`, `/debug-vlr`, `/debug-teams`, `/debug-match-odds`, `/debug-map-odds`
 
 ### Records

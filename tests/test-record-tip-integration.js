@@ -477,6 +477,15 @@ module.exports = async function runTests(t) {
     t.assert(r.body.ok === true && r.body.tipId, `expected recorded, got ${JSON.stringify(r.body)}`);
   });
 
+  await t.test('per-map winner tip is caught by <SPORT>_ML_DISABLED like ML', async () => {
+    const r = await withEnvServer({ LOL_ML_DISABLED: 'true', ML_DISABLED_HARD_REJECT: 'true' }, (p) =>
+      httpJson(p, 'POST', '/record-tip?sport=lol', {
+        matchId: 'test_map_mldis_' + Date.now() + '_MAP2', eventName: 'LCK', p1: 'MapA', p2: 'MapB',
+        tipParticipant: 'MapA', odds: 2.1, ev: 6, stake: '1u', isShadow: 0, isLive: 1, market_type: 'MAP2_WINNER',
+      }, { 'x-admin-key': ADMIN_KEY }));
+    t.assert(r.body.skipped === true && r.body.reason === 'ml_disabled_per_sport', JSON.stringify(r.body));
+  });
+
   await t.test('ml_disabled_per_sport: DOTA2_ML_DISABLED=true + HARD_REJECT → rejected', async () => {
     const tmpDb2 = path.join(os.tmpdir(), `test-rt-mldis-${Date.now()}.db`);
     const port2 = 30000 + Math.floor(Math.random() * 10000);
