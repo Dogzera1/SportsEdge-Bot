@@ -3640,6 +3640,14 @@ const migrations = [
       if (rows.length) console.log(`[mig 134] tip_participant generic label → team name: ${fixed}/${rows.length}`);
     },
   },
+  {
+    id: '135_tip_user_action_real_odds',
+    up(db) {
+      // /confirm @<odd>: the odd the user actually took at the BR book (lol-live-fair alerts), so
+      // EV at entry = real_odds × fair prob can be measured. NULL when not given.
+      addColumnIfMissing(db, 'tip_user_action', 'real_odds', 'real_odds REAL');
+    },
+  },
 ];
 
 function applyMigrations(db) {
