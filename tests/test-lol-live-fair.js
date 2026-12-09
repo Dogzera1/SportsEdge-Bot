@@ -85,6 +85,22 @@ module.exports = function (t) {
     assert.strictEqual(tr.observe('m|series', 'm', (p += 0.10)), null);
   });
 
+  t.test('seriesAlertAllowed: only while the same map stays in play', () => {
+    assert.strictEqual(L.seriesAlertAllowed(1, 1), true);
+    assert.strictEqual(L.seriesAlertAllowed(1, 2), false);    // map 1 just decided
+    assert.strictEqual(L.seriesAlertAllowed(1, null), false); // no map line open (map ending / break)
+    assert.strictEqual(L.seriesAlertAllowed(undefined, 1), false); // first sight of this match
+  });
+
+  t.test('tracker.rebase: moves the baseline without alerting nor using an alert slot', () => {
+    const tr = L.createMoveTracker();
+    tr.observe('m|series', 'm', 0.30);
+    tr.rebase('m|series', 'm', 0.60);
+    assert.strictEqual(tr.observe('m|series', 'm', 0.62), null);
+    let p = 0.62;
+    for (let i = 0; i < L.MAX_ALERTS_PER_MATCH; i++) assert.ok(tr.observe('m|series', 'm', (p += 0.06) % 1));
+  });
+
   t.test('selectLiveEntries: stale live entries are skipped but still count as live', () => {
     const now = Date.parse('2026-12-09T12:00:00Z');
     const e = (id, isLive, ageMin) => ({ matchupId: id, isLive, fetchedAt: now - ageMin * 60000 });

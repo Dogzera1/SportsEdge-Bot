@@ -2048,7 +2048,11 @@ const _LIVE_FAIR_SPORTS = {
     entries: async () => require('./lib/lol-live-fair').csEntriesFromPinnacle(await getPinnacleCsMatches()),
   },
 };
-const _liveFair = { lol: { tracker: null, quotes: [] }, cs: { tracker: null, quotes: [] } };
+// mapPeriod: matchupId → map in play at the last cycle (series alerts need it unchanged).
+const _liveFair = {
+  lol: { tracker: null, quotes: [], mapPeriod: new Map() },
+  cs: { tracker: null, quotes: [], mapPeriod: new Map() },
+};
 
 function _liveFairEnabled(sport) {
   return /^(1|true|yes)$/i.test(String(process.env[_LIVE_FAIR_SPORTS[sport].enabledEnv] || ''));
@@ -2134,8 +2138,10 @@ async function _sendLiveFairAlert(sport, q, move, quotes) {
   const sp = s && (move.side === 1 ? { fair: s.fairOdd1, min: s.minOdd1 } : { fair: s.fairOdd2, min: s.minOdd2 });
   const seriesLine = q.market === 'map' && sp
     ? `Série: ${p.pick} justa ${sp.fair.toFixed(2)}${sp.min ? ` · mín ${sp.min.toFixed(2)}` : ''}` : null;
+  const score = ps ? `série ${ps.score1}-${ps.score2}` : null;
   const marketLabel = q.market === 'map'
-    ? `Mapa ${q.period}${ps ? ` (série ${ps.score1}-${ps.score2})` : ''}` : 'Série';
+    ? `Mapa ${q.period}${score ? ` (${score})` : ''}`
+    : `Série (${[score, `mapa ${q.mapInPlay} em jogo`].filter(Boolean).join(', ')})`;
   await _sendLiveFairDm(sport, LF.formatAlert({ sport, team1: q.team1, team2: q.team2, league: q.league,
     marketLabel, pick: p.pick, minOdd: p.minOdd, fairOdd: p.fairOdd, fairP: p.fairP, pinAgeSec: q.pinAgeSec,
     deltaPp: move.deltaPp, tipId, seriesLine }));
@@ -2157,25 +2163,34 @@ async function runLiveFairCycle(sport) {
   for (const e of fresh) {
     const { matchupId } = e;
     const base = { matchupId, team1: e.team1, team2: e.team2, league: e.league };
-    const series = LF.quoteLegs(e.odds1, e.odds2, process.env, sport);
-    if (series) {
-      quotes.push({ ...base, pinFetchedAt: e.fetchedAt, pinAgeSec: (now - e.fetchedAt) / 1000,
-        market: 'series', period: null, ...series });
-    }
-    // Markets cache TTL is 10s → the 5 lookups share one fetch. Pinnacle team1 = home.
+    // Markets cache TTL is 10s → periods 0 (series) and 1..5 (maps) share one fetch. The series
+    // price comes from here, not from the 2-3min list cache, so a move is seen when it happens.
+    // Pinnacle team1 = home.
     const periods = [];
-    for (let p = 1; p <= 5; p++) {
+    for (let p = 0; p <= 5; p++) {
       periods.push(await pinnacle.getMatchupMoneylineByPeriod(matchupId, p).catch(() => null));
     }
-    const period = LF.pickCurrentMapPeriod(periods);
+    const fetchedAt = Date.now();
+    const period = LF.pickCurrentMapPeriod(periods.slice(1));
+    const prevPeriod = state.mapPeriod.get(matchupId);
+    state.mapPeriod.set(matchupId, period);
+    const seriesLine = periods[0];
+    const series = seriesLine ? LF.quoteLegs(seriesLine.oddsHome, seriesLine.oddsAway, process.env, sport) : null;
+    if (series) {
+      quotes.push({ ...base, pinFetchedAt: fetchedAt, pinAgeSec: 0, market: 'series', period: null,
+        mapInPlay: period, alertable: LF.seriesAlertAllowed(prevPeriod, period), ...series });
+    }
     const line = period ? periods.find(r => r && r.period === period) : null;
     const map = line ? LF.quoteLegs(line.oddsHome, line.oddsAway, process.env, sport) : null;
-    // Map line was just fetched (markets cache ≤10s), not at the series cache's time.
-    if (map) quotes.push({ ...base, pinFetchedAt: Date.now(), pinAgeSec: 0, market: 'map', period, ...map });
+    if (map) {
+      quotes.push({ ...base, pinFetchedAt: fetchedAt, pinAgeSec: 0, market: 'map', period, alertable: true, ...map });
+    }
   }
+  for (const id of state.mapPeriod.keys()) if (!liveMatchupIds.has(id)) state.mapPeriod.delete(id);
   state.quotes = quotes;
   for (const q of quotes) {
     const key = `${q.matchupId}|${q.market === 'map' ? `map${q.period}` : 'series'}`;
+    if (!q.alertable) { state.tracker.rebase(key, q.matchupId, q.fairP1); continue; }
     const move = state.tracker.observe(key, q.matchupId, q.fairP1,
       side => (side === 1 ? q.minOdd1 : q.minOdd2) != null);
     if (!move) continue;
