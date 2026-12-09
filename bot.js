@@ -11702,6 +11702,7 @@ async function autoAnalyzeMatch(token, match) {
       }
     } catch(e) { reportBug('LOL-MODEL', e, { team1: match.team1, team2: match.team2 }); }
 
+    if (!isLiveLoL && _prematchMlOff('lol')) return _returnNull('prematch_ml_off');
     if (mlPrefilterOn && !mlResult.pass) {
       log('INFO', 'AUTO', `Pré-filtro ML: edge insuficiente (${mlResult.score.toFixed(1)}pp) para ${match.team1} vs ${match.team2}. Pulando IA.`);
       logRejection('lol', `${match.team1} vs ${match.team2}`, 'ml_prefilter_edge', { edge: +mlResult.score.toFixed(2) });
@@ -17823,6 +17824,8 @@ async function _pollDotaInner(runOnce = false) {
         } catch (e) { reportBug('DOTA-MARKETS', e); }
       }
 
+      if (!isLive && _prematchMlOff('dota2')) continue;
+
       // ── Dados para o prompt ──
       const r1 = 1 / parseFloat(o.t1), r2 = 1 / parseFloat(o.t2);
       const overround = r1 + r2;
@@ -18569,9 +18572,17 @@ async function analyzeDotaMapTip(match, token) {
 }
 
 // ── MMA Auto-analysis loop ──
+// Pre-match ML is rejected by /record-tip (lib/constants prematchMlBlocked): skip its analysis
+// (model, AI, news) at the origin. Placed after each sport's MT scan, which keeps running.
+function _prematchMlOff(sport) {
+  return require('./lib/constants').prematchMlBlocked(sport, { market_type: 'ML' });
+}
+
 async function pollMma(runOnce = false) {
   const mmaConfig = SPORTS['mma'];
   if (!mmaConfig?.enabled || !mmaConfig?.token) return;
+  // MMA only has pre-match ML tips (no MT, no live).
+  if (_prematchMlOff('mma')) { log('INFO', 'AUTO-MMA', 'ML pré-jogo desligado — poll MMA não iniciado'); return; }
   const token = resolveTipsToken('mma');
 
   // Re-analisa a cada MMA_INTERVAL_H (default 6h — antes 12h era muito restritivo,
@@ -20494,6 +20505,7 @@ async function pollTennis(runOnce = false) {
           }
         }
 
+        if (!isLiveTennis && _prematchMlOff('tennis')) continue;
         if (!mlResultTennis.pass) {
           log('INFO', 'AUTO-TENNIS', `Pré-filtro ML: edge insuficiente (${mlResultTennis.score.toFixed(1)}pp) para ${match.team1} vs ${match.team2}. Pulando IA.`);
           logRejection('tennis', `${match.team1} vs ${match.team2}`, 'ml_prefilter_edge', { edge: +mlResultTennis.score.toFixed(2) });
@@ -22664,7 +22676,7 @@ Máximo 200 palavras.`;
           matchId: recordMatchId, eventName: match.league,
           p1: match.team1, p2: match.team2, tipParticipant: tipTeam,
           odds: String(tipOdd), ev: String(tipEV), stake: tipStakeAdjFb,
-          confidence: tipConf, isLive: false, market_type: _recordMarketType,
+          confidence: tipConf, isLive: isFbLive, market_type: _recordMarketType,
           isShadow: _fbMlPromoteFilter === true ? 0
                   : _fbMlPromoteFilter === false ? 1
                   : (fbConfig?.shadowMode ? 1 : 0),
@@ -22847,6 +22859,7 @@ async function pollTableTennis(runOnce = false) {
           continue;
         }
         const isTTLive = match.status === 'live';
+        if (!isTTLive && _prematchMlOff('tabletennis')) continue; // TT has no MT
         if (!isOddsFresh(match.odds, isTTLive, 'tabletennis')) {
           log('INFO', 'AUTO-TT', `Odds stale (${oddsAgeStr(match.odds)}): ${match.team1} vs ${match.team2} — pulando`);
           continue;
@@ -23571,6 +23584,8 @@ async function pollCs(runOnce = false) {
             }
           } catch (e) { reportBug('CS-ROUNDS', e); }
         }
+
+        if (!isLiveCs && _prematchMlOff('cs')) continue;
 
         let direction = useElo
           ? (elo.direction === 'p1' ? 't1' : elo.direction === 'p2' ? 't2' : null)
@@ -24589,6 +24604,8 @@ async function pollValorant(runOnce = false) {
           } catch (e) { reportBug('VAL-ROUNDS', e); }
         }
 
+        if (!isLiveVal && _prematchMlOff('valorant')) continue;
+
         let direction = elo.direction === 'p1' ? 't1' : elo.direction === 'p2' ? 't2' : null;
         const mlScore = elo.score;
         const factorCount = elo.factorCount;
@@ -25158,6 +25175,7 @@ async function runAutoDarts() {
             } catch (e) { log('WARN', 'DARTS-MT-SCAN', `${match.team1} vs ${match.team2}: ${e.message}`); }
           }
 
+          if (!isLiveDarts && _prematchMlOff('darts')) { analyzedDarts.set(key, { ts: now, tipSent: false }); continue; }
           if (!ml.pass) {
             analyzedDarts.set(key, { ts: now, tipSent: false });
             log('INFO', 'AUTO-DARTS', `Sem edge: ${match.team1} vs ${match.team2} | edge=${ml.score}pp factors=${ml.factorCount}`);
@@ -25479,6 +25497,7 @@ async function runAutoSnooker() {
             } catch (e) { log('WARN', 'SNOOKER-MT-SCAN', `${match.team1} vs ${match.team2}: ${e.message}`); }
           }
 
+          if (!isLiveSnooker && _prematchMlOff('snooker')) { analyzedSnooker.set(key, { ts: now, tipSent: false }); continue; }
           if (!ml.pass) {
             analyzedSnooker.set(key, { ts: now, tipSent: false });
             log('INFO', 'AUTO-SNOOKER', `Sem edge: ${match.team1} vs ${match.team2} | edge=${ml.score}pp factors=${ml.factorCount}`);
@@ -25885,6 +25904,8 @@ async function runAutoBasket() {
           }
         }
       } catch (e) { log('WARN', 'BASKET-MT-SCAN', `${match.team1} vs ${match.team2}: ${e.message}`); }
+
+      if (!isLiveBasket && _prematchMlOff('basket')) continue;
 
       // Elo prediction via server (acessa basket_elo table)
       const elo = await serverGet(`/basket-elo?home=${encodeURIComponent(match.team1)}&away=${encodeURIComponent(match.team2)}`)
