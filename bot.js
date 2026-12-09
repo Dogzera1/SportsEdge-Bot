@@ -15773,9 +15773,29 @@ function rankingToEnrich(rankStr1, rankStr2, surface = 'dura') {
   };
 }
 
+// Pinnacle live de-vigged line + minimum odd worth taking at a BR book (server /lol-live-fair).
+async function _lolLiveFairSection() {
+  const r = await serverGet('/lol-live-fair').catch(e => {
+    log('WARN', 'LOL-LIVE-FAIR', `/lol-live-fair: ${e.message}`);
+    return null;
+  });
+  const quotes = Array.isArray(r?.quotes) ? r.quotes : [];
+  if (!quotes.length) return '';
+  const side = (name, fair, min) => (min ? `${name}: justa ${fair.toFixed(2)} · mín *${min.toFixed(2)}*` : null);
+  let s = `🎯 *PINNACLE AO VIVO — odd mínima*\n_Aposte na casa BR só se pagar ≥ mín_\n\n`;
+  for (const q of quotes) {
+    const sides = [side(q.team1, q.fairOdd1, q.minOdd1), side(q.team2, q.fairOdd2, q.minOdd2)].filter(Boolean);
+    if (!sides.length) continue;
+    s += `*${q.team1} vs ${q.team2}* · ${q.market === 'map' ? `Mapa ${q.period}` : 'Série'}\n`;
+    s += sides.map(x => `  ${x}`).join('\n') + `\n  _Pinnacle há ${q.pinAgeSec}s_\n\n`;
+  }
+  return s + '━━━━━━━━━━━━━━━━\n';
+}
+
 async function handleFairOdds(token, chatId, sport) {
   try {
     await send(token, chatId, '⏳ _Calculando fair odds do modelo..._');
+    const liveFair = (sport === 'esports' || sport === 'lol') ? await _lolLiveFairSection() : '';
 
     const endpoint = sport === 'mma' ? '/mma-matches'
       : sport === 'tennis' ? '/tennis-matches'
@@ -15793,14 +15813,14 @@ async function handleFairOdds(token, chatId, sport) {
 
     if (!withOdds.length) {
       await send(token, chatId,
-        `❌ *Nenhuma partida de ${sport} com odds disponíveis.*\n\n_Tente novamente mais tarde._`,
+        liveFair || `❌ *Nenhuma partida de ${sport} com odds disponíveis.*\n\n_Tente novamente mais tarde._`,
         getMenu(sport));
       return;
     }
 
     const titleMap = { mma: 'MMA', tennis: 'TÊNIS', football: 'FUTEBOL', darts: 'DARTS', snooker: 'SNOOKER', tabletennis: 'TÊNIS DE MESA' };
     const title = `⚖️ *FAIR ODDS — ${titleMap[sport] || 'AO VIVO'}*`;
-    let txt = `${title}\n━━━━━━━━━━━━━━━━\n`;
+    let txt = `${liveFair}${title}\n━━━━━━━━━━━━━━━━\n`;
     txt += `_Fair odd = estimativa do modelo (forma + H2H + mercado como prior)_\n\n`;
 
     const slice = withOdds.slice(0, 10);
