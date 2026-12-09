@@ -9766,10 +9766,7 @@ setInterval(load, 10000);
   if (p === '/ps-result') {
     if (!_matchResultRateLimit(req, res, p)) return;
     // Signal tips (lol-live-fair / soft-vs-sharp) carry "::<tag>::<n>" — the result belongs to the base id.
-    const rawId = require('./lib/match-id-resolver').stripSignalSuffix(parsed.query.matchId);
-    const mapMatch = rawId.match(/_MAP(\d+)$/);
-    const mapN = mapMatch ? parseInt(mapMatch[1], 10) : null;
-    const baseId = rawId.replace(/_MAP\d+$/, '');
+    const { rawId, mapN, baseId } = require('./lib/match-id-resolver').parsePandaResultId(parsed.query.matchId);
     // 2026-05-26 (audit P0-2 settle_dispatch): resolveAlias para tips agg_* (BR aggregator).
     // Pass-through pra non-agg IDs.
     const baseCanonical = baseId
@@ -9832,10 +9829,7 @@ setInterval(load, 10000);
   // Suporta sufixo _MAP{N} — resolve winner do mapa específico (em vez da série)
   if (p === '/dota-result') {
     if (!_matchResultRateLimit(req, res, p)) return;
-    const rawId = parsed.query.matchId || '';
-    const mapMatch = rawId.match(/_MAP(\d+)$/);
-    const mapN = mapMatch ? parseInt(mapMatch[1], 10) : null;
-    const baseId = rawId.replace(/_MAP\d+$/, '');
+    const { rawId, mapN, baseId } = require('./lib/match-id-resolver').parsePandaResultId(parsed.query.matchId);
     // 2026-05-26 (audit P0-2 settle_dispatch): resolveAlias para tips agg_* (BR aggregator).
     const baseCanonical = baseId
       ? (() => { try { return require('./lib/match-id-resolver').resolveAlias(db, String(baseId), 'dota2'); } catch (_) { return String(baseId); } })()
@@ -15377,41 +15371,30 @@ setInterval(load, 60000);
     if (!chatId) { sendJson(res, { ok: false, error: 'chat_id obrigatório' }, 400); return; }
     const token = (process.env.TIPS_UNIFIED_TOKEN || process.env.TELEGRAM_TOKEN_ESPORTS || '').trim();
     if (!token) { sendJson(res, { ok: false, error: 'no token configured (TIPS_UNIFIED_TOKEN/TELEGRAM_TOKEN_ESPORTS)' }, 500); return; }
-    const https = require('https');
     // Build photo URL se photo param dado (pode ser nome de arquivo ou URL completa)
     const baseUrl = (process.env.PUBLIC_BASE_URL || 'https://sportsedge-bot-production.up.railway.app').replace(/\/+$/, '');
     const photoUrl = photo ? (photo.startsWith('http') ? photo : `${baseUrl}/img/${photo}`) : null;
     const useSendPhoto = !!photoUrl;
-    const body = JSON.stringify(useSendPhoto
+    const body = useSendPhoto
       ? { chat_id: chatId, photo: photoUrl, caption: text, parse_mode: 'Markdown' }
-      : { chat_id: chatId, text }
-    );
-    const tgReq = https.request({
-      hostname: 'api.telegram.org', port: 443,
-      path: `/bot${token}/${useSendPhoto ? 'sendPhoto' : 'sendMessage'}`,
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
-      timeout: 10000,
-    }, (tgRes) => {
-      let bodyResp = '';
-      tgRes.on('data', c => bodyResp += c);
-      tgRes.on('end', () => {
-        let parsed = {};
-        try { parsed = JSON.parse(bodyResp); } catch (_) {}
-        sendJson(res, {
-          ok: !!parsed.ok,
-          tg_status: tgRes.statusCode,
-          tg_response: parsed,
-          chat_id: chatId,
-          token_prefix: token.substring(0, 10) + '...',
-          token_source: process.env.TIPS_UNIFIED_TOKEN ? 'TIPS_UNIFIED_TOKEN' : 'TELEGRAM_TOKEN_ESPORTS',
-        });
+      : { chat_id: chatId, text };
+    try {
+      const { httpsPost } = require('./lib/utils');
+      const tg = await httpsPost(`https://api.telegram.org/bot${token}/${useSendPhoto ? 'sendPhoto' : 'sendMessage'}`,
+        body, {}, 10000);
+      const tgResponse = safeParse(tg.body, {});
+      sendJson(res, {
+        ok: !!tgResponse.ok,
+        tg_status: tg.status,
+        tg_response: tgResponse,
+        chat_id: chatId,
+        token_prefix: token.substring(0, 10) + '...',
+        token_source: process.env.TIPS_UNIFIED_TOKEN ? 'TIPS_UNIFIED_TOKEN' : 'TELEGRAM_TOKEN_ESPORTS',
       });
-    });
-    tgReq.on('error', (e) => sendJson(res, { ok: false, error: 'telegram_request_failed: ' + e.message }, 502));
-    tgReq.on('timeout', () => { tgReq.destroy(); sendJson(res, { ok: false, error: 'timeout' }, 504); });
-    tgReq.write(body);
-    tgReq.end();
+    } catch (e) {
+      if (e.code === 'ETIMEDOUT') sendJson(res, { ok: false, error: 'timeout' }, 504);
+      else sendJson(res, { ok: false, error: 'telegram_request_failed: ' + e.message }, 502);
+    }
     return;
   }
 
