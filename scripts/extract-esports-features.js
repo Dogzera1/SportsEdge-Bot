@@ -342,8 +342,8 @@ function norm(s) { return String(s || '').toLowerCase().trim(); }
 
 // ── Elo state ──
 const ELO_INIT = 1500;
-// Same K as the runtime feature Elo (lib/esports-runtime-features) — must match.
-const { FEATURE_ELO_K } = require('../lib/esports-runtime-features');
+// Same K and league tier as the runtime features (lib/esports-runtime-features) — must match.
+const { FEATURE_ELO_K, leagueTier } = require('../lib/esports-runtime-features');
 const { eloExpected, kFactor: _eloKFactor } = require('../lib/elo-rating');
 const kFactor = (games) => _eloKFactor(games, FEATURE_ELO_K.kBase, FEATURE_ELO_K.kMin, FEATURE_ELO_K.kScale);
 
@@ -380,15 +380,6 @@ function parseBestOf(fs) {
   const m = String(fs || '').match(/Bo(\d)/i);
   if (!m) return 1;
   return parseInt(m[1], 10) || 1;
-}
-
-// League tier (rule-of-thumb)
-function leagueTier(league) {
-  const l = String(league || '').toLowerCase();
-  if (/lck|lpl|lec|lcs|worlds|msi/.test(l)) return 3; // tier 1
-  if (/lla|cblol|vcs|pcs|ljl/.test(l)) return 2;
-  if (/masters|academy|emea|lpl2|pro league|one|major|dpc|ti|riyadh|epl|esl pro/i.test(l)) return 2;
-  return 1;
 }
 
 const DAY_MS = 86400000;
