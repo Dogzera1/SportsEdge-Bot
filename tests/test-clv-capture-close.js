@@ -1,0 +1,84 @@
+'use strict';
+// Closing-odds capture (lib/clv-capture): the close must be a pre-start price of the same
+// side/line the tip took — never an in-play odd, never the opposite side.
+const assert = require('assert');
+
+module.exports = function (t) {
+  const C = require('../lib/clv-capture');
+  const H = (line, oddsHome, oddsAway) => ({ line, oddsHome, oddsAway });
+
+  t.test('marketOddForTip: esports team2 handicap reads the away price of the home-line row', () => {
+    const odd = C.marketOddForTip({ sport: 'cs', market: 'handicap', side: 'team2', line: 1.5 },
+      { handicaps: [H(-1.5, 2.10, 1.75)] });
+    assert.strictEqual(odd, 1.75);
+  });
+
+  t.test('marketOddForTip: esports handicap honours swap (Pinnacle home = our team2)', () => {
+    const odd = C.marketOddForTip({ sport: 'cs', market: 'handicap', side: 'team1', line: -1.5 },
+      { swap: true, handicaps: [H(1.5, 1.60, 2.30)] });
+    assert.strictEqual(odd, 2.30);
+  });
+
+  t.test('marketOddForTip: football handicap line is home-perspective for both sides', () => {
+    const odd = C.marketOddForTip({ sport: 'football', market: 'handicap', side: 'away', line: 1.5 },
+      { handicaps: [H(1.5, 1.60, 2.20)] });
+    assert.strictEqual(odd, 2.20);
+  });
+
+  t.test('marketOddForTip: tennis away games handicap keeps Pinnacle orientation', () => {
+    const odd = C.marketOddForTip({ sport: 'tennis', market: 'handicapGames', side: 'away', line: 3.5 },
+      { handicaps: [H(-3.5, 1.90, 1.95)] });
+    assert.strictEqual(odd, 1.95);
+  });
+
+  t.test('marketOddForTip: football 1H totals and Dota per-map kills read the totals row', () => {
+    const totals = [{ line: 1.5, oddsOver: 2.4, oddsUnder: 1.55 }, { line: 57.5, oddsOver: 1.9, oddsUnder: 1.92 }];
+    assert.strictEqual(C.marketOddForTip({ sport: 'football', market: '1h_totals', side: 'under', line: 1.5 }, { totals }), 1.55);
+    assert.strictEqual(C.marketOddForTip({ sport: 'dota2', market: 'totalKills', side: 'under', line: 57.5 }, { totals }), 1.92);
+  });
+
+  t.test('marketsQuery: 1H football asks period 1, Dota kills ask the map period', () => {
+    assert.deepStrictEqual(C.marketsQuery({ sport: 'football', market: '1h_totals' }), { game: 'football', period: 1 });
+    assert.deepStrictEqual(C.marketsQuery({ sport: 'dota2', market: 'totalKills', meta_json: '{"mapNumber":2}' }),
+      { game: 'dota2', period: 2 });
+    assert.deepStrictEqual(C.marketsQuery({ sport: 'football', market: 'handicap' }), { game: 'football', period: 0 });
+  });
+
+  t.test('clvRegime: no re-capture once the match has started (in-play odds are not a close)', () => {
+    assert.strictEqual(C.clvRegime(-10 * 60 * 1000, false), 'out');
+    assert.strictEqual(C.clvRegime(30 * 60 * 1000, false), 'near');
+    assert.strictEqual(C.clvRegime(5 * 3600 * 1000, false), 'far');
+  });
+
+  const mkDb = () => {
+    const db = require('better-sqlite3')(':memory:');
+    db.exec(`CREATE TABLE market_tips_shadow (id INTEGER PRIMARY KEY, sport TEXT, team1 TEXT, team2 TEXT, league TEXT,
+      market TEXT, line REAL, side TEXT, odd REAL, created_at TEXT, match_start_at TEXT, meta_json TEXT, result TEXT,
+      close_odd REAL, clv_pct REAL, close_captured_at TEXT, clv_history TEXT)`);
+    return db;
+  };
+  const ins = (db, o) => db.prepare(`INSERT INTO market_tips_shadow (sport, team1, team2, market, line, side, odd,
+    created_at, match_start_at) VALUES (?,?,?,?,?,?,?,?,?)`)
+    .run(o.sport, 'A', 'B', o.market, o.line, o.side, o.odd, o.created_at, o.match_start_at).lastInsertRowid;
+  const iso = (ms) => new Date(Date.now() + ms).toISOString();
+  const sql = (ms) => iso(ms).replace('T', ' ').slice(0, 19);
+
+  t.test('captureMarketTipsClv: football MT days ahead is captured from Pinnacle /odds-markets', async () => {
+    const db = mkDb();
+    const id = ins(db, { sport: 'football', market: 'handicap', line: 1.5, side: 'away', odd: 2.0,
+      created_at: sql(-3 * 86400e3), match_start_at: iso(3600e3) });
+    const urls = [];
+    await C.captureMarketTipsClv(db, async (u) => { urls.push(u); return { handicaps: [H(1.5, 1.7, 1.9)] }; });
+    assert.ok(urls[0].startsWith('/odds-markets') && urls[0].includes('game=football'), urls[0]);
+    assert.strictEqual(db.prepare('SELECT close_odd FROM market_tips_shadow WHERE id=?').get(id).close_odd, 1.9);
+  });
+
+  t.test('captureMarketTipsClv: a started match is never captured', async () => {
+    const db = mkDb();
+    ins(db, { sport: 'dota2', market: 'totalKills', line: 57.5, side: 'under', odd: 1.87,
+      created_at: sql(-3600e3), match_start_at: iso(-10 * 60e3) });
+    let called = 0;
+    await C.captureMarketTipsClv(db, async () => { called++; return { totals: [{ line: 57.5, oddsOver: 3, oddsUnder: 1.3 }] }; });
+    assert.strictEqual(called, 0);
+  });
+};

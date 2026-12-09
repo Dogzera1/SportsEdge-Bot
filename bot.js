@@ -31471,26 +31471,13 @@ async function checkCLV(caches = {}) {
       const currentSportMatches = caches[sport] || await serverGet(`/${sport}-matches`).catch(() => []);
       
       for (const tip of unsettled) {
-        // Janela CLV — refatorada 2026-04-24 pra cobrir tips emitidas 5h+ antes do start
-        // (MMA/Football/Tennis/LoL long-prematch). Gap anterior: 68% settled sem clv_odds.
-        //
-        // 3 regimes:
-        //   near-match (timeToMatch ∈ [-60min, +3h]): sempre re-captura (última fica como close)
-        //   far-future (timeToMatch ∈ [+3h, +7d]): captura 1x (proxy de open; se já tem, skip)
-        //   live/sem match_time: mantém comportamento antigo (captura 1x se clv_odds NULL)
+        // Regimes (near / far / out / live / unknown): see clvRegime in lib/clv-capture.
         const tipKey = norm(tip.participant1 || '') + '_' + norm(tip.participant2 || '');
         const strippedMid = tip.match_id ? stripTheOddsMatchId(tip.match_id) : '';
         const matchStart = (strippedMid && matchTimeMap[strippedMid]) || matchTimeMap[tipKey] || 0;
         const timeToMatch = matchStart > 0 ? matchStart - now : null;
         const isLiveTip = tip.is_live === 1 || tip.is_live === '1';
-        const FAR_FUTURE_MAX_MS = 7 * 24 * 60 * 60 * 1000; // 7d cobre MMA fight cards
-
-        let regime;
-        if (isLiveTip) regime = 'live';
-        else if (timeToMatch === null) regime = 'unknown';
-        else if (timeToMatch >= -60 * 60 * 1000 && timeToMatch <= 3 * 60 * 60 * 1000) regime = 'near';
-        else if (timeToMatch > 3 * 60 * 60 * 1000 && timeToMatch <= FAR_FUTURE_MAX_MS) regime = 'far';
-        else regime = 'out'; // muito passado ou muito distante
+        const regime = require('./lib/clv-capture').clvRegime(timeToMatch, isLiveTip);
 
         if (regime === 'out') {
           // Throttled log (1/h per tip). A missed close stays NULL: the former
