@@ -2034,7 +2034,7 @@ async function fetchEsportsOddsOneBatch(batch, batchIndex0, totalBatches) {
 // ── LoL live fair-odds alerts (docs/superpowers/specs/2026-12-09-lol-live-fair-odds-design.md) ──
 // Runs right after each Pinnacle LoL live refresh (no own cron). On a ≥5pp move of the de-vigged
 // line it DMs the admin the minimum odd worth taking at a BR book and records a SHADOW tip (P2).
-const _lolLiveFair = { tracker: null, seq: new Map(), quotes: [] };
+const _lolLiveFair = { tracker: null, quotes: [] };
 
 function _postLocalJson(pathAndQuery, body) {
   return new Promise((resolve, reject) => {
@@ -2087,8 +2087,9 @@ async function _sendLolLiveFairAlert(q, move, quotes) {
   const p = pickFor(move.side);
   if (p.minOdd == null) return; // outside [1.20, 5.00]: not a bettable recommendation
   const ps = await _findLivePsMatch(q.team1, q.team2);
-  const seq = (_lolLiveFair.seq.get(q.matchupId) || 0) + 1;
-  _lolLiveFair.seq.set(q.matchupId, seq);
+  // Epoch seconds, not a counter: a counter restarts at 1 after a reboot and collides with the
+  // still-active row (idx_tips_unique_active) → no tipId. One alert per key per cycle → unique.
+  const seq = Math.floor(Date.now() / 1000);
   const record = LF.buildAlertRecord({ psId: ps?.psId, market: q.market, period: q.period, side: move.side,
     team1: q.team1, team2: q.team2, league: q.league, minOdd: p.minOdd, fairP: p.fairP, seq });
   let tipId = null;
