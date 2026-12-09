@@ -16,6 +16,15 @@ module.exports = function runTests(t) {
     t.assert(ids(out) === 'ps_9', `got ${ids(out)}`);
   });
 
+  t.test('per-map settle rows (<id>_MAP<N>) are not matches: dropped, series row kept', () => {
+    const out = dedupMatchResults([
+      row('cs_ps_9', 'NAVI', 'FaZe', 'NAVI', '2026-12-09 10:00:00'),
+      row('cs_ps_9_MAP1', 'NAVI', 'FaZe', 'FaZe', '2026-12-09 09:20:00'),
+      row('ps_7_MAP2', 'T1', 'Gen.G', 'T1', '2026-12-09 09:00:00'),
+    ], 'cs2');
+    if (ids(out) !== 'cs_ps_9') throw new Error(ids(out));
+  });
+
   t.test('<game>_ps_<id> is the same row as ps_<id>', () => {
     const out = dedupMatchResults([
       row('ps_5', 'A', 'B', 'A', '2026-12-08 11:45:15'),

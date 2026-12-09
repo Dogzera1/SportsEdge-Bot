@@ -2153,7 +2153,7 @@ async function runLiveFairCycle(sport) {
   const now = Date.now();
   const quotes = [];
   const { liveMatchupIds, fresh } = LF.selectLiveEntries(await cfg.entries(), now, refreshMin);
-  state.tracker.retain(liveMatchupIds);
+  state.tracker.retain(liveMatchupIds, now);
   for (const e of fresh) {
     const { matchupId } = e;
     const base = { matchupId, team1: e.team1, team2: e.team2, league: e.league };

@@ -63,13 +63,26 @@ module.exports = function (t) {
     assert.strictEqual(alerts, L.MAX_ALERTS_PER_MATCH);
   });
 
-  t.test('tracker: retain() forgets matches no longer live (baseline restarts)', () => {
+  t.test('tracker: retain() forgets matches gone past the grace window (baseline restarts)', () => {
     const tr = L.createMoveTracker();
     tr.observe('m|series', 'm', 0.50);
     tr.observe('k|series', 'k', 0.50);
-    tr.retain(new Set(['k']));
+    tr.retain(new Set(['m', 'k']), 0);
+    tr.retain(new Set(['k']), 31 * 60000);
     assert.strictEqual(tr.observe('m|series', 'm', 0.70), null);
     assert.ok(tr.observe('k|series', 'k', 0.70));
+  });
+
+  t.test('tracker: a match missing briefly (feed error, suspended line) keeps its alert cap', () => {
+    const tr = L.createMoveTracker();
+    let p = 0.30;
+    tr.observe('m|series', 'm', p);
+    tr.retain(new Set(['m']), 0);
+    for (let i = 0; i < L.MAX_ALERTS_PER_MATCH; i++) assert.ok(tr.observe('m|series', 'm', (p += 0.06)));
+    tr.retain(new Set(), 2 * 60000);
+    tr.retain(new Set(['m']), 4 * 60000);
+    tr.observe('m|series', 'm', (p -= 0.20));
+    assert.strictEqual(tr.observe('m|series', 'm', (p += 0.10)), null);
   });
 
   t.test('selectLiveEntries: stale live entries are skipped but still count as live', () => {
