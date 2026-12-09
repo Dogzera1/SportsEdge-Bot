@@ -16212,7 +16212,7 @@ async function poll(token, sport) {
               const days = Math.max(1, Math.min(365, parseInt(arg, 10) || 7));
               try {
                 const placed = db.prepare(`
-                  SELECT t.id, t.sport, t.tip_participant, t.odds, t.result,
+                  SELECT t.id, t.sport, t.tip_participant, COALESCE(a.real_odds, t.odds) AS odds, t.result,
                          t.stake, t.profit_reais, t.stake_reais, t.clv_odds,
                          a.real_stake_units
                   FROM tips t

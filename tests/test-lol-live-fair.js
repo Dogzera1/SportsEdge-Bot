@@ -54,6 +54,37 @@ module.exports = function (t) {
     assert.strictEqual(L.MAX_ALERTS_PER_MATCH, 6);
   });
 
+  t.test('tracker: a move toward a side with no bettable min odd uses no alert slot', () => {
+    const tr = L.createMoveTracker();
+    tr.observe('m|series', 'm', 0.50);
+    for (let i = 0; i < 8; i++) assert.strictEqual(tr.observe('m|series', 'm', 0.90, () => false), null);
+    let alerts = 0;
+    for (let i = 0; i < 10; i++) if (tr.observe('m|series', 'm', i % 2 ? 0.50 : 0.60)) alerts++;
+    assert.strictEqual(alerts, L.MAX_ALERTS_PER_MATCH);
+  });
+
+  t.test('tracker: retain() forgets matches no longer live (baseline restarts)', () => {
+    const tr = L.createMoveTracker();
+    tr.observe('m|series', 'm', 0.50);
+    tr.observe('k|series', 'k', 0.50);
+    tr.retain(new Set(['k']));
+    assert.strictEqual(tr.observe('m|series', 'm', 0.70), null);
+    assert.ok(tr.observe('k|series', 'k', 0.70));
+  });
+
+  t.test('selectLiveEntries: stale live entries are skipped but still count as live', () => {
+    const now = Date.parse('2026-12-09T12:00:00Z');
+    const cache = {
+      a: { source: 'pinnacle', isLive: true, fixtureId: 'pin_1', _fetchedAt: now - 60000 },
+      b: { source: 'pinnacle', isLive: true, fixtureId: 'pin_2', _fetchedAt: now - 30 * 60000 },
+      c: { source: 'pinnacle', isLive: false, fixtureId: 'pin_3', _fetchedAt: now },
+      d: { source: 'oddspapi', isLive: true, fixtureId: 'x_4', _fetchedAt: now },
+    };
+    const r = L.selectLiveEntries(cache, now, 2);
+    assert.deepStrictEqual(r.fresh.map(x => x.matchupId), ['1']);
+    assert.deepStrictEqual([...r.liveMatchupIds].sort(), ['1', '2']);
+  });
+
   t.test('pickCurrentMapPeriod: lowest open period', () => {
     assert.strictEqual(L.pickCurrentMapPeriod([{ period: 1, status: 'closed' }, { period: 2, status: 'open' },
       { period: 3, status: 'open' }]), 2);

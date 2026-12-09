@@ -2054,15 +2054,20 @@ function _postLocalJson(pathAndQuery, body) {
 }
 
 // PandaScore live entry for the Pinnacle pair (either order) → ps id + series score oriented to team1.
+// Same name matcher /settle uses (LOL_ALIASES); weak substring hits are rejected like settle does.
 async function _findLivePsMatch(team1, team2) {
   const list = await getPandaScoreLolMatches().catch(() => []);
-  const a = norm(team1), b = norm(team2);
+  const same = (x, y) => {
+    const r = nameMatches(x, y, { aliases: LOL_ALIASES });
+    return r.match && r.method !== 'substring_weak';
+  };
   for (const m of Array.isArray(list) ? list : []) {
     if (m.status !== 'live' || !String(m.id).startsWith('ps_')) continue;
-    const x = norm(m.team1), y = norm(m.team2);
-    if (x === a && y === b) return { psId: String(m.id).slice(3), score1: m.score1, score2: m.score2 };
-    if (x === b && y === a) return { psId: String(m.id).slice(3), score1: m.score2, score2: m.score1 };
+    const psId = String(m.id).slice(3);
+    if (same(team1, m.team1) && same(team2, m.team2)) return { psId, score1: m.score1, score2: m.score2 };
+    if (same(team1, m.team2) && same(team2, m.team1)) return { psId, score1: m.score2, score2: m.score1 };
   }
+  log('WARN', 'LOL-LIVE-FAIR', `sem match PandaScore live p/ ${team1} vs ${team2} — alerta não gravado (sem #id)`);
   return null;
 }
 
@@ -2073,9 +2078,16 @@ async function _sendLolLiveFairDm(text) {
   if (!token || !ids.length) { log('WARN', 'LOL-LIVE-FAIR', 'TELEGRAM_TOKEN_ESPORTS/ADMIN_USER_IDS ausente'); return; }
   const url = `https://api.telegram.org/bot${token}/sendMessage`;
   for (const chatId of ids) {
-    const r = await httpsPost(url, { chat_id: chatId, text, parse_mode: 'Markdown' }, {}, 10000);
-    // Team names with "_" / "*" break Markdown → resend plain rather than lose the alert.
-    if (r.status !== 200) await httpsPost(url, { chat_id: chatId, text: text.replace(/[*`]/g, '') }, {}, 10000);
+    try {
+      let r = await httpsPost(url, { chat_id: chatId, text, parse_mode: 'Markdown' }, {}, 10000);
+      // 400 = Markdown parse error (team names with "_" / "*") → resend plain rather than lose the alert.
+      if (r.status === 400) r = await httpsPost(url, { chat_id: chatId, text: text.replace(/[*`]/g, '') }, {}, 10000);
+      if (r.status !== 200) {
+        log('WARN', 'LOL-LIVE-FAIR', `DM ${chatId} HTTP ${r.status}: ${String(r.body).slice(0, 120)}`);
+      }
+    } catch (e) {
+      log('WARN', 'LOL-LIVE-FAIR', `DM ${chatId}: ${e.message}`);
+    }
   }
 }
 
@@ -2085,7 +2097,6 @@ async function _sendLolLiveFairAlert(q, move, quotes) {
     ? { pick: q.team1, minOdd: q.minOdd1, fairP: q.fairP1, fairOdd: q.fairOdd1 }
     : { pick: q.team2, minOdd: q.minOdd2, fairP: q.fairP2, fairOdd: q.fairOdd2 });
   const p = pickFor(move.side);
-  if (p.minOdd == null) return; // outside [1.20, 5.00]: not a bettable recommendation
   const ps = await _findLivePsMatch(q.team1, q.team2);
   // Epoch seconds, not a counter: a counter restarts at 1 after a reboot and collides with the
   // still-active row (idx_tips_unique_active) → no tipId. One alert per key per cycle → unique.
@@ -2118,13 +2129,15 @@ async function runLolLiveFairCycle() {
   const refreshMin = Math.max(1, parseInt(process.env.PINNACLE_LOL_LIVE_REFRESH_MIN || '2', 10) || 2);
   const now = Date.now();
   const quotes = [];
-  for (const e of Object.values(oddsCache)) {
-    if (e?.source !== 'pinnacle' || !e.isLive || !LF.isFresh(e._fetchedAt, now, refreshMin)) continue;
-    const matchupId = String(e.fixtureId || '').replace(/^pin_/, '');
-    const base = { matchupId, team1: e.t1Name, team2: e.t2Name, league: e.league,
-      pinFetchedAt: e._fetchedAt, pinAgeSec: (now - e._fetchedAt) / 1000 };
+  const { liveMatchupIds, fresh } = LF.selectLiveEntries(oddsCache, now, refreshMin);
+  _lolLiveFair.tracker.retain(liveMatchupIds);
+  for (const { matchupId, entry: e } of fresh) {
+    const base = { matchupId, team1: e.t1Name, team2: e.t2Name, league: e.league };
     const series = LF.quoteLegs(e.t1, e.t2);
-    if (series) quotes.push({ ...base, market: 'series', period: null, ...series });
+    if (series) {
+      quotes.push({ ...base, pinFetchedAt: e._fetchedAt, pinAgeSec: (now - e._fetchedAt) / 1000,
+        market: 'series', period: null, ...series });
+    }
     // Markets cache TTL is 10s → the 5 lookups share one fetch. Pinnacle team1 = home.
     const periods = [];
     for (let p = 1; p <= 5; p++) {
@@ -2133,12 +2146,14 @@ async function runLolLiveFairCycle() {
     const period = LF.pickCurrentMapPeriod(periods);
     const line = period ? periods.find(r => r && r.period === period) : null;
     const map = line ? LF.quoteLegs(line.oddsHome, line.oddsAway) : null;
-    if (map) quotes.push({ ...base, market: 'map', period, ...map });
+    // Map line was just fetched (markets cache ≤10s), not at the series cache's time.
+    if (map) quotes.push({ ...base, pinFetchedAt: Date.now(), pinAgeSec: 0, market: 'map', period, ...map });
   }
   _lolLiveFair.quotes = quotes;
   for (const q of quotes) {
     const key = `${q.matchupId}|${q.market === 'map' ? `map${q.period}` : 'series'}`;
-    const move = _lolLiveFair.tracker.observe(key, q.matchupId, q.fairP1);
+    const move = _lolLiveFair.tracker.observe(key, q.matchupId, q.fairP1,
+      side => (side === 1 ? q.minOdd1 : q.minOdd2) != null);
     if (!move) continue;
     await _sendLolLiveFairAlert(q, move, quotes)
       .catch(err => log('WARN', 'LOL-LIVE-FAIR', `alert ${q.team1} vs ${q.team2}: ${err.message}`));
@@ -21563,7 +21578,7 @@ load();
       const days = Math.max(1, Math.min(365, parseInt(parsed.query.days || '30', 10) || 30));
       // Tips placed: JOIN com tip_user_action
       const placed = db.prepare(`
-        SELECT t.id, t.sport, t.tip_participant, t.odds, t.result,
+        SELECT t.id, t.sport, t.tip_participant, COALESCE(a.real_odds, t.odds) AS odds, t.result,
                t.stake, t.profit_reais, t.stake_reais, t.sent_at,
                a.real_stake_units, a.ts AS confirmed_at
         FROM tips t

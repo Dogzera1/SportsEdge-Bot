@@ -22,7 +22,10 @@ function _setupDb() {
       stake_reais REAL DEFAULT 0,
       is_shadow INTEGER DEFAULT 0,
       archived INTEGER DEFAULT 0,
-      sent_at TEXT
+      sent_at TEXT,
+      market_type TEXT,
+      event_name TEXT,
+      model_label TEXT
     );
     CREATE TABLE market_tips_shadow (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -104,6 +107,21 @@ module.exports = function runTests(t) {
     t.assert(lol.gap_pp < -5, `gap=${lol.gap_pp} deveria ser ≤-5`);
     t.assert(r.alerts.length === 1, `r.alerts.length=${r.alerts.length}, esperava 1`);
     t.assert(r.alerts[0].sport === 'lol', `alert sport=${r.alerts[0].sport}`);
+    db.close();
+  });
+
+  t.test('signal tips (lol-live-fair, ROI +margin) não mascaram degradação do shadow', () => {
+    const db = _setupDb();
+    _insertShadowMt(db, 'lol', 50, 7, 0.40, 1);
+    _insertShadowMt(db, 'lol', 50, 21, 0.65, 1);
+    _insertRealTips(db, 'lol', 30, 7, 0.55);
+    _insertRealTips(db, 'lol', 30, 21, 0.55);
+    // Recent signal rows priced off Pinnacle: 60 shadow ML wins @1.85 would lift recent shadow ROI.
+    const ins = db.prepare(`INSERT INTO tips (sport, is_shadow, archived, result, stake, odds, market_type,
+      model_label, sent_at) VALUES ('lol', 1, 0, 'win', '1u', 1.85, 'ML', 'lol-live-fair', datetime('now','-7 days'))`);
+    for (let i = 0; i < 60; i++) ins.run();
+    const lol = runShadowVsRealDriftCheck(db).breakdown.find(b => b.sport === 'lol');
+    t.assert(lol && lol.alert, `alert deveria seguir true, foi ${lol?.alert} (delta_shadow=${lol?.delta_shadow})`);
     db.close();
   });
 
