@@ -7818,8 +7818,8 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (p === '/sx-status') {
-    const t1q = q.get('t1') || '';
-    const t2q = q.get('t2') || '';
+    const t1q = parsed.query.t1 || '';
+    const t2q = parsed.query.t2 || '';
     const result = { enabled: SXBET_ENABLED, base: SXBET_BASE_URL };
     if (!SXBET_ENABLED) { sendJson(res, result); return; }
     const sports = await sxGetSports().catch(() => null);
