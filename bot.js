@@ -28463,7 +28463,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
 
       const { settleShadowTips } = require('./lib/market-tips-shadow');
       const r = settleShadowTips(db);
-      if (r.settled > 0 || r.skipped > 0) log('INFO', 'MT-SHADOW', `Settled ${r.settled} market tips (skipped ${r.skipped})`);
+      // skippedNoCandidate is mostly matches not played yet (MT is scanned days ahead), not a stuck settle.
+      if (r.settled > 0 || r.skipped > 0) log('INFO', 'MT-SHADOW', `Settled ${r.settled} market tips (skipped ${r.skipped}:` +
+        ` ${r.skippedNoCandidate} sem resultado ainda, ${r.skippedUnhandled} mercado sem settle, ${r.skippedCooldown} cooldown)`);
     } catch (e) { reportBug('MT-SHADOW', e); }
   };
   // Settle interval reduzido 30→10min pra acelerar acumulação de settled rows
