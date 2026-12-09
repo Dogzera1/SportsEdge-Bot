@@ -2035,6 +2035,13 @@ async function fetchEsportsOddsOneBatch(batch, batchIndex0, totalBatches) {
 // 2026-12-09-cs-live-fair-odds-design.md) ──
 // Runs right after each Pinnacle live refresh (no own cron). On a ≥5pp move of the de-vigged line it
 // DMs the admin the minimum odd worth taking at a BR book and records a SHADOW tip (P2).
+// CS2 Pinnacle ↔ PandaScore team aliases (nameMatches format: canonical → variants). Shared by
+// /cs-matches pairing and the CS live-fair PandaScore lookup.
+const CS_ALIASES = {
+  betboomteam: ['bbteam', 'bb'],
+  g2: ['g2a'],
+};
+
 // Getters, not values: LOL_ALIASES is declared further down this file (TDZ at module load).
 const _LIVE_FAIR_SPORTS = {
   lol: {
@@ -2044,7 +2051,7 @@ const _LIVE_FAIR_SPORTS = {
   },
   cs: {
     enabledEnv: 'CS_LIVE_FAIR_ENABLED', tokenEnv: 'TELEGRAM_TOKEN_CS', tag: 'CS-LIVE-FAIR', psPrefix: 'cs_ps_',
-    psMatches: () => getPandaScoreCsMatches(), aliases: () => ({}),
+    psMatches: () => getPandaScoreCsMatches(), aliases: () => CS_ALIASES,
     entries: async () => require('./lib/lol-live-fair').csEntriesFromPinnacle(await getPinnacleCsMatches()),
   },
 };
@@ -8234,15 +8241,9 @@ const server = http.createServer(async (req, res) => {
         getPandaScoreCsMatches().catch(() => []),
       ]);
 
-      const _CS_TEAM_ALIASES = {
-        'bbteam': 'betboomteam',
-        'bb': 'betboomteam',
-        'mouznxt': 'mouznxt',
-        'g2a': 'g2',
-      };
       const normTeam = s => {
         const base = String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
-        return _CS_TEAM_ALIASES[base] || base;
+        return Object.keys(CS_ALIASES).find(k => CS_ALIASES[k].includes(base)) || base;
       };
       // Match cruzado: aceita inclusão OU igualdade pós-alias.
       const teamsMatch = (a1, a2, b1, b2) =>
@@ -9823,17 +9824,8 @@ setInterval(load, 10000);
 
       // Per-map settlement: lookup game N em m.games, retorna winner do MAPA
       if (mapN) {
-        const games = Array.isArray(m.games) ? m.games : [];
-        const game = games.find(g => g.position === mapN || g.number === mapN);
-        if (!game) { sendJson(res, { matchId: rawId, resolved: false, reason: 'map_not_found', map: mapN }); return; }
-        if (game.status !== 'finished' || !game.winner) {
-          sendJson(res, { matchId: rawId, resolved: false, reason: 'map_in_progress', map: mapN, status: game.status });
-          return;
-        }
-        let mapWinner = null;
-        if (game.winner.id === t1Obj?.id) mapWinner = t1Obj.name;
-        else if (game.winner.id === t2Obj?.id) mapWinner = t2Obj.name;
-        if (mapWinner) {
+        const { state, winner: mapWinner, game } = require('./lib/match-id-resolver').pandaMapWinner(m, mapN);
+        if (state === 'finished') {
           // Per-map row mantém placar do MAPA (não da série). Mirror /dota-result.
           const mapScore = (game.score_kills_blue != null && game.score_kills_red != null)
             ? `${game.score_kills_blue}-${game.score_kills_red}`
@@ -9842,7 +9834,7 @@ setInterval(load, 10000);
           try { stmts.insertMatchResultSource.run(rawId, 'lol', 'pandascore', t1Obj?.name || '', t2Obj?.name || '', mapWinner, mapScore); } catch (_) {}
           sendJson(res, { matchId: rawId, winner: mapWinner, resolved: true, map: mapN, score: mapScore });
         } else {
-          sendJson(res, { matchId: rawId, resolved: false, reason: 'map_winner_unmatched', map: mapN });
+          sendJson(res, { matchId: rawId, resolved: false, reason: `map_${state}`, map: mapN, status: game?.status });
         }
         return;
       }
@@ -9885,16 +9877,11 @@ setInterval(load, 10000);
 
       // Settlement per-map
       if (mapN) {
-        const games = Array.isArray(m.games) ? m.games : [];
-        const game = games.find(g => g.position === mapN || g.number === mapN);
-        if (!game) { sendJson(res, { matchId: rawId, resolved: false, reason: 'map_not_found', map: mapN }); return; }
-        if (game.status !== 'finished' || !game.winner) {
-          sendJson(res, { matchId: rawId, resolved: false, reason: 'map_in_progress', map: mapN, status: game.status });
+        const { state, winner, game } = require('./lib/match-id-resolver').pandaMapWinner(m, mapN);
+        if (state !== 'finished' && state !== 'unmatched') {
+          sendJson(res, { matchId: rawId, resolved: false, reason: `map_${state}`, map: mapN, status: game?.status });
           return;
         }
-        let winner = null;
-        if (game.winner.id === t1?.id) winner = t1.name;
-        else if (game.winner.id === t2?.id) winner = t2.name;
         if (winner) {
           // 2026-05-06 FIX: per-map row deve guardar placar do MAPA, não da
           // série. Antes _psSeriesScore(m) sobrescrevia rawId='..._MAP1' com
@@ -9978,9 +9965,8 @@ setInterval(load, 10000);
         try { stmts.insertMatchResultSource.run(rawId, 'cs', 'pandascore', p1, p2, res.winner, ''); } catch (_) {}
         return { resolved: true, winner: res.winner, map: mapN, score: '' };
       }
-      if (res.state === 'in_progress') return { resolved: false, reason: 'map_in_progress', map: mapN };
-      // Series over and map absent → never played (Bo3 ended 2-0).
-      if (m.status === 'finished') return { resolved: false, reason: 'map_not_played', map: mapN };
+      // not_found (PS has no games for it) falls through to HLTV; any other state is PS's final word.
+      if (res.state !== 'not_found') return { resolved: false, reason: `map_${res.state}`, map: mapN };
     }
 
     // CS per-map: HLTV match page parser
@@ -40732,12 +40718,17 @@ server.listen(PORT, BIND_HOST, () => {
     // Refresh rápido apenas quando há matches live cacheados (odds live mudam rápido)
     setInterval(_wrapServerCron('pinnacle_lol_live_refresh', () => {
       const hasLive = Object.values(oddsCache).some(v => v?.source === 'pinnacle' && v?.isLive);
+      // Fetch failure propagates to the cron wrapper; only the alert cycle's own errors are logged here.
       const lol = hasLive
-        ? fetchLoLOddsFromPinnacle().then(() => runLiveFairCycle('lol'))
-          .catch(e => log('WARN', 'LOL-LIVE-FAIR', `cycle: ${e.message}`))
+        ? fetchLoLOddsFromPinnacle().then(() => runLiveFairCycle('lol')
+          .catch(e => log('WARN', 'LOL-LIVE-FAIR', `cycle: ${e.message}`)))
         : null;
-      // CS2 Pinnacle odds are pulled on demand (3-min cache); this tick keeps them fresh while CS alerts are on.
-      const cs = runLiveFairCycle('cs').catch(e => log('WARN', 'CS-LIVE-FAIR', `cycle: ${e.message}`));
+      // CS2 Pinnacle odds are pulled on demand (3-min cache). With no CS live in a recent cache the
+      // cycle idles; the cache is re-read every 10min to catch a match going live.
+      const csIdle = !_csPinnacleCache.data.some(m => m.status === 'live')
+        && Date.now() - _csPinnacleCache.ts < 10 * 60000;
+      const cs = csIdle ? null
+        : runLiveFairCycle('cs').catch(e => log('WARN', 'CS-LIVE-FAIR', `cycle: ${e.message}`));
       return Promise.all([lol, cs]);
     }), pinLiveMin * 60 * 1000);
     log('INFO', 'ODDS', `Pinnacle LoL: refresh full=${pinRefreshMin}min, live=${pinLiveMin}min (quando há live)`);

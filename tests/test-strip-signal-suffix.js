@@ -25,9 +25,25 @@ module.exports = function (t) {
       opponents: [{ opponent: { id: 1, name: 'NAVI' } }, { opponent: { id: 2, name: 'FaZe' } }],
       games: [{ position: 1, status: 'finished', winner: { id: 2 } }, { position: 2, status: 'running', winner: null }],
     };
-    assert.deepStrictEqual(pandaMapWinner(m, 1), { state: 'finished', winner: 'FaZe' });
-    assert.deepStrictEqual(pandaMapWinner(m, 2), { state: 'in_progress', winner: null });
-    assert.deepStrictEqual(pandaMapWinner(m, 3), { state: 'not_found', winner: null });
+    assert.strictEqual(pandaMapWinner(m, 1).state, 'finished');
+    assert.strictEqual(pandaMapWinner(m, 1).winner, 'FaZe');
+    assert.strictEqual(pandaMapWinner(m, 2).state, 'in_progress');
+    assert.strictEqual(pandaMapWinner(m, 3).state, 'not_found');
+    assert.strictEqual(pandaMapWinner(m, 3).winner, null);
+  });
+  t.test('pandaMapWinner: forfeited map is not settled (books void it)', () => {
+    const { pandaMapWinner } = require('../lib/match-id-resolver');
+    const m = { status: 'finished', opponents: [{ opponent: { id: 1, name: 'A' } }, { opponent: { id: 2, name: 'B' } }],
+      games: [{ position: 1, status: 'finished', forfeit: true, winner: { id: 2 } }] };
+    assert.strictEqual(pandaMapWinner(m, 1).state, 'forfeit');
+    assert.strictEqual(pandaMapWinner(m, 1).winner, null);
+  });
+  t.test('pandaMapWinner: map absent from a finished series → not_played; winner not an opponent → unmatched', () => {
+    const { pandaMapWinner } = require('../lib/match-id-resolver');
+    const m = { status: 'finished', opponents: [{ opponent: { id: 1, name: 'A' } }, { opponent: { id: 2, name: 'B' } }],
+      games: [{ position: 1, status: 'finished', winner: { id: 9 } }] };
+    assert.strictEqual(pandaMapWinner(m, 3).state, 'not_played');
+    assert.strictEqual(pandaMapWinner(m, 1).state, 'unmatched');
   });
   t.test('stripSignalSuffix: plain and empty ids unchanged', () => {
     assert.strictEqual(stripSignalSuffix('ps_9'), 'ps_9');
