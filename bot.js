@@ -23062,6 +23062,11 @@ async function pollCs(runOnce = false) {
           _drainedCs = true;
         }
         const isLiveCs = match.status === 'live';
+        // CS results/live data only come from PandaScore's free tier (1000 req/h): analyse
+        // pre-match tier 1-2 only. CS_LIVE_ENABLED=true / CS_MAX_TIER=3 restore the old reach.
+        if (isLiveCs && !/^(1|true|yes)$/i.test(String(process.env.CS_LIVE_ENABLED || ''))) continue;
+        if (require('./lib/league-tier').getLeagueTier('cs', match.league)
+            > (parseInt(process.env.CS_MAX_TIER || '2', 10) || 2)) continue;
         // Fase: pregame=0, mapN = s1+s2+1 durante live.
         // Cada fase pode gerar 1 tip própria; pregame não bloqueia map1, map1 não bloqueia map2.
         const csMapNum = isLiveCs ? ((Number(match.score1) || 0) + (Number(match.score2) || 0) + 1) : 0;
@@ -28455,10 +28460,15 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         }
       } catch (_) {}
       try {
-        // Esports pre-sync: /ps-result e /dota-result legacy não populam final_score
-        // (sempre '') → handicap/total nunca liquidavam. Sync dedicado puxa matches
-        // finalizados de PandaScore com score "Bo3 2-1" parseável.
-        await serverGet(`/sync-pandascore-results?days=5`, 'esports', adminHdr).catch(() => {});
+        // Esports pre-sync (series score "Bo3 2-1" in match_results): LoL/Valorant/Dota from
+        // quota-free sources; PandaScore (1000 req/h free tier) only for CS, and only while a
+        // CS tip is waiting for a result.
+        await serverGet(`/sync-esports-free-results?days=5`, 'esports', adminHdr).catch(() => {});
+        const _csPending = db.prepare(`
+          SELECT (SELECT COUNT(*) FROM tips WHERE sport IN ('cs','cs2') AND result IS NULL AND COALESCE(archived,0)=0)
+               + (SELECT COUNT(*) FROM market_tips_shadow WHERE sport IN ('cs','cs2') AND result IS NULL) n
+        `).get().n;
+        if (_csPending > 0) await serverGet(`/sync-pandascore-results?days=5&games=csgo`, 'esports', adminHdr).catch(() => {});
       } catch (_) {}
 
       try {

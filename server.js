@@ -3132,7 +3132,7 @@ async function getPandaScoreLolMatches() {
   if (!PANDASCORE_TOKEN || PANDASCORE_TOKEN === 'your-pandascore-token') return [];
   if (_pandaIsBackedOff('lol')) return [];
   // Cache TTL: evita chamar PandaScore em cada /lol-matches (chamado ~1/min pelo bot)
-  if (_pandaCache.data.length && (Date.now() - _pandaCache.ts) < PANDA_CACHE_TTL) return _pandaCache.data;
+  if (_pandaCache.ts && (Date.now() - _pandaCache.ts) < PANDA_CACHE_TTL) return _pandaCache.data;
   if (_pandaInflight) return _pandaInflight;
   _pandaInflight = (async () => {
   try {
@@ -3921,7 +3921,7 @@ async function getPandaScoreDotaMatches() {
   if (_pandaIsBackedOff('dota2')) return [];
   const hadLive = _pandaDotaCache.data.some(m => m.status === 'live');
   const ttl = hadLive ? PANDA_DOTA_CACHE_TTL_LIVE : PANDA_DOTA_CACHE_TTL_IDLE;
-  if (_pandaDotaCache.data.length && (Date.now() - _pandaDotaCache.ts) < ttl) return _pandaDotaCache.data;
+  if (_pandaDotaCache.ts && (Date.now() - _pandaDotaCache.ts) < ttl) return _pandaDotaCache.data;
   try {
     const [runningRaw, upcomingRaw] = await Promise.all([
       _pandaGet('/dota2/matches/running?per_page=20'),
@@ -3988,7 +3988,7 @@ const PANDA_CS_CACHE_TTL = parseInt(process.env.PANDA_CS_CACHE_TTL_MS || '90000'
 async function getPandaScoreCsMatches() {
   if (!PANDASCORE_TOKEN || PANDASCORE_TOKEN === 'your-pandascore-token') return [];
   if (_pandaIsBackedOff('csgo')) return [];
-  if (_pandaCsCache.data.length && (Date.now() - _pandaCsCache.ts) < PANDA_CS_CACHE_TTL) return _pandaCsCache.data;
+  if (_pandaCsCache.ts && (Date.now() - _pandaCsCache.ts) < PANDA_CS_CACHE_TTL) return _pandaCsCache.data;
   try {
     const [runningRaw, upcomingRaw] = await Promise.all([
       _pandaGet('/csgo/matches/running?per_page=20'),
@@ -4102,7 +4102,7 @@ const PANDA_VALORANT_CACHE_TTL = parseInt(process.env.PANDA_VALORANT_CACHE_TTL_M
 async function getPandaScoreValorantMatches() {
   if (!PANDASCORE_TOKEN || PANDASCORE_TOKEN === 'your-pandascore-token') return [];
   if (_pandaIsBackedOff('valorant')) return [];
-  if (_pandaValorantCache.data.length && (Date.now() - _pandaValorantCache.ts) < PANDA_VALORANT_CACHE_TTL) return _pandaValorantCache.data;
+  if (_pandaValorantCache.ts && (Date.now() - _pandaValorantCache.ts) < PANDA_VALORANT_CACHE_TTL) return _pandaValorantCache.data;
   try {
     const [runningRaw, upcomingRaw] = await Promise.all([
       _pandaGet('/valorant/matches/running?per_page=20'),
@@ -33813,6 +33813,43 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
   // Pré /ps-result e /dota-result nunca preenchiam final_score; este endpoint cobre o gap
   // pegando matches finalizados das últimas 24h-7d e re-upsertando com score parseável.
   // GET /sync-pandascore-results?days=3&games=lol,dota2,csgo,valorant&key=<ADMIN_KEY>
+  // Quota-free series results (lib/esports-free-results): LoL ← lolesports API, Valorant ←
+  // VLR.gg, Dota ← OpenDota proMatches. Same match_results shape as /sync-pandascore-results,
+  // which now only runs for CS (no quota-free CS source).
+  // GET /sync-esports-free-results?days=3&games=lol,valorant,dota2
+  if (p === '/sync-esports-free-results') {
+    const adminOk = isAdminRequest(req) || _isAdminQueryKeyDeprecated(req, parsed, p);
+    if (!adminOk) { sendJson(res, { ok: false, error: 'unauthorized' }, 401); return; }
+    const daysRaw = parseInt(parsed.query.days, 10);
+    const daysBack = Number.isFinite(daysRaw) ? Math.max(1, Math.min(14, daysRaw)) : 3;
+    const free = require('./lib/esports-free-results');
+    const sources = {
+      lol: { fetch: free.fetchRiotResults, source: 'lolesports' },
+      valorant: { fetch: free.fetchVlrResults, source: 'vlr' },
+      dota2: { fetch: free.fetchOpenDotaResults, source: 'opendota' },
+    };
+    const wanted = String(parsed.query.games || 'lol,valorant,dota2').toLowerCase().split(',').filter(g => sources[g]);
+    const out = {};
+    for (const g of wanted) {
+      try {
+        const rows = await sources[g].fetch({ daysBack });
+        db.transaction(() => {
+          for (const r of rows) {
+            stmts.upsertMatchResultWithDate.run(r.matchId, r.game, r.team1, r.team2, r.winner, r.score, r.league, r.resolvedAt);
+            stmts.insertMatchResultSource.run(r.matchId, r.game, sources[g].source, r.team1, r.team2, r.winner, r.score);
+          }
+        })();
+        out[g] = { upserted: rows.length };
+        log('INFO', 'ESPORTS-SYNC', `${sources[g].source} ${g}: ${rows.length} séries em ${daysBack}d`);
+      } catch (e) {
+        out[g] = { error: e.message };
+        log('WARN', 'ESPORTS-SYNC', `${sources[g].source} ${g}: ${e.message}`);
+      }
+    }
+    sendJson(res, { ok: true, days_back: daysBack, results: out });
+    return;
+  }
+
   if (p === '/sync-pandascore-results') {
     const adminOk = isAdminRequest(req) || _isAdminQueryKeyDeprecated(req, parsed, p);
     if (!adminOk) { sendJson(res, { ok: false, error: 'unauthorized' }, 401); return; }
