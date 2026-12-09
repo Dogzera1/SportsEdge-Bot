@@ -304,6 +304,15 @@ module.exports = async function runTests(t) {
       t.assert(r.body.skipped === true && r.body.reason === 'ml_prematch_disabled', JSON.stringify(r.body));
     });
 
+    await t.test('signal tip with odds above the LoL range → clean skip, not a 400', async () => {
+      const r = await httpJson(port, 'POST', '/record-tip?sport=lol', {
+        matchId: 'test_svs_odds_' + Date.now(), eventName: 'LCK', p1: 'SigA', p2: 'SigB',
+        tipParticipant: 'SigA', odds: 4.6, ev: 6, stake: '1u', isShadow: 0, modelLabel: 'soft-vs-sharp',
+      }, AUTH);
+      t.assert(r.status === 200, `expected 200, got ${r.status} ${JSON.stringify(r.body)}`);
+      t.assert(r.body.skipped === true && r.body.reason === 'signal_odds_out_of_range', JSON.stringify(r.body));
+    });
+
     await t.test('league_blocked: eventName em league_blocks → rejected', async () => {
       const Database = require('better-sqlite3');
       const blockedLeague = 'TestBlockedLeague_' + Date.now();
@@ -457,6 +466,16 @@ module.exports = async function runTests(t) {
       try { fs.unlinkSync(tmpDbX + '-wal'); } catch (_) {}
     }
   }
+
+  await t.test('signal tip is not caught by <SPORT>_ML_DISABLED (model-only gate)', async () => {
+    const r = await withEnvServer({ LOL_ML_DISABLED: 'true', ML_DISABLED_HARD_REJECT: 'true' }, (p) =>
+      httpJson(p, 'POST', '/record-tip?sport=lol', {
+        matchId: 'test_svs_mldis_' + Date.now(), eventName: 'LCK', p1: 'SigC', p2: 'SigD',
+        tipParticipant: 'SigC', odds: 2.1, ev: 6, stake: '1u', isShadow: 0, modelLabel: 'soft-vs-sharp',
+      }, { 'x-admin-key': ADMIN_KEY }));
+    t.assert(r.body.reason !== 'ml_disabled_per_sport', JSON.stringify(r.body));
+    t.assert(r.body.ok === true && r.body.tipId, `expected recorded, got ${JSON.stringify(r.body)}`);
+  });
 
   await t.test('ml_disabled_per_sport: DOTA2_ML_DISABLED=true + HARD_REJECT → rejected', async () => {
     const tmpDb2 = path.join(os.tmpdir(), `test-rt-mldis-${Date.now()}.db`);

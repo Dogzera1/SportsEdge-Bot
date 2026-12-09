@@ -29952,6 +29952,9 @@ load();
           const fc = _failClosedEvents.length ? { failClosed: _failClosedEvents.slice() } : {};
           sendJson(res, { ok: true, skipped: true, reason, ...extra, ...fc });
         };
+        // Signal tips (soft-vs-sharp, pinnacle-follower, live-fair) are priced off a sharp line,
+        // not off our ML model: the model-oriented ML gates below do not apply to them.
+        const _isSignalTip = require('./lib/constants').SIGNAL_MODEL_LABELS.includes(t.modelLabel);
         // Pre-match ML/1X2 off for every sport, shadow included (lib/constants prematchMlBlocked).
         if (require('./lib/constants').prematchMlBlocked(sport, t)) {
           log('INFO', 'ML-PREMATCH-OFF', `${sport} ${t.p1 || ''} vs ${t.p2 || ''} ${t.market_type || 'ML'}` +
@@ -30318,6 +30321,9 @@ load();
           const minOdds = parseFiniteNumber(process.env[`${_oddsRange.env}_MIN_ODDS`]) ?? 1.10;
           const maxOdds = parseFiniteNumber(process.env[`${_oddsRange.env}_MAX_ODDS`]) ?? _oddsRange.max;
           if (oddsN < minOdds || oddsN > maxOdds) {
+            // A signal's odds come from the soft book, legitimately up to 5.00: a clean skip,
+            // not a 400 (the bot alerts admins on a 400).
+            if (_isSignalTip) { _emitSkip('signal_odds_out_of_range', { odds: oddsN, minOdds, maxOdds }); return; }
             badRequest(res, `odds fora faixa ${sport} (${minOdds}–${maxOdds})`);
             return;
           }
@@ -30534,7 +30540,7 @@ load();
         // ligas em <SPORT>_ML_TIER1_LEAGUES csv (substring match em event_name).
         // Shadow puro bypass: ML disable é gate do dispatch real, não do study DB.
         const _mtKindGate = String(t.market_type || 'ML').toUpperCase();
-        if (_mtKindGate === 'ML' && !_bypassFiltersForShadow) {
+        if (_mtKindGate === 'ML' && !_isSignalTip && !_bypassFiltersForShadow) {
           const _spU = String(sport || '').toUpperCase();
           const _mlDisabled = /^(1|true|yes)$/i.test(String(process.env[`${_spU}_ML_DISABLED`] || ''));
           if (_mlDisabled) {
@@ -30736,7 +30742,7 @@ load();
         // (TENNIS_MARKET_TIP_MIN_EV, etc) — bypass dinâmico que era calibrado pra
         // ML e estava bloqueando MT 8-14% mesmo com env=8 do user.
         // Shadow puro bypass: dynamic EV min é gate de banca, não estudo.
-        if (evN != null && !isMtTip && !_bypassFiltersForShadow) {
+        if (evN != null && !isMtTip && !_isSignalTip && !_bypassFiltersForShadow) {
           try {
             const dyn = db.prepare(`SELECT value FROM dynamic_thresholds WHERE sport = ? AND key = 'ev_min'`).get(sport);
             if (dyn?.value > 0 && evN < dyn.value) {

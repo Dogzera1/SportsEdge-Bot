@@ -3956,6 +3956,29 @@ async function runAutoAnalysis() {
             { gate: 'kelly_positive', passed: true, value: tipStakeAdj, threshold: '> 0u after risk_manager' },
             { gate: 'ml_emission', passed: true, value: result.debugVars?.source || 'ml_only', threshold: 'modelPPick available' },
           ];
+          // 2026-05-16 audit adversarial #1: live odds drift guard (helper lib/utils).
+          // Tennis tinha check inline (bot.js:18861); LoL/CS/Dota/Val não — odds
+          // movem 30-50% em poucos minutos in-play (gold swing, fight). Sem re-fetch
+          // pré-DM, tip emite com odd já desatualizada → edge sumiu. Wire LoL primeiro
+          // (highest volume sport). Threshold LOL_LIVE_DRIFT_PP=12 default.
+          if (isLiveMatch) {
+            try {
+              const _freshLol = await serverGet('/lol-matches').catch(() => null);
+              const _freshMatchLol = Array.isArray(_freshLol) ? _freshLol.find(x => String(x.id) === String(match.id)) : null;
+              if (_freshMatchLol?.odds?.t1 && _freshMatchLol?.odds?.t2) {
+                const _pickIsT1Lol = norm(tipTeam) === norm(match.team1);
+                const _freshPickOddLol = parseFloat(_pickIsT1Lol ? _freshMatchLol.odds.t1 : _freshMatchLol.odds.t2);
+                const _driftLol = checkLiveOddsDrift({ tipOdd, freshOdd: _freshPickOddLol, sport: 'lol' });
+                if (_driftLol.stale) {
+                  log('WARN', 'AUTO-LOL', `Odds stale: tip @ ${tipOdd} mercado agora ${_freshPickOddLol} (drift ${_driftLol.driftPct}% > cap ${_driftLol.cap}) — abortando ${tipTeam}`);
+                  try { require('./lib/metrics').incr('stale_abort_total', { sport: 'lol' }); } catch (_) {}
+                  analyzedMatches.set(matchKey, { ts: now, tipSent: false, noEdge: false, hadLiveStats: !!result?.hasLiveStats || prev?.hadLiveStats || false, staleAbort: true });
+                  continue;
+                }
+              }
+            } catch (_) {}
+          }
+
           const rec = await serverPost('/record-tip', {
             matchId: canonicalMatchId('esports', String(match.id) + mapTag), eventName: match.league,
             p1: match.team1, p2: match.team2, tipParticipant: tipTeam,
@@ -4059,28 +4082,6 @@ async function runAutoAnalysis() {
           // Semi-auto deeplink — book com odd maior entre preferred.
           const _betBtn = _buildTipBetButton('lol', result.o, _pickSideLs, match, tipStakeAdj, tipOdd);
 
-          // 2026-05-16 audit adversarial #1: live odds drift guard (helper lib/utils).
-          // Tennis tinha check inline (bot.js:18861); LoL/CS/Dota/Val não — odds
-          // movem 30-50% em poucos minutos in-play (gold swing, fight). Sem re-fetch
-          // pré-DM, tip emite com odd já desatualizada → edge sumiu. Wire LoL primeiro
-          // (highest volume sport). Threshold LOL_LIVE_DRIFT_PP=12 default.
-          if (isLiveMatch) {
-            try {
-              const _freshLol = await serverGet('/lol-matches').catch(() => null);
-              const _freshMatchLol = Array.isArray(_freshLol) ? _freshLol.find(x => String(x.id) === String(match.id)) : null;
-              if (_freshMatchLol?.odds?.t1 && _freshMatchLol?.odds?.t2) {
-                const _pickIsT1Lol = norm(tipTeam) === norm(match.team1);
-                const _freshPickOddLol = parseFloat(_pickIsT1Lol ? _freshMatchLol.odds.t1 : _freshMatchLol.odds.t2);
-                const _driftLol = checkLiveOddsDrift({ tipOdd, freshOdd: _freshPickOddLol, sport: 'lol' });
-                if (_driftLol.stale) {
-                  log('WARN', 'AUTO-LOL', `Odds stale: tip @ ${tipOdd} mercado agora ${_freshPickOddLol} (drift ${_driftLol.driftPct}% > cap ${_driftLol.cap}) — abortando ${tipTeam}`);
-                  try { require('./lib/metrics').incr('stale_abort_total', { sport: 'lol' }); } catch (_) {}
-                  analyzedMatches.set(matchKey, { ts: now, tipSent: false, noEdge: false, hadLiveStats: !!result?.hasLiveStats || prev?.hadLiveStats || false, staleAbort: true });
-                  continue;
-                }
-              }
-            } catch (_) {}
-          }
 
           if (_isShadowDispatch(rec, 'lol', match.league)) {
             log('INFO', 'AUTO', `[SHADOW] ${tipTeam} @ ${tipOdd} | EV:${tipEV} | ${tipStakeAdj} | ${tipConf} — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
@@ -18230,6 +18231,26 @@ Máximo 200 palavras.`;
         _dotaCycleSkips.league_blocked++;
         await _sleep(2000); continue;
       }
+      // 2026-05-16 audit adversarial #1: live odds drift guard cross-sport.
+      // Dota fights podem mover odds 40%+ rapidamente. Mirror tennis/LoL/CS pattern.
+      if (isLive) {
+        try {
+          const _freshDota = await serverGet('/dota-matches').catch(() => null);
+          const _freshMatchDota = Array.isArray(_freshDota) ? _freshDota.find(x => String(x.id) === String(match.id)) : null;
+          if (_freshMatchDota?.odds?.t1 && _freshMatchDota?.odds?.t2) {
+            const _pickIsT1Dota = norm(tipTeam) === norm(match.team1);
+            const _freshPickOddDota = parseFloat(_pickIsT1Dota ? _freshMatchDota.odds.t1 : _freshMatchDota.odds.t2);
+            const _driftDota = checkLiveOddsDrift({ tipOdd, freshOdd: _freshPickOddDota, sport: 'dota' });
+            if (_driftDota.stale) {
+              log('WARN', 'AUTO-DOTA', `Odds stale: tip @ ${tipOdd} mercado ${_freshPickOddDota} (drift ${_driftDota.driftPct}% > cap ${_driftDota.cap}) — abortando ${tipTeam}`);
+              try { require('./lib/metrics').incr('stale_abort_total', { sport: 'dota2' }); } catch (_) {}
+              setDotaAnalyzed({ ts: now, tipSent: false, noEdge: false, staleAbort: true });
+              await _sleep(2000); continue;
+            }
+          }
+        } catch (_) {}
+      }
+
       // 2026-05-18 (P5 cross-sport): gates_evaluated forensics. Shape compat
       // com lib/market-tip-processor.shouldSendMarketTip output (P5 memory
       // project_p5_gates_evaluated_cross_sport_2026_05_18).
@@ -18300,25 +18321,6 @@ Máximo 200 palavras.`;
             `${rec?.__status ? ' [HTTP ' + rec.__status + ']' : ''}) — tip abortada`);
           setDotaAnalyzed({ ts: now, tipSent: false, noEdge: false });
           await _sleep(2000); continue;
-        }
-        // 2026-05-16 audit adversarial #1: live odds drift guard cross-sport.
-        // Dota fights podem mover odds 40%+ rapidamente. Mirror tennis/LoL/CS pattern.
-        if (isLive) {
-          try {
-            const _freshDota = await serverGet('/dota-matches').catch(() => null);
-            const _freshMatchDota = Array.isArray(_freshDota) ? _freshDota.find(x => String(x.id) === String(match.id)) : null;
-            if (_freshMatchDota?.odds?.t1 && _freshMatchDota?.odds?.t2) {
-              const _pickIsT1Dota = norm(tipTeam) === norm(match.team1);
-              const _freshPickOddDota = parseFloat(_pickIsT1Dota ? _freshMatchDota.odds.t1 : _freshMatchDota.odds.t2);
-              const _driftDota = checkLiveOddsDrift({ tipOdd, freshOdd: _freshPickOddDota, sport: 'dota' });
-              if (_driftDota.stale) {
-                log('WARN', 'AUTO-DOTA', `Odds stale: tip @ ${tipOdd} mercado ${_freshPickOddDota} (drift ${_driftDota.driftPct}% > cap ${_driftDota.cap}) — abortando ${tipTeam}`);
-                try { require('./lib/metrics').incr('stale_abort_total', { sport: 'dota2' }); } catch (_) {}
-                setDotaAnalyzed({ ts: now, tipSent: false, noEdge: false, staleAbort: true });
-                await _sleep(2000); continue;
-              }
-            }
-          } catch (_) {}
         }
 
         if (_isShadowDispatch(rec, 'dota2')) {
@@ -22685,6 +22687,38 @@ Máximo 200 palavras.`;
           const evMax = parseFloat(process.env.FOOTBALL_ML_PROMOTE_EV_MAX ?? '20');
           return Number.isFinite(evNum) && evNum >= evMin && evNum < evMax;
         })();
+        // 2026-05-21: live odds drift guard cross-sport extension (lol/cs/dota/val
+        // pattern). Football live in-play emite com elapsedMin+score → odds movem
+        // rápido (goal/red card swings -20-40% em <30s). Re-fetch /football-matches
+        // antes do record-tip; aborta se drift > FOOTBALL_LIVE_DRIFT_PP (default cap
+        // em lib/utils.checkLiveOddsDrift). Apenas live + tem _pickSideFb (1X2).
+        // Roda ANTES de gravar: tip stale não vira linha real sem DM.
+        if (isFbLive && _pickSideFb) {
+          try {
+            const _freshFb = await serverGet('/football-matches').catch(() => null);
+            const _freshMatchFb = Array.isArray(_freshFb)
+              ? _freshFb.find(x => String(x.id) === String(recordMatchId || match.id))
+              : null;
+            const _freshOddsFb = _freshMatchFb?.odds || null;
+            const _freshSideOdd = _freshOddsFb
+              ? (_pickSideFb === 'h' ? _freshOddsFb.t1
+                 : _pickSideFb === 'a' ? _freshOddsFb.t2
+                 : _pickSideFb === 'd' ? _freshOddsFb.draw : null)
+              : null;
+            const _freshOddNumFb = parseFloat(_freshSideOdd);
+            if (Number.isFinite(_freshOddNumFb) && _freshOddNumFb > 1) {
+              const _driftFb = checkLiveOddsDrift({ tipOdd: parseFloat(tipOdd), freshOdd: _freshOddNumFb, sport: 'football' });
+              if (_driftFb.stale) {
+                log('WARN', 'AUTO-FOOTBALL',
+                  `Odds stale: tip @ ${tipOdd} mercado agora ${_freshOddNumFb} (drift ${_driftFb.driftPct}% > cap ${_driftFb.cap}) — abortando ${tipTeam}`);
+                try { require('./lib/metrics').incr('stale_abort_total', { sport: 'football' }); } catch (_) {}
+                analyzedFootball.set(key, { ts: now, tipSent: true });
+                continue;
+              }
+            }
+          } catch (_) { /* defensive: drift check is best-effort */ }
+        }
+
         const recFb = await serverPost('/record-tip', {
           matchId: recordMatchId, eventName: match.league,
           p1: match.team1, p2: match.team2, tipParticipant: tipTeam,
@@ -22736,38 +22770,6 @@ Máximo 200 palavras.`;
           log('INFO', 'AUTO-FOOTBALL', `[PROMOTED ml-top5-ev] ${tipTeam} @ ${tipOdd} | ${_recordMarketType} | EV:${tipEV}% | ${tipConf} | ${match.league}`);
         }
 
-        // 2026-05-21: live odds drift guard cross-sport extension (lol/cs/dota/val
-        // pattern). Football live in-play emite com elapsedMin+score → odds movem
-        // rápido (goal/red card swings -20-40% em <30s). Re-fetch /football-matches
-        // pré-DM/auto-bet; aborta se drift > FOOTBALL_LIVE_DRIFT_PP (default cap
-        // em lib/utils.checkLiveOddsDrift). Apenas live + tem _pickSideFb (1X2).
-        // Note: tip já gravada em DB (consistente com LoL pattern); abort suprime
-        // DM + auto-bet (não rebobina record-tip). Próxima iteração re-poll.
-        if (isFbLive && _pickSideFb) {
-          try {
-            const _freshFb = await serverGet('/football-matches').catch(() => null);
-            const _freshMatchFb = Array.isArray(_freshFb)
-              ? _freshFb.find(x => String(x.id) === String(recordMatchId || match.id))
-              : null;
-            const _freshOddsFb = _freshMatchFb?.odds || null;
-            const _freshSideOdd = _freshOddsFb
-              ? (_pickSideFb === 'h' ? _freshOddsFb.t1
-                 : _pickSideFb === 'a' ? _freshOddsFb.t2
-                 : _pickSideFb === 'd' ? _freshOddsFb.draw : null)
-              : null;
-            const _freshOddNumFb = parseFloat(_freshSideOdd);
-            if (Number.isFinite(_freshOddNumFb) && _freshOddNumFb > 1) {
-              const _driftFb = checkLiveOddsDrift({ tipOdd: parseFloat(tipOdd), freshOdd: _freshOddNumFb, sport: 'football' });
-              if (_driftFb.stale) {
-                log('WARN', 'AUTO-FOOTBALL',
-                  `Odds stale: tip @ ${tipOdd} mercado agora ${_freshOddNumFb} (drift ${_driftFb.driftPct}% > cap ${_driftFb.cap}) — abortando DM/auto-bet ${tipTeam}`);
-                try { require('./lib/metrics').incr('stale_abort_total', { sport: 'football' }); } catch (_) {}
-                analyzedFootball.set(key, { ts: now, tipSent: true });
-                continue;
-              }
-            }
-          } catch (_) { /* defensive: drift check is best-effort */ }
-        }
 
         const _betBtnFb = _buildTipBetButton('football', match.odds, _pickSideFb, match, tipStakeAdjFb, tipOdd);
         let _dmOkFb = false;
@@ -23980,6 +23982,26 @@ Máximo 200 palavras.`;
           log('INFO', 'AUTO-CS', `[BLOCK] cs/${match.league} — suprimido`);
           continue;
         }
+        // 2026-05-16 audit adversarial #1: live odds drift guard cross-sport.
+        // Mirror tennis (bot.js:18861) e LoL (3411) usando helper lib/utils. CS rounds
+        // movem odds 30%+ entre rounds — sem refetch pre-DM = stale-edge tips.
+        if (isLiveCs) {
+          try {
+            const _freshCs = await serverGet('/cs-matches').catch(() => null);
+            const _freshMatchCs = Array.isArray(_freshCs) ? _freshCs.find(x => String(x.id) === String(match.id)) : null;
+            if (_freshMatchCs?.odds?.t1 && _freshMatchCs?.odds?.t2) {
+              const _pickIsT1Cs = norm(pickTeam) === norm(match.team1);
+              const _freshPickOddCs = parseFloat(_pickIsT1Cs ? _freshMatchCs.odds.t1 : _freshMatchCs.odds.t2);
+              const _driftCs = checkLiveOddsDrift({ tipOdd: pickOdd, freshOdd: _freshPickOddCs, sport: 'cs' });
+              if (_driftCs.stale) {
+                log('WARN', 'AUTO-CS', `Odds stale: tip @ ${pickOdd} mercado ${_freshPickOddCs} (drift ${_driftCs.driftPct}% > cap ${_driftCs.cap}) — abortando ${pickTeam}`);
+                try { require('./lib/metrics').incr('stale_abort_total', { sport: 'cs' }); } catch (_) {}
+                continue;
+              }
+            }
+          } catch (_) {}
+        }
+
         _csInFlight.add(key);
         // 2026-05-18 (P5 cross-sport): gates_evaluated cs ML. Captura gates
         // inline (tier policy, kelly + clv, risk manager, dedup _csInFlight).
@@ -23998,6 +24020,12 @@ Máximo 200 palavras.`;
         const _csPerMapEnabled = isLiveCs && csMapNum > 0
           && /^(1|true|yes)$/i.test(String(process.env.CS_ML_PER_MAP || ''));
         const _csPerMapShadow = !/^(0|false|no)$/i.test(String(process.env.CS_ML_PER_MAP_SHADOW ?? 'true'));
+        // CS_LIVE_CONF filters live tips by conf. Decided before /record-tip: a blocked tip is
+        // recorded as shadow (research keeps it), never as a real bet without a DM.
+        const _csLiveConfShadow = isLiveCs && !(CS_LIVE_CONF === 'ALL'
+          || (CS_LIVE_CONF === 'ALTA' && conf === 'ALTA')
+          || (CS_LIVE_CONF === 'ALTA_MEDIA' && (conf === 'ALTA' || conf === 'MÉDIA')));
+        if (_csLiveConfShadow) log('INFO', 'AUTO-CS', `[GATE ${CS_LIVE_CONF}] ${pickTeam} @ ${pickOdd} | ${conf} — gravada como shadow (live)`);
         let rec;
         try {
           rec = await serverPost('/record-tip', {
@@ -24012,7 +24040,7 @@ Máximo 200 palavras.`;
             tipReason: _csPerMapEnabled
               ? `CS ML per-map (live map ${csMapNum}, cs-map-model)${aiTag}`
               : tipReason,
-            isShadow: _csPerMapEnabled
+            isShadow: _csLiveConfShadow ? 1 : _csPerMapEnabled
               ? (_csPerMapShadow ? 1 : (csConfig.shadowMode ? 1 : 0))
               : (csConfig.shadowMode ? 1 : 0),
             sport: 'cs',
@@ -24048,43 +24076,7 @@ Máximo 200 palavras.`;
           continue;
         }
 
-        // Gate de confiança para saída do shadow: só envia DM se conf passar CS_LIVE_CONF.
-        // 'ALTA' (default): só Elo com ≥20 jogos ambos lados.
-        // 'ALTA_MEDIA': ALTA + MÉDIA (factors≥2).
-        // 'ALL': sem filtro.
-        // 2026-05-24 (mirror VAL fix): gate SÓ aplica em live tips (env name diz LIVE_CONF).
-        // Pre tips sempre DM se !shadow — evita ghost real bets sem visibility.
-        if (isLiveCs) {
-          const confAllowed = CS_LIVE_CONF === 'ALL'
-            || (CS_LIVE_CONF === 'ALTA' && conf === 'ALTA')
-            || (CS_LIVE_CONF === 'ALTA_MEDIA' && (conf === 'ALTA' || conf === 'MÉDIA'));
-          if (!confAllowed) {
-            log('INFO', 'AUTO-CS', `[GATE ${CS_LIVE_CONF}] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${conf} — tip gravada mas DM suprimido (live)`);
-            continue;
-          }
-        }
-
-        // 2026-05-16 audit adversarial #1: live odds drift guard cross-sport.
-        // Mirror tennis (bot.js:18861) e LoL (3411) usando helper lib/utils. CS rounds
-        // movem odds 30%+ entre rounds — sem refetch pre-DM = stale-edge tips.
-        if (isLiveCs) {
-          try {
-            const _freshCs = await serverGet('/cs-matches').catch(() => null);
-            const _freshMatchCs = Array.isArray(_freshCs) ? _freshCs.find(x => String(x.id) === String(match.id)) : null;
-            if (_freshMatchCs?.odds?.t1 && _freshMatchCs?.odds?.t2) {
-              const _pickIsT1Cs = norm(pickTeam) === norm(match.team1);
-              const _freshPickOddCs = parseFloat(_pickIsT1Cs ? _freshMatchCs.odds.t1 : _freshMatchCs.odds.t2);
-              const _driftCs = checkLiveOddsDrift({ tipOdd: pickOdd, freshOdd: _freshPickOddCs, sport: 'cs' });
-              if (_driftCs.stale) {
-                log('WARN', 'AUTO-CS', `Odds stale: tip @ ${pickOdd} mercado ${_freshPickOddCs} (drift ${_driftCs.driftPct}% > cap ${_driftCs.cap}) — abortando ${pickTeam}`);
-                try { require('./lib/metrics').incr('stale_abort_total', { sport: 'cs' }); } catch (_) {}
-                continue;
-              }
-            }
-          } catch (_) {}
-        }
-
-        const confEmoji = { ALTA: '🟢', MÉDIA: '🟡', BAIXA: '🔴' }[conf] || '🟡';
+const confEmoji = { ALTA: '🟢', MÉDIA: '🟡', BAIXA: '🔴' }[conf] || '🟡';
         const matchTime = match.time ? new Date(match.time).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
         const phaseLabel = csMapNum > 0 ? ` — MAPA ${csMapNum} (série ${match.score1||0}-${match.score2||0})` : '';
         const _bookCs = formatLineShopDM(match.odds, direction, { sport: 'cs', db });
@@ -24915,6 +24907,31 @@ Máximo 180 palavras.`;
         const _valPerMapEnabled = isLiveVal && valMapNum > 0
           && /^(1|true|yes)$/i.test(String(process.env.VALORANT_ML_PER_MAP || ''));
         const _valPerMapShadow = !/^(0|false|no)$/i.test(String(process.env.VALORANT_ML_PER_MAP_SHADOW ?? 'true'));
+        // VALORANT_LIVE_CONF filters live tips by conf. Decided before /record-tip: a blocked tip is
+        // recorded as shadow (research keeps it), never as a real bet without a DM.
+        const _valLiveConfShadow = isLiveVal && !(VAL_LIVE_CONF === 'ALL'
+          || (VAL_LIVE_CONF === 'ALTA' && conf === 'ALTA')
+          || (VAL_LIVE_CONF === 'ALTA_MEDIA' && (conf === 'ALTA' || conf === 'MÉDIA')));
+        if (_valLiveConfShadow) log('INFO', 'AUTO-VAL', `[GATE ${VAL_LIVE_CONF}] ${pickTeam} @ ${pickOdd} | ${conf} — gravada como shadow (live)`);
+        // 2026-05-16 audit adversarial #1: live odds drift guard cross-sport.
+        // Mirror tennis/LoL/CS pattern. Valorant rounds = mesma classe que CS.
+        if (isLiveVal) {
+          try {
+            const _freshVal = await serverGet('/valorant-matches').catch(() => null);
+            const _freshMatchVal = Array.isArray(_freshVal) ? _freshVal.find(x => String(x.id) === String(match.id)) : null;
+            if (_freshMatchVal?.odds?.t1 && _freshMatchVal?.odds?.t2) {
+              const _pickIsT1Val = norm(pickTeam) === norm(match.team1);
+              const _freshPickOddVal = parseFloat(_pickIsT1Val ? _freshMatchVal.odds.t1 : _freshMatchVal.odds.t2);
+              const _driftVal = checkLiveOddsDrift({ tipOdd: pickOdd, freshOdd: _freshPickOddVal, sport: 'valorant' });
+              if (_driftVal.stale) {
+                log('WARN', 'AUTO-VAL', `Odds stale: tip @ ${pickOdd} mercado ${_freshPickOddVal} (drift ${_driftVal.driftPct}% > cap ${_driftVal.cap}) — abortando ${pickTeam}`);
+                try { require('./lib/metrics').incr('stale_abort_total', { sport: 'valorant' }); } catch (_) {}
+                continue;
+              }
+            }
+          } catch (_) {}
+        }
+
         const rec = await serverPost('/record-tip', {
           matchId: String(match.id) + valMapTag, eventName: match.league,
           p1: match.team1, p2: match.team2, tipParticipant: pickTeam,
@@ -24927,7 +24944,7 @@ Máximo 180 palavras.`;
           tipReason: _valPerMapEnabled
             ? `Valorant ML per-map (live map ${valMapNum}, VLR.gg settle)`
             : tipReason,
-          isShadow: _valPerMapEnabled
+          isShadow: _valLiveConfShadow ? 1 : _valPerMapEnabled
             ? (_valPerMapShadow ? 1 : (effectiveShadow ? 1 : 0))
             : (effectiveShadow ? 1 : 0),
           sport: 'valorant',
@@ -24962,41 +24979,7 @@ Máximo 180 palavras.`;
           continue;
         }
 
-        // 2026-05-24 user-report fix: env NAME diz VALORANT_LIVE_CONF mas gate
-        // aplicava em pre também → user reportou "tip real no dashboard mas
-        // sem DM Telegram". Real bet sem DM = ghost. Semantic correto: gate
-        // SÓ filtra live tips (mais ruidosos); pre tips sempre DM se !shadow.
-        // Para filtrar pre conf use future VALORANT_PRE_CONF env (separate).
-        if (isLiveVal) {
-          const confAllowed = VAL_LIVE_CONF === 'ALL'
-            || (VAL_LIVE_CONF === 'ALTA' && conf === 'ALTA')
-            || (VAL_LIVE_CONF === 'ALTA_MEDIA' && (conf === 'ALTA' || conf === 'MÉDIA'));
-          if (!confAllowed) {
-            log('INFO', 'AUTO-VAL', `[GATE ${VAL_LIVE_CONF}] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${conf} — tip gravada mas DM suprimido (live)`);
-            continue;
-          }
-        }
-
-        // 2026-05-16 audit adversarial #1: live odds drift guard cross-sport.
-        // Mirror tennis/LoL/CS pattern. Valorant rounds = mesma classe que CS.
-        if (isLiveVal) {
-          try {
-            const _freshVal = await serverGet('/valorant-matches').catch(() => null);
-            const _freshMatchVal = Array.isArray(_freshVal) ? _freshVal.find(x => String(x.id) === String(match.id)) : null;
-            if (_freshMatchVal?.odds?.t1 && _freshMatchVal?.odds?.t2) {
-              const _pickIsT1Val = norm(pickTeam) === norm(match.team1);
-              const _freshPickOddVal = parseFloat(_pickIsT1Val ? _freshMatchVal.odds.t1 : _freshMatchVal.odds.t2);
-              const _driftVal = checkLiveOddsDrift({ tipOdd: pickOdd, freshOdd: _freshPickOddVal, sport: 'valorant' });
-              if (_driftVal.stale) {
-                log('WARN', 'AUTO-VAL', `Odds stale: tip @ ${pickOdd} mercado ${_freshPickOddVal} (drift ${_driftVal.driftPct}% > cap ${_driftVal.cap}) — abortando ${pickTeam}`);
-                try { require('./lib/metrics').incr('stale_abort_total', { sport: 'valorant' }); } catch (_) {}
-                continue;
-              }
-            }
-          } catch (_) {}
-        }
-
-        const confEmoji = { ALTA: '🟢', MÉDIA: '🟡', BAIXA: '🔴' }[conf] || '🟡';
+const confEmoji = { ALTA: '🟢', MÉDIA: '🟡', BAIXA: '🔴' }[conf] || '🟡';
         const matchTime = match.time ? new Date(match.time).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
         const phaseLabel = valMapNum > 0 ? ` — MAPA ${valMapNum} (série ${match.score1||0}-${match.score2||0})` : '';
         const _bookVal = formatLineShopDM(match.odds, direction, { sport: 'valorant', db });
