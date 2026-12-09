@@ -5898,6 +5898,14 @@ function _isShadowDispatch(rec, sport, league = null) {
 // P2: odd-bucket blocks treat a real-money symptom; a shadow sport/league keeps collecting
 // research in the blocked bucket (same rule as isLeagueBlocked). Re-applies once it goes real.
 // Liga sem fonte de resultado (ESPN) → tip ficaria pending para sempre. Religar: env =true.
+// No tennis result source below the main tour (ESPN = ATP/WTA only; ATP/ITF sites bot-protected,
+// Sofascore blocked): every tip there ends as auto-void. TENNIS_UNSETTLEABLE_TIERS_ENABLED=true
+// re-enables once a source exists.
+function isTennisLeagueUnsettleable(league) {
+  return process.env.TENNIS_UNSETTLEABLE_TIERS_ENABLED !== 'true'
+    && /challenger|doubles|\bitf\b|\bw125\b|wta 125/i.test(String(league || ''));
+}
+
 function isFootballLeagueUnsettleable(league) {
   if (process.env.FOOTBALL_UNSETTLEABLE_LEAGUES_ENABLED === 'true') return false;
   return !require('./lib/espn-soccer').hasResultSource(league);
@@ -19433,12 +19441,8 @@ async function pollTennis(runOnce = false) {
             continue;
           }
         }
-        // No result source for these tiers (ESPN = main tour only; ATP/ITF sites bot-protected,
-        // Sofascore blocked, Sackmann gone) → every tip, shadow included, ends as auto-void and
-        // only pollutes the research data. Same tier set as the Challenger/Doubles auto-void.
-        // Re-enable once a results source exists: TENNIS_UNSETTLEABLE_TIERS_ENABLED=true.
-        if (process.env.TENNIS_UNSETTLEABLE_TIERS_ENABLED !== 'true'
-            && /challenger|doubles|\bitf\b|\bw125\b|wta 125/i.test(match.league || match.tournament || '')) {
+        // Same tier set as the Challenger/Doubles auto-void; also gates the signal paths.
+        if (isTennisLeagueUnsettleable(match.league || match.tournament)) {
           logRejection('tennis', `${match.team1} vs ${match.team2}`, 'no_result_source_tier', { league: match.league });
           analyzedTennis.set(key, { ts: now, tipSent: false, noEdge: true });
           continue;
@@ -30238,6 +30242,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     if (!/^(1|true|yes)$/i.test(String(process.env.PINNACLE_FOLLOWER_ENABLED || ''))) return;
     if (_matchStartedOrLive(match)) return;
     if (sport === 'football' && isFootballLeagueUnsettleable(match.league)) return;
+    if (sport === 'tennis' && isTennisLeagueUnsettleable(match.league)) return;
     if (!velEvt || velEvt.direction !== 'down') return;
     const minDrop = parseFloat(process.env.PINNACLE_FOLLOWER_MIN_DROP_PCT || '3');
     if (Math.abs(velEvt.velocityPct) < minDrop) return;
@@ -30353,6 +30358,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     try {
       if (_matchStartedOrLive(match)) return;
       if (sport === 'football' && isFootballLeagueUnsettleable(match.league)) return;
+      if (sport === 'tennis' && isTennisLeagueUnsettleable(match.league)) return;
       const { pickSoftVsSharp } = require('./lib/soft-vs-sharp');
       const verdict = pickSoftVsSharp({ sport, pinOdds, sideIdx, legs, pinFetchedAt, books: allBooksSide });
       if (!verdict.ok) return;
