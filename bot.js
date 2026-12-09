@@ -5299,6 +5299,9 @@ async function _settleCompletedTipsInner() {
             winner: result.winner,
             score: result.score || result.final_score || '',
           };
+          // Per-map resolvers (/ps-result, /dota-result, CS HLTV, Val VLR) return `map` with the MAP
+          // winner; /settle must then name-match it instead of running the series-sweep heuristic.
+          if (Number.isInteger(result.map)) settleBody.mapWinner = result.map;
           if (sport === 'football') {
             settleBody.home = tip.participant1 || '';
             settleBody.away = tip.participant2 || '';

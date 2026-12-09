@@ -91,6 +91,16 @@ module.exports = function (t) {
     assert.strictEqual(r.modelLabel, 'lol-live-fair');
   });
 
+  t.test('servableQuotes: age computed at serve time, stale quotes dropped', () => {
+    const now = Date.parse('2026-12-09T12:00:00Z');
+    const q = (min) => ({ team1: 'A', team2: 'B', league: 'L', market: 'series', period: null, fairOdd1: 2,
+      fairOdd2: 2, minOdd1: 2.06, minOdd2: 2.06, fairP1: 0.5, pinFetchedAt: now - min * 60000 });
+    const out = L.servableQuotes([q(1), q(10)], now, 2);
+    assert.strictEqual(out.length, 1);
+    assert.strictEqual(out[0].pinAgeSec, 60);
+    assert.strictEqual('fairP1' in out[0], false);
+  });
+
   t.test('formatAlert: shows the minimum odd and the #id /confirm needs', () => {
     const txt = L.formatAlert({ team1: 'T1', team2: 'Gen.G', league: 'LCK', marketLabel: 'Mapa 2', pick: 'T1',
       minOdd: 1.85, fairOdd: 1.79, fairP: 0.559, pinAgeSec: 40, deltaPp: 7, tipId: 4821, seriesLine: null });

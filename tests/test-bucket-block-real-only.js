@@ -33,7 +33,8 @@ function setupDb() {
       is_shadow INTEGER DEFAULT 0,
       archived INTEGER DEFAULT 0,
       tip_participant TEXT,
-      clv_pct REAL
+      clv_pct REAL,
+      model_label TEXT
     );
     CREATE TABLE market_tips_shadow (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

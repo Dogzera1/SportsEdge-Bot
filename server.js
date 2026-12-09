@@ -2121,7 +2121,7 @@ async function runLolLiveFairCycle() {
     if (e?.source !== 'pinnacle' || !e.isLive || !LF.isFresh(e._fetchedAt, now, refreshMin)) continue;
     const matchupId = String(e.fixtureId || '').replace(/^pin_/, '');
     const base = { matchupId, team1: e.t1Name, team2: e.t2Name, league: e.league,
-      pinAgeSec: (now - e._fetchedAt) / 1000 };
+      pinFetchedAt: e._fetchedAt, pinAgeSec: (now - e._fetchedAt) / 1000 };
     const series = LF.quoteLegs(e.t1, e.t2);
     if (series) quotes.push({ ...base, market: 'series', period: null, ...series });
     // Markets cache TTL is 10s → the 5 lookups share one fetch. Pinnacle team1 = home.
@@ -5407,11 +5407,8 @@ const server = http.createServer(async (req, res) => {
   if (p === '/lol-live-fair') {
     if (!requireLoopbackOrAdmin(req, res)) return;
     const enabled = /^(1|true|yes)$/i.test(String(process.env.LOL_LIVE_FAIR_ENABLED || ''));
-    const quotes = _lolLiveFair.quotes.map(q => ({
-      team1: q.team1, team2: q.team2, league: q.league, market: q.market, period: q.period,
-      fairOdd1: q.fairOdd1, fairOdd2: q.fairOdd2, minOdd1: q.minOdd1, minOdd2: q.minOdd2,
-      pinAgeSec: Math.round(q.pinAgeSec),
-    }));
+    const refreshMin = Math.max(1, parseInt(process.env.PINNACLE_LOL_LIVE_REFRESH_MIN || '2', 10) || 2);
+    const quotes = require('./lib/lol-live-fair').servableQuotes(_lolLiveFair.quotes, Date.now(), refreshMin);
     sendJson(res, { ok: true, enabled, quotes });
     return;
   }
@@ -36099,7 +36096,10 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
         } catch (_) {}
       };
       try {
-        const { matchId, winner, home, away, score } = safeParse(body, {});
+        const { matchId, winner, home, away, score, mapWinner } = safeParse(body, {});
+        // Map number whose winner the result endpoint resolved from per-map data (PandaScore games,
+        // HLTV, VLR): `winner` is that map's winner and the sweep heuristic must not run on it.
+        const _perMapN = Number.isInteger(mapWinner) && mapWinner > 0 ? mapWinner : null;
         const sport = parsed.query.sport || 'esports';
         if (!matchId || !winner) { sendJson(res, { error: 'Missing matchId/winner' }, 400); _emitSettleMetric('bad_payload', sport); return; }
         // 2026-04-28: walkover/retirement detection. Tennis match com RET/W.O./
@@ -36178,13 +36178,8 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
             const _isMapSpecific = Number.isFinite(_mapN) && _mapN > 0 && _esportsSports.has(sport);
             if (ML_MARKETS.has(mkt) && !_isMapSpecific) return true;
             if (ML_MARKETS.has(mkt) && _isMapSpecific) {
-              try {
-                const { settleMapWinnerFromSweep } = require('./lib/market-tips-shadow');
-                const probe = settleMapWinnerFromSweep(_mapN, _scoreStr, true);
-                if (probe.result === 'win' || probe.result === 'loss' || probe.result === 'void') {
-                  return true;
-                }
-              } catch (_) {}
+              const { classifyMapTipSettle } = require('./lib/market-tips-shadow');
+              if (classifyMapTipSettle(_mapN, _scoreStr, _perMapN).eligible) return true;
               global._settleGuardWarnLog = global._settleGuardWarnLog || new Map();
               const _sgKey = `nsweep_ml|${tip.id}`;
               const _sgLast = global._settleGuardWarnLog.get(_sgKey) || 0;
@@ -36197,17 +36192,10 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
             }
             const mapMatch = mkt.match(/^MAP(\d+)_WINNER$/);
             if (mapMatch && _esportsSports.has(sport)) {
-              try {
-                const { settleMapWinnerFromSweep } = require('./lib/market-tips-shadow');
-                const mapN = parseInt(mapMatch[1], 10);
-                // Sniff sweep: se winnerSeries == winnerMap (sweep), tip pode liquidar
-                // por name-match contra `winner` (que é o series winner). Caso contrário
-                // skip — admin/propagator manuais ou auto-archive.
-                const probe = settleMapWinnerFromSweep(mapN, _scoreStr, true);
-                if (probe.result === 'win' || probe.result === 'loss' || probe.result === 'void') {
-                  return true;
-                }
-              } catch (_) {}
+              // Per-map winner (perMapN) → name-match vs map winner. Else sweep sniff: series
+              // winner == map winner when loserMaps=0; otherwise skip (auto-archive).
+              const { classifyMapTipSettle } = require('./lib/market-tips-shadow');
+              if (classifyMapTipSettle(parseInt(mapMatch[1], 10), _scoreStr, _perMapN).eligible) return true;
               // 2026-05-07 (audit logs prod): tips MAP_WINNER non-sweep ficam pendentes
               // até cron NON_ML_AUTOARCHIVE (36h). Cada /settle attempt loggava WARN —
               // tip 1552/1566/1783 spammavam logs cada 30min. Throttle 6h por tip.id.
@@ -36257,12 +36245,8 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
             const _mapTipMatch = _mkt.match(/^MAP(\d+)_WINNER$/);
             let mapVoidReason = null;
             if (_mapTipMatch && !_isWalkover) {
-              try {
-                const { settleMapWinnerFromSweep } = require('./lib/market-tips-shadow');
-                const mapN = parseInt(_mapTipMatch[1], 10);
-                const probe = settleMapWinnerFromSweep(mapN, _scoreStr, true);
-                if (probe.result === 'void') mapVoidReason = probe.reason;
-              } catch (_) {}
+              const { classifyMapTipSettle } = require('./lib/market-tips-shadow');
+              mapVoidReason = classifyMapTipSettle(parseInt(_mapTipMatch[1], 10), _scoreStr, _perMapN).voidReason;
             }
             const result = _isWalkover ? 'void'
               : mapVoidReason ? 'void'
