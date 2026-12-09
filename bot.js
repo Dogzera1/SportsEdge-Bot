@@ -18289,8 +18289,16 @@ Máximo 200 palavras.`;
           factorCount: (mlResult.factorActive || []).length || null,
         }, 'dota2');
         if (rec?.skipped) {
-          log('INFO', 'AUTO-DOTA', `Tip já existe (duplicate): ${tipTeam} @ ${tipOdd}`);
+          log('INFO', 'AUTO-DOTA', `record-tip skip (${rec.reason || 'n/a'}): ${tipTeam} @ ${tipOdd}`);
           setDotaAnalyzed({ ts: now, tipSent: true, noEdge: false });
+          await _sleep(2000); continue;
+        }
+        // Not recorded (HTTP/DB error, null response) → no DM, like the other sports: a DM without
+        // a tips row can never be settled nor confirmed.
+        if (!rec?.tipId) {
+          log('WARN', 'AUTO-DOTA', `record-tip falhou para ${tipTeam} @ ${tipOdd} (${rec?.error || rec?.reason || 'sem resposta'}` +
+            `${rec?.__status ? ' [HTTP ' + rec.__status + ']' : ''}) — tip abortada`);
+          setDotaAnalyzed({ ts: now, tipSent: false, noEdge: false });
           await _sleep(2000); continue;
         }
         // 2026-05-16 audit adversarial #1: live odds drift guard cross-sport.
@@ -18549,8 +18557,13 @@ async function analyzeDotaMapTip(match, token) {
       gates_evaluated: _mlGatesDotaMap,
     }, 'dota2');
     if (rec?.skipped) {
-      log('INFO', 'AUTO-DOTA-MAP', `Tip mapa ${mapN} duplicada: ${pickTeam} @ ${pickOdd}`);
+      log('INFO', 'AUTO-DOTA-MAP', `Tip mapa ${mapN} record-tip skip (${rec.reason || 'n/a'}): ${pickTeam} @ ${pickOdd}`);
       analyzedDota.set(mapKey, { ts: now, tipSent: true });
+      return;
+    }
+    if (!rec?.tipId) {
+      log('WARN', 'AUTO-DOTA-MAP', `record-tip falhou mapa ${mapN}: ${pickTeam} @ ${pickOdd}` +
+        ` (${rec?.error || rec?.reason || 'sem resposta'}) — tip abortada`);
       return;
     }
     if (_isShadowDispatch(rec, 'dota2')) {
