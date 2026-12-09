@@ -8203,19 +8203,13 @@ const server = http.createServer(async (req, res) => {
       const r = await _pandaGet(`/dota2/matches/${psId}`);
       if (r.status !== 200) { sendJson(res, { resolved: false, error: `ps_http_${r.status}` }); return; }
       const match = safeParse(r.body, {});
-      const games = Array.isArray(match?.games) ? match.games : [];
-      const game = games.find(g => g.position === mapN || g.number === mapN);
-      if (!game) { sendJson(res, { resolved: false, reason: 'map_not_found', map: mapN }); return; }
-      if (game.status !== 'finished' || !game.winner) {
-        sendJson(res, { resolved: false, reason: 'map_in_progress', map: mapN, status: game.status });
+      const { state, winner, game } = require('./lib/match-id-resolver').pandaMapWinner(match, mapN);
+      // Pre-tip check, not settle: any map that is over (forfeit included) counts as resolved.
+      if (state === 'finished' || state === 'forfeit' || state === 'unmatched') {
+        sendJson(res, { resolved: true, winner, map: mapN, psId });
         return;
       }
-      const t1 = match.opponents?.[0]?.opponent;
-      const t2 = match.opponents?.[1]?.opponent;
-      let winner = null;
-      if (game.winner.id === t1?.id) winner = t1.name;
-      else if (game.winner.id === t2?.id) winner = t2.name;
-      sendJson(res, { resolved: true, winner, map: mapN, psId });
+      sendJson(res, { resolved: false, reason: `map_${state}`, map: mapN, status: game?.status });
     } catch (e) {
       sendJson(res, { resolved: false, error: e.message }, 500);
     }

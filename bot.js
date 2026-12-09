@@ -18398,8 +18398,8 @@ async function analyzeDotaMapTip(match, token) {
       analyzedDota.set(mapKey, { ts: now, tipSent: false, reason: 'map_already_finished' });
       return;
     }
-    if (mapResult?.reason === 'map_not_found') {
-      // Mapa N ainda não criado no PandaScore — série pode estar entre mapas
+    if (mapResult?.reason === 'map_not_found' || mapResult?.reason === 'map_not_played') {
+      // Mapa N ainda não criado no PandaScore (série entre mapas) ou série já acabou sem ele
       log('DEBUG', 'AUTO-DOTA-MAP', `Skip: mapa ${mapN} ainda não iniciado no PS`);
       analyzedDota.set(mapKey, { ts: now, tipSent: false, reason: 'map_not_started' });
       return;
