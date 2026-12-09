@@ -29937,6 +29937,13 @@ load();
           const fc = _failClosedEvents.length ? { failClosed: _failClosedEvents.slice() } : {};
           sendJson(res, { ok: true, skipped: true, reason, ...extra, ...fc });
         };
+        // Pre-match ML/1X2 off for every sport, shadow included (lib/constants prematchMlBlocked).
+        if (require('./lib/constants').prematchMlBlocked(sport, t)) {
+          log('INFO', 'ML-PREMATCH-OFF', `${sport} ${t.p1 || ''} vs ${t.p2 || ''} ${t.market_type || 'ML'}` +
+            `${t.isShadow ? '/SHADOW' : ''} — ML pré-jogo desligado (<SPORT>_ML_PREMATCH_ENABLED p/ religar)`);
+          _emitSkip('ml_prematch_disabled', { sport });
+          return;
+        }
         if (!t.isShadow || !_temporalShadowBypass) {
           try {
             const _slackS = parseInt(process.env.TEMPORAL_GATE_SLACK_S || '60', 10) || 60;

@@ -68,6 +68,9 @@ module.exports = async function runTests(t) {
     NODE_ENV: 'test',
     // silencia external polls que printam ruído (best effort — não bloqueia se ignored)
     BOT_DISABLED: 'true',
+    // The gates below are exercised with pre-match ML tips, which are off by default.
+    DOTA2_ML_PREMATCH_ENABLED: 'true',
+    CS_ML_PREMATCH_ENABLED: 'true',
   };
 
   let serverStdout = '', serverStderr = '';
@@ -293,6 +296,14 @@ module.exports = async function runTests(t) {
     // server.js L24493-24501: query league_blocks WHERE sport=? AND league=?
     // AND unblocked_at IS NULL → _emitSkip('league_blocked').
     // Seed: INSERT em league_blocks com unblocked_at=NULL (entry ativo).
+    await t.test('ml_prematch_disabled: pre-match ML shadow tip for a sport not re-enabled → skipped', async () => {
+      const r = await httpJson(port, 'POST', '/record-tip?sport=valorant', {
+        matchId: 'test_val_prematch_' + Date.now(), eventName: 'VCT', p1: 'PreA', p2: 'PreB',
+        tipParticipant: 'PreA', odds: 1.85, ev: 8.5, isShadow: 1,
+      }, AUTH);
+      t.assert(r.body.skipped === true && r.body.reason === 'ml_prematch_disabled', JSON.stringify(r.body));
+    });
+
     await t.test('league_blocked: eventName em league_blocks → rejected', async () => {
       const Database = require('better-sqlite3');
       const blockedLeague = 'TestBlockedLeague_' + Date.now();
