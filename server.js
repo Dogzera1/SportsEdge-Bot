@@ -2031,6 +2031,119 @@ async function fetchEsportsOddsOneBatch(batch, batchIndex0, totalBatches) {
   return { ok: true, status: 200 };
 }
 
+// ── LoL live fair-odds alerts (docs/superpowers/specs/2026-12-09-lol-live-fair-odds-design.md) ──
+// Runs right after each Pinnacle LoL live refresh (no own cron). On a ≥5pp move of the de-vigged
+// line it DMs the admin the minimum odd worth taking at a BR book and records a SHADOW tip (P2).
+const _lolLiveFair = { tracker: null, seq: new Map(), quotes: [] };
+
+function _postLocalJson(pathAndQuery, body) {
+  return new Promise((resolve, reject) => {
+    const s = JSON.stringify(body);
+    const headers = { 'content-type': 'application/json', 'content-length': Buffer.byteLength(s) };
+    if (process.env.RECORD_TIP_TOKEN) headers['x-record-tip-token'] = process.env.RECORD_TIP_TOKEN;
+    const rq = http.request({ hostname: '127.0.0.1', port: PORT, path: pathAndQuery, method: 'POST', headers,
+      timeout: 10000 }, (r) => {
+      let d = '';
+      r.on('data', c => { d += c; });
+      r.on('end', () => resolve(safeParse(d, {})));
+    });
+    rq.on('error', reject);
+    rq.on('timeout', () => rq.destroy(new Error('timeout')));
+    rq.end(s);
+  });
+}
+
+// PandaScore live entry for the Pinnacle pair (either order) → ps id + series score oriented to team1.
+async function _findLivePsMatch(team1, team2) {
+  const list = await getPandaScoreLolMatches().catch(() => []);
+  const a = norm(team1), b = norm(team2);
+  for (const m of Array.isArray(list) ? list : []) {
+    if (m.status !== 'live' || !String(m.id).startsWith('ps_')) continue;
+    const x = norm(m.team1), y = norm(m.team2);
+    if (x === a && y === b) return { psId: String(m.id).slice(3), score1: m.score1, score2: m.score2 };
+    if (x === b && y === a) return { psId: String(m.id).slice(3), score1: m.score2, score2: m.score1 };
+  }
+  return null;
+}
+
+async function _sendLolLiveFairDm(text) {
+  const { httpsPost } = require('./lib/utils');
+  const token = String(process.env.TELEGRAM_TOKEN_ESPORTS || '').trim();
+  const ids = String(process.env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (!token || !ids.length) { log('WARN', 'LOL-LIVE-FAIR', 'TELEGRAM_TOKEN_ESPORTS/ADMIN_USER_IDS ausente'); return; }
+  const url = `https://api.telegram.org/bot${token}/sendMessage`;
+  for (const chatId of ids) {
+    const r = await httpsPost(url, { chat_id: chatId, text, parse_mode: 'Markdown' }, {}, 10000);
+    // Team names with "_" / "*" break Markdown → resend plain rather than lose the alert.
+    if (r.status !== 200) await httpsPost(url, { chat_id: chatId, text: text.replace(/[*`]/g, '') }, {}, 10000);
+  }
+}
+
+async function _sendLolLiveFairAlert(q, move, quotes) {
+  const LF = require('./lib/lol-live-fair');
+  const pickFor = side => (side === 1
+    ? { pick: q.team1, minOdd: q.minOdd1, fairP: q.fairP1, fairOdd: q.fairOdd1 }
+    : { pick: q.team2, minOdd: q.minOdd2, fairP: q.fairP2, fairOdd: q.fairOdd2 });
+  const p = pickFor(move.side);
+  if (p.minOdd == null) return; // outside [1.20, 5.00]: not a bettable recommendation
+  const ps = await _findLivePsMatch(q.team1, q.team2);
+  const seq = (_lolLiveFair.seq.get(q.matchupId) || 0) + 1;
+  _lolLiveFair.seq.set(q.matchupId, seq);
+  const record = LF.buildAlertRecord({ psId: ps?.psId, market: q.market, period: q.period, side: move.side,
+    team1: q.team1, team2: q.team2, league: q.league, minOdd: p.minOdd, fairP: p.fairP, seq });
+  let tipId = null;
+  if (record) {
+    const rec = await _postLocalJson('/record-tip?sport=lol', record).catch(e => ({ error: e.message }));
+    tipId = rec?.tipId || null;
+    if (!tipId) log('WARN', 'LOL-LIVE-FAIR', `record-tip sem tipId: ${rec?.reason || rec?.error || 'n/a'}`);
+  }
+  const s = quotes.find(x => x.matchupId === q.matchupId && x.market === 'series');
+  const sp = s && (move.side === 1 ? { fair: s.fairOdd1, min: s.minOdd1 } : { fair: s.fairOdd2, min: s.minOdd2 });
+  const seriesLine = q.market === 'map' && sp
+    ? `Série: ${p.pick} justa ${sp.fair.toFixed(2)}${sp.min ? ` · mín ${sp.min.toFixed(2)}` : ''}` : null;
+  const marketLabel = q.market === 'map'
+    ? `Mapa ${q.period}${ps ? ` (série ${ps.score1}-${ps.score2})` : ''}` : 'Série';
+  await _sendLolLiveFairDm(LF.formatAlert({ team1: q.team1, team2: q.team2, league: q.league, marketLabel,
+    pick: p.pick, minOdd: p.minOdd, fairOdd: p.fairOdd, fairP: p.fairP, pinAgeSec: q.pinAgeSec,
+    deltaPp: move.deltaPp, tipId, seriesLine }));
+  log('INFO', 'LOL-LIVE-FAIR', `alert ${q.team1} vs ${q.team2} ${marketLabel}: ${p.pick} ≥${p.minOdd.toFixed(2)}` +
+    ` (+${move.deltaPp.toFixed(1)}pp) tip=${tipId || '-'}`);
+}
+
+async function runLolLiveFairCycle() {
+  if (!/^(1|true|yes)$/i.test(String(process.env.LOL_LIVE_FAIR_ENABLED || ''))) return;
+  const LF = require('./lib/lol-live-fair');
+  if (!_lolLiveFair.tracker) _lolLiveFair.tracker = LF.createMoveTracker();
+  const refreshMin = Math.max(1, parseInt(process.env.PINNACLE_LOL_LIVE_REFRESH_MIN || '2', 10) || 2);
+  const now = Date.now();
+  const quotes = [];
+  for (const e of Object.values(oddsCache)) {
+    if (e?.source !== 'pinnacle' || !e.isLive || !LF.isFresh(e._fetchedAt, now, refreshMin)) continue;
+    const matchupId = String(e.fixtureId || '').replace(/^pin_/, '');
+    const base = { matchupId, team1: e.t1Name, team2: e.t2Name, league: e.league,
+      pinAgeSec: (now - e._fetchedAt) / 1000 };
+    const series = LF.quoteLegs(e.t1, e.t2);
+    if (series) quotes.push({ ...base, market: 'series', period: null, ...series });
+    // Markets cache TTL is 10s → the 5 lookups share one fetch. Pinnacle team1 = home.
+    const periods = [];
+    for (let p = 1; p <= 5; p++) {
+      periods.push(await pinnacle.getMatchupMoneylineByPeriod(matchupId, p).catch(() => null));
+    }
+    const period = LF.pickCurrentMapPeriod(periods);
+    const line = period ? periods.find(r => r && r.period === period) : null;
+    const map = line ? LF.quoteLegs(line.oddsHome, line.oddsAway) : null;
+    if (map) quotes.push({ ...base, market: 'map', period, ...map });
+  }
+  _lolLiveFair.quotes = quotes;
+  for (const q of quotes) {
+    const key = `${q.matchupId}|${q.market === 'map' ? `map${q.period}` : 'series'}`;
+    const move = _lolLiveFair.tracker.observe(key, q.matchupId, q.fairP1);
+    if (!move) continue;
+    await _sendLolLiveFairAlert(q, move, quotes)
+      .catch(err => log('WARN', 'LOL-LIVE-FAIR', `alert ${q.team1} vs ${q.team2}: ${err.message}`));
+  }
+}
+
 // ── Fetch de odds LoL via Pinnacle guest API (substitui OddsPapi travada) ──
 // Pinnacle sportId=12 (E-Sports), filtra por "League of Legends" no league.name.
 // Ignora mercados "(Kills)" (total kills) — só queremos match winner.
@@ -5290,6 +5403,19 @@ const server = http.createServer(async (req, res) => {
   if (needsAdmin && !requireAdmin(req, res)) return;
 
   // ── Esports Endpoints (sem scrapers) ──
+  // Current LoL live fair/min odds (last runLolLiveFairCycle) — feeds the bot's "⚖️ Fair Odds" button.
+  if (p === '/lol-live-fair') {
+    if (!requireLoopbackOrAdmin(req, res)) return;
+    const enabled = /^(1|true|yes)$/i.test(String(process.env.LOL_LIVE_FAIR_ENABLED || ''));
+    const quotes = _lolLiveFair.quotes.map(q => ({
+      team1: q.team1, team2: q.team2, league: q.league, market: q.market, period: q.period,
+      fairOdd1: q.fairOdd1, fairOdd2: q.fairOdd2, minOdd1: q.minOdd1, minOdd2: q.minOdd2,
+      pinAgeSec: Math.round(q.pinAgeSec),
+    }));
+    sendJson(res, { ok: true, enabled, quotes });
+    return;
+  }
+
   if (p === '/lol-matches') {
     // Primário: getSchedule + getLive (arush); PandaScore sempre para live status (LPL)
     let riotMatches = await getLoLMatchesArush();
@@ -40577,7 +40703,10 @@ server.listen(PORT, BIND_HOST, () => {
     // Refresh rápido apenas quando há matches live cacheados (odds live mudam rápido)
     setInterval(_wrapServerCron('pinnacle_lol_live_refresh', () => {
       const hasLive = Object.values(oddsCache).some(v => v?.source === 'pinnacle' && v?.isLive);
-      if (hasLive) return fetchLoLOddsFromPinnacle();
+      if (hasLive) {
+        return fetchLoLOddsFromPinnacle().then(() => runLolLiveFairCycle()
+          .catch(e => log('WARN', 'LOL-LIVE-FAIR', `cycle: ${e.message}`)));
+      }
     }), pinLiveMin * 60 * 1000);
     log('INFO', 'ODDS', `Pinnacle LoL: refresh full=${pinRefreshMin}min, live=${pinLiveMin}min (quando há live)`);
   }

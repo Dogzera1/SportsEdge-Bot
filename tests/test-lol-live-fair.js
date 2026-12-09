@@ -53,4 +53,48 @@ module.exports = function (t) {
     assert.strictEqual(alerts, L.MAX_ALERTS_PER_MATCH);
     assert.strictEqual(L.MAX_ALERTS_PER_MATCH, 6);
   });
+
+  t.test('pickCurrentMapPeriod: lowest open period', () => {
+    assert.strictEqual(L.pickCurrentMapPeriod([{ period: 1, status: 'closed' }, { period: 2, status: 'open' },
+      { period: 3, status: 'open' }]), 2);
+  });
+
+  t.test('pickCurrentMapPeriod: nothing open (between maps, fetch failures) → null', () => {
+    assert.strictEqual(L.pickCurrentMapPeriod([null, { period: 1, status: 'closed' }, null]), null);
+  });
+
+  const base = { psId: '77', side: 1, team1: 'T1', team2: 'Gen.G', league: 'LCK', minOdd: 1.854, fairP: 0.556 };
+
+  t.test('buildAlertRecord: no PandaScore id → not recorded', () => {
+    assert.strictEqual(L.buildAlertRecord({ ...base, psId: null, market: 'series', period: null, seq: 1 }), null);
+  });
+
+  t.test('buildAlertRecord: map alert → MAP<N>_WINNER shadow row with seq suffix', () => {
+    const r = L.buildAlertRecord({ ...base, market: 'map', period: 2, seq: 3 });
+    assert.strictEqual(r.matchId, 'ps_77_MAP2::livefair::3');
+    assert.strictEqual(r.market_type, 'MAP2_WINNER');
+    assert.strictEqual(r.isShadow, 1);
+    assert.strictEqual(r.tipParticipant, 'T1');
+    assert.strictEqual(r.odds, '1.85');
+  });
+
+  t.test('buildAlertRecord: ev = EV% of taking the minimum odd at the fair prob (/record-tip requires it)', () => {
+    const r = L.buildAlertRecord({ ...base, market: 'series', period: null, seq: 1 });
+    assert.strictEqual(r.ev, ((1.854 * 0.556 - 1) * 100).toFixed(1));
+  });
+
+  t.test('buildAlertRecord: series alert → ML shadow row', () => {
+    const r = L.buildAlertRecord({ ...base, side: 2, market: 'series', period: null, seq: 1 });
+    assert.strictEqual(r.matchId, 'ps_77::livefair::1');
+    assert.strictEqual(r.market_type, 'ML');
+    assert.strictEqual(r.tipParticipant, 'Gen.G');
+    assert.strictEqual(r.modelLabel, 'lol-live-fair');
+  });
+
+  t.test('formatAlert: shows the minimum odd and the #id /confirm needs', () => {
+    const txt = L.formatAlert({ team1: 'T1', team2: 'Gen.G', league: 'LCK', marketLabel: 'Mapa 2', pick: 'T1',
+      minOdd: 1.85, fairOdd: 1.79, fairP: 0.559, pinAgeSec: 40, deltaPp: 7, tipId: 4821, seriesLine: null });
+    assert.ok(txt.includes('≥ *1.85*'), txt);
+    assert.ok(txt.includes('#4821'), txt);
+  });
 };
