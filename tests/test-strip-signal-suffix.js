@@ -19,6 +19,16 @@ module.exports = function (t) {
     assert.deepStrictEqual(parsePandaResultId('dota2_ps_5'), { rawId: 'dota2_ps_5', mapN: null, baseId: 'dota2_ps_5' });
     assert.deepStrictEqual(parsePandaResultId(undefined), { rawId: '', mapN: null, baseId: '' });
   });
+  t.test('pandaMapWinner: finished map → winner name by opponent id; other states unresolved', () => {
+    const { pandaMapWinner } = require('../lib/match-id-resolver');
+    const m = {
+      opponents: [{ opponent: { id: 1, name: 'NAVI' } }, { opponent: { id: 2, name: 'FaZe' } }],
+      games: [{ position: 1, status: 'finished', winner: { id: 2 } }, { position: 2, status: 'running', winner: null }],
+    };
+    assert.deepStrictEqual(pandaMapWinner(m, 1), { state: 'finished', winner: 'FaZe' });
+    assert.deepStrictEqual(pandaMapWinner(m, 2), { state: 'in_progress', winner: null });
+    assert.deepStrictEqual(pandaMapWinner(m, 3), { state: 'not_found', winner: null });
+  });
   t.test('stripSignalSuffix: plain and empty ids unchanged', () => {
     assert.strictEqual(stripSignalSuffix('ps_9'), 'ps_9');
     assert.strictEqual(stripSignalSuffix(''), '');

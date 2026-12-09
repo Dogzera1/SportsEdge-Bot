@@ -9939,6 +9939,25 @@ setInterval(load, 10000);
       }
     }
 
+    // CS per-map via PandaScore games[] when the id carries the PS match id (verified 2026-12-09: PS
+    // exposes CS per-map winners). HLTV below stays the source for non-PS ids and PS gaps.
+    const _psMapId = _mapSuffix && sport === 'cs' ? rawId.match(/^cs_ps_(\d+)_MAP\d+$/) : null;
+    if (_psMapId) {
+      const mapN = parseInt(_mapSuffix[1], 10);
+      const m = safeParse((await _pandaGet(`/matches/${_psMapId[1]}`)).body, {});
+      const res = require('./lib/match-id-resolver').pandaMapWinner(m, mapN);
+      const p1 = m.opponents?.[0]?.opponent?.name || t1 || '';
+      const p2 = m.opponents?.[1]?.opponent?.name || t2 || '';
+      if (res.state === 'finished') {
+        stmts.upsertMatchResult.run(rawId, 'cs', p1, p2, res.winner, '', m.league?.name || '');
+        try { stmts.insertMatchResultSource.run(rawId, 'cs', 'pandascore', p1, p2, res.winner, ''); } catch (_) {}
+        return { resolved: true, winner: res.winner, map: mapN, score: '' };
+      }
+      if (res.state === 'in_progress') return { resolved: false, reason: 'map_in_progress', map: mapN };
+      // Series over and map absent → never played (Bo3 ended 2-0).
+      if (m.status === 'finished') return { resolved: false, reason: 'map_not_played', map: mapN };
+    }
+
     // CS per-map: HLTV match page parser
     if (_mapSuffix && sport === 'cs' && t1 && t2) {
       const mapN = parseInt(_mapSuffix[1], 10);
@@ -10054,7 +10073,8 @@ setInterval(load, 10000);
 
   if (p === '/cs-result') {
     if (!_matchResultRateLimit(req, res, p)) return;
-    const rawId = parsed.query.matchId || '';
+    // Signal tips (cs-live-fair) carry "::<tag>::<n>" — the result belongs to the base id.
+    const rawId = require('./lib/match-id-resolver').stripSignalSuffix(parsed.query.matchId);
     const t1 = parsed.query.team1 || '';
     const t2 = parsed.query.team2 || '';
     const sentAt = parsed.query.sentAt || '';
@@ -10072,7 +10092,7 @@ setInterval(load, 10000);
 
   if (p === '/valorant-result') {
     if (!_matchResultRateLimit(req, res, p)) return;
-    const rawId = parsed.query.matchId || '';
+    const rawId = require('./lib/match-id-resolver').stripSignalSuffix(parsed.query.matchId);
     const t1 = parsed.query.team1 || '';
     const t2 = parsed.query.team2 || '';
     const sentAt = parsed.query.sentAt || '';
