@@ -1,24 +1,13 @@
 /**
- * Settle name-match: tabelas REAIS de alias (server.js não é require-able —
- * sobe o servidor —, então o literal é extraído do fonte).
+ * Settle name-match com as tabelas reais de alias (lib/esports-aliases, lib/football-poisson-trained).
  *
  * Football: row-find e win/loss usam a mesma tabela (_TEAM_ALIASES) e o mesmo _norm
  * (strip de/da/do); win/loss via footballNameMatch.
  */
 
-const fs = require('fs');
-const path = require('path');
 const { nameMatches } = require('../lib/name-match');
+const { LOL_ALIASES } = require('../lib/esports-aliases');
 const { _norm, _TEAM_ALIASES, footballNameMatch } = require('../lib/football-poisson-trained');
-
-function loadAliasTable(name) {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  const start = src.indexOf(`const ${name} = {`);
-  if (start < 0) throw new Error(`${name} não encontrado em server.js`);
-  const open = src.indexOf('{', start);
-  const close = src.indexOf('\n};', open);
-  return new Function(`return (${src.slice(open, close + 2)});`)();
-}
 
 // Espelha o row-find inline do settle (server.js, Tentativa 3 football).
 function rowFindMatches(tipT1, tipT2, rowT1, rowT2) {
@@ -34,8 +23,6 @@ function rowFindMatches(tipT1, tipT2, rowT1, rowT2) {
 }
 
 module.exports = function runTests(t) {
-  const LOL_ALIASES = loadAliasTable('LOL_ALIASES');
-
   t.test('football win/loss: "Inter" sozinho nunca vira win (quarantine)', () => {
     for (const winner of ['Internacional', 'Internazionale', 'FC Internazionale Milano']) {
       const r = footballNameMatch('Inter', winner);

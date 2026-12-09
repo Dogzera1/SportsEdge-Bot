@@ -26,6 +26,7 @@ const footballData  = require('./lib/football-data');
 const apiFootball   = require('./lib/api-football');
 const { tennisSinglePlayerNameMatch, tennisPairMatchesPlayers } = require('./lib/tennis-match');
 const { nameMatches } = require('./lib/name-match');
+const { LOL_ALIASES, CS_ALIASES } = require('./lib/esports-aliases');
 const { getLeagueTier } = require('./lib/league-tier');
 // Report-only tennis tier labels for /admin/tips-by-confidence and /admin/tips-by-format.
 const _TENNIS_TIER_LABELS = ['tier1_slam_masters', 'tier2_atp_wta_main', 'tier3_challenger_itf'];
@@ -2035,23 +2036,15 @@ async function fetchEsportsOddsOneBatch(batch, batchIndex0, totalBatches) {
 // 2026-12-09-cs-live-fair-odds-design.md) ──
 // Runs right after each Pinnacle live refresh (no own cron). On a ≥5pp move of the de-vigged line it
 // DMs the admin the minimum odd worth taking at a BR book and records a SHADOW tip (P2).
-// CS2 Pinnacle ↔ PandaScore team aliases (nameMatches format: canonical → variants). Shared by
-// /cs-matches pairing and the CS live-fair PandaScore lookup.
-const CS_ALIASES = {
-  betboomteam: ['bbteam', 'bb'],
-  g2: ['g2a'],
-};
-
-// Getters, not values: LOL_ALIASES is declared further down this file (TDZ at module load).
 const _LIVE_FAIR_SPORTS = {
   lol: {
     enabledEnv: 'LOL_LIVE_FAIR_ENABLED', tokenEnv: 'TELEGRAM_TOKEN_ESPORTS', tag: 'LOL-LIVE-FAIR', psPrefix: 'ps_',
-    psMatches: () => getPandaScoreLolMatches(), aliases: () => LOL_ALIASES,
+    psMatches: () => getPandaScoreLolMatches(), aliases: LOL_ALIASES,
     entries: async () => require('./lib/lol-live-fair').lolEntriesFromOddsCache(oddsCache),
   },
   cs: {
     enabledEnv: 'CS_LIVE_FAIR_ENABLED', tokenEnv: 'TELEGRAM_TOKEN_CS', tag: 'CS-LIVE-FAIR', psPrefix: 'cs_ps_',
-    psMatches: () => getPandaScoreCsMatches(), aliases: () => CS_ALIASES,
+    psMatches: () => getPandaScoreCsMatches(), aliases: CS_ALIASES,
     entries: async () => require('./lib/lol-live-fair').csEntriesFromPinnacle(await getPinnacleCsMatches()),
   },
 };
@@ -2084,7 +2077,7 @@ async function _findLivePsMatch(sport, team1, team2) {
   const cfg = _LIVE_FAIR_SPORTS[sport];
   const list = await cfg.psMatches().catch(() => []);
   const same = (x, y) => {
-    const r = nameMatches(x, y, { aliases: cfg.aliases() });
+    const r = nameMatches(x, y, { aliases: cfg.aliases });
     return r.match && r.method !== 'substring_weak';
   };
   for (const m of Array.isArray(list) ? list : []) {
@@ -2665,133 +2658,6 @@ function estimateMapMlFromSeriesOdds(baseOdds, opts) {
   };
 }
 
-// ── Suporte a Apelidos/Abreviações de Times ──
-const LOL_ALIASES = {
-  // LCK
-  'nongshimredforce': ['ns', 'nongshim', 'nsredforce'],
-  'hanwhalifeesports': ['hle', 'hanwha', 'hanwhalife'],
-  'dpluskia': ['dk', 'dplus', 'dwg', 'damwon'],
-  'kiwoomdrx': ['drx'],
-  'ktrolster': ['kt'],
-  'geng': ['gen', 'gengolden', 'gengaming'],
-  't1': ['skt', 'skt1'],
-  'hanwhajinbrion': ['brion', 'bro', 'hanjinbrion', 'jinbrion'],
-  // Rosters Challengers (LCK CL) só casam com variante que carrega o sufixo:
-  // antes 'bro'/'dns' expandiam pro main E pro academy → tip do main settlava
-  // contra winner "BRO Challengers" (mesma classe do P0 LoL #4607).
-  'brochallengers': ['brocl', 'brionchallengers', 'hanjinbrionchallengers', 'okbrionchallengers'],
-  'dnsoopers': ['dns', 'soopers'],
-  'dnschallengers': ['dnscl', 'dnsooperschallengers', 'sooperschallengers'],
-  'fearx': ['fearxesports', 'fx'],
-  // LCS
-  'cloud9': ['c9'],
-  'teamliquid': ['tl', 'liquid'],
-  'flyquest': ['fly', 'fq'],
-  '100thieves': ['100t'],
-  // 'dig' é a sigla da Dignitas; Disguised = 'dsg'. Antes 'dig' nas duas
-  // fazia Dignitas casar Disguised (ambas LTA North 2025) no win/loss.
-  'digitalsports': ['disguised', 'dsg'],
-  'dignitas': ['dig', 'digs', 'team dignitas'],
-  'disguised': ['dsg'],
-  'shopifyrebellion': ['sr', 'shopify', 'rebellion'],
-  'sentinels': ['sen'],
-  'lyongaming': ['lg', 'lyon'],
-  // LEC
-  'giantsgaming': ['gnt', 'giants'],
-  'teamvitality': ['vit', 'vitality'],
-  'fnatic': ['fnc'],
-  'rogue': ['rog'],
-  'movistarkoi': ['koi', 'movistar'],
-  'natusvincere': ['navi', 'nv'],
-  'skgaming': ['sk'],
-  'teamheretics': ['th', 'heretics'],
-  'giantx': ['gx'],
-  'shifters': ['skgamingshifters'],
-  'madlions': ['mad'],
-  'bds': ['bdsgaming', 'bdsesport'],
-  'g2esports': ['g2'],
-  // LPL
-  'jdggaming': ['jdg', 'jd'],
-  'beijingjdgesports': ['jdg', 'jdggaming', 'jd'],
-  // 'blg'/'bilibili' = só Bilibili Gaming (478 jogos LoL + 130 Val no DB). Saiu a entrada
-  // 'bilibiliblaze' que dividia as duas siglas: o nome não existe no DB e a academy real
-  // é "Bilibili Gaming Junior" (LDL), que fica sem alias (main ⊂ Junior → quarantine).
-  'bilibiligaming': ['blg', 'bilibili'],
-  'ninerosters': ['ninerosters'],
-  'weibo': ['wbg', 'weiboesports', 'weibogaming'],
-  'wbgesports': ['wbg', 'weibo', 'weibogaming'],
-  'weibogaming': ['wbg', 'weiboesports', 'weibo'],
-  'topesports': ['tes'],
-  'invictusgaming': ['ig'],
-  'anyoneslegend': ['al', 'anyone'],
-  'longzhutigers': ['lgt', 'longzhu'],
-  'funplusphoenix': ['fpx'],
-  'edwardgaming': ['edg'],
-  // 'rng' = só o main (231 jogos LPL/TI/VCT no DB como "Royal Never Give Up"). A entrada
-  // da academy RNG High School (ausente do DB) dividia 'rng' → tip "RNG" casaria a academy
-  // no win/loss; academy sem alias, como as rosters Challengers acima.
-  'royalnevergiveuprng': ['rng', 'royalnevergiveup'],
-  'lgdesports': ['lgd'],
-  'omgesports': ['omg'],
-  'vici': ['vg', 'vicigaming'],
-  // LPL — Riot API usa prefixo de cidade, OddsPapi não
-  'xianteamwe': ['teamwe', 'we'],
-  'shenzhenninjasinpyjamas': ['ninjasinpyjamas', 'nip', 'ninjas', 'nipesports'],
-  'ninjasinpyjamas': ['nip', 'shenzhenninjasinpyjamas', 'ninjas'],
-  // CBLOL
-  'paingaming': ['png', 'pain'],
-  'redcanidskalunga': ['redcanids', 'red'],
-  'fluxo': ['flx'],
-  'kabum': ['kbm'],
-  'loud': ['lod'],
-  'isurus': ['isr'],
-  'vivokeydstars': ['keydstars', 'keyd', 'vivo'],
-  'keydstars': ['keyd', 'vivo', 'vivokeydstars'],
-  // LLA / LTA
-  'losleviatanesports': ['leviatan', 'losleviatan', 'los'],
-  'leviatanesports': ['leviatan', 'losleviatan'],
-  // Prime League (Alemanha)
-  'berlininternationalgaming': ['big', 'berlin'],
-  'g2nord': ['g2n'],
-  'ewieeinfachesports': ['ewe', 'ewieeinfach'],
-  'vfbstuttgart': ['vfb', 'stuttgart'],
-  'vfbesports': ['vfb', 'stuttgart'],
-  'eintrachtfrankfurt': ['sge', 'frankfurt', 'eintracht'],
-  'eintrachtspandau': ['spandau', 'efs'],
-  'kauflandhangryknights': ['hk', 'hangryknights'],
-  'unicornsoflovesexyedition': ['uol', 'unicorns', 'unicornsoflove'],
-  'rossmanncentaurs': ['centaurs', 'rossmann'],
-  'teamorangegaming': ['tog', 'orange'],
-  // Hellenic Legends League (Grécia)
-  'goalesports': ['goal'],
-  'theparadox': ['paradox'],
-  // LoL Italian Tournament
-  'gmblersesports': ['gmblers', 'gmb'],
-  'aeternaesports': ['aeterna'],
-  'colossalgaming': ['colossal', 'clg'],
-  'zenaesports': ['zena'],
-  'ekoesports': ['eko'],
-  'stonehengeesports': ['stonehenge', 'shg'],
-  'hmble': ['humble'],
-  // Road of Legends (Portugal)
-  'senshiesports': ['senshi'],
-  'senshiesportsclub': ['senshi'],
-  'fritesesportsclub': ['frites'],
-  'mythesports': ['myth'],
-  'onceuponateam': ['ouat'],
-  // NACL
-  'ccgesports': ['ccg', 'ccgesport'],
-  'supernova': ['snv', 'supernovaesports', 'supernovagg'],
-  'doradogaming': ['dorado'],
-  'nrgesports': ['nrg'],
-  'citadelgaming': ['citadel'],
-  // LCP
-  'relovedeepcrossgaming': ['deepcrossgaming', 'deepcross'],
-  'groundzerogaming': ['gzg', 'gz'],
-  'detonationfocusme': ['dfm'],
-};
-
-// ── Football team aliases (settle path) ──
 
 function findOdds(sport, t1, t2) {
   const nt1 = norm(t1), nt2 = norm(t2);
