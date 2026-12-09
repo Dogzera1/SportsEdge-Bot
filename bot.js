@@ -28461,6 +28461,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         await serverGet(`/sync-pandascore-results?days=5`, 'esports', adminHdr).catch(() => {});
       } catch (_) {}
 
+      try {
+        // Dota totalKills (per map): kills come from OpenDota, not match_results.
+        await require('./lib/dota-map-kills').settleDotaMapKills(db);
+      } catch (e) { log('WARN', 'MT-SHADOW', `dota kills settle: ${e.message}`); }
+
       const { settleShadowTips } = require('./lib/market-tips-shadow');
       const r = settleShadowTips(db);
       // skippedNoCandidate is mostly matches not played yet (MT is scanned days ahead), not a stuck settle.
