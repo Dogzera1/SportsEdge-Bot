@@ -56,6 +56,24 @@ module.exports = function (t) {
   });
 
   // Live lookback: only games whose resolved_at is the kickoff look before sent_at.
+  t.test('footballNameMatch: PT pick vs EN winner and do/da names match via the single table', () => {
+    const { footballNameMatch } = require('../lib/football-poisson-trained');
+    t.assert(footballNameMatch('Costa do Marfim', 'Ivory Coast').match, 'costa do marfim');
+    t.assert(footballNameMatch('Vasco da Gama', 'Vasco').match, 'vasco');
+    t.assert(footballNameMatch('Clube do Remo', 'Remo').match, 'remo');
+    t.assert(!footballNameMatch('França', 'Argentina').match, 'loss');
+  });
+
+  t.test('footballNameMatch: Milan pick vs Inter Milan winner is never a win (derby)', () => {
+    const { footballNameMatch } = require('../lib/football-poisson-trained');
+    t.assert(!footballNameMatch('Milan', 'Inter Milan').match);
+  });
+
+  t.test('footballNameMatch: bare Inter vs Internacional stays substring_weak (quarantine)', () => {
+    const { footballNameMatch } = require('../lib/football-poisson-trained');
+    t.assert(footballNameMatch('Inter', 'Internacional').method === 'substring_weak');
+  });
+
   t.test('live lookback: kickoff-stamped games look back one match length', () => {
     t.assert(liveLookbackHours('football') === 3 && liveLookbackHours('tennis') === 4, 'football/tennis');
     t.assert(settleLookbackMinutes('football') === 180, 'football minutes');

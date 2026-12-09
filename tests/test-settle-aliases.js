@@ -2,15 +2,14 @@
  * Settle name-match: tabelas REAIS de alias (server.js não é require-able —
  * sobe o servidor —, então o literal é extraído do fonte).
  *
- * Football tem 2 name-matches distintos no settle:
- *   - row-find: _TEAM_ALIASES + _norm (strip de/da/do), exige os 2 times
- *   - win/loss: FOOTBALL_ALIASES + norm via nameMatches (NÃO strip "do")
+ * Football: row-find e win/loss usam a mesma tabela (_TEAM_ALIASES) e o mesmo _norm
+ * (strip de/da/do); win/loss via footballNameMatch.
  */
 
 const fs = require('fs');
 const path = require('path');
 const { nameMatches } = require('../lib/name-match');
-const { _norm, _TEAM_ALIASES } = require('../lib/football-poisson-trained');
+const { _norm, _TEAM_ALIASES, footballNameMatch } = require('../lib/football-poisson-trained');
 
 function loadAliasTable(name) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
@@ -35,19 +34,18 @@ function rowFindMatches(tipT1, tipT2, rowT1, rowT2) {
 }
 
 module.exports = function runTests(t) {
-  const FOOTBALL_ALIASES = loadAliasTable('FOOTBALL_ALIASES');
   const LOL_ALIASES = loadAliasTable('LOL_ALIASES');
 
   t.test('football win/loss: "Inter" sozinho nunca vira win (quarantine)', () => {
     for (const winner of ['Internacional', 'Internazionale', 'FC Internazionale Milano']) {
-      const r = nameMatches('Inter', winner, { aliases: FOOTBALL_ALIASES });
+      const r = footballNameMatch('Inter', winner);
       t.assert(r.match === false, `"Inter" vs "${winner}" não pode casar (got ${r.method})`);
       t.assert(r.method === 'substring_weak', `"Inter" vs "${winner}" deve ir pra quarantine (got ${r.method})`);
     }
   });
 
   t.test('football win/loss: formas inequívocas casam o time certo', () => {
-    const ok = (a, b) => nameMatches(a, b, { aliases: FOOTBALL_ALIASES }).match;
+    const ok = (a, b) => footballNameMatch(a, b).match;
     t.assert(ok('Inter Milan', 'FC Internazionale Milano'), 'Inter Milan × FC Internazionale Milano');
     t.assert(ok('Inter de Milão', 'Internazionale'), 'Inter de Milão × Internazionale');
     t.assert(ok('SC Internacional', 'Internacional'), 'SC Internacional × Internacional');

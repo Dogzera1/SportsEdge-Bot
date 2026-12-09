@@ -2792,79 +2792,6 @@ const LOL_ALIASES = {
 };
 
 // ── Football team aliases (settle path) ──
-// 2026-05-14: caller `nameMatches(tip, winner, {aliases: null})` em football
-// não tinha dicionário → QUARANTINE substring_weak recorrente. Audit log
-// captou "Clube do Remo" vs winner="Remo" 3× em 22min sem resolver.
-// Match seguir convenção LOL_ALIASES: key = norm(canonical), value = [norm variantes].
-// Brasileirão Série A/B precisam mais aliases — adicionar conforme audit logs.
-const FOOTBALL_ALIASES = {
-  // Brasileirão (Série A / B / Copa do Brasil)
-  'clubedoremo': ['remo'],
-  'remo': ['clubedoremo'],
-  'vascodagama': ['vasco'],
-  'vasco': ['vascodagama'],
-  'atleticomineiro': ['atleticomg', 'galo'],
-  'atleticomg': ['atleticomineiro'],
-  'athleticoparanaense': ['athleticopr', 'furacao'],
-  'athleticopr': ['athleticoparanaense'],
-  'saopaulofc': ['saopaulo'],
-  'saopaulo': ['saopaulofc'],
-  // "Inter" sozinho é ambíguo (Internacional BR × Internazionale IT; match_results
-  // da ESPN tem os dois) → sem alias de propósito: nameMatches cai em
-  // substring_weak → QUARANTINE manual, nunca win/loss. Só formas inequívocas.
-  'internacional': ['scinternacional'],
-  'internazionale': ['intermilan', 'intermilao', 'interdemilao', 'fcinternazionalemilano'],
-  'cruzeiroec': ['cruzeiro'],
-  'cruzeiro': ['cruzeiroec'],
-  'bahiaec': ['bahia'],
-  'bahia': ['bahiaec'],
-  'botafogofr': ['botafogo'],
-  'botafogo': ['botafogofr'],
-  'gremio': ['gremiofbpa'],
-  'gremiofbpa': ['gremio'],
-  // ── Seleções — win/loss match (pick PT-BR do aggregator vs winner EN da ESPN).
-  // 2026-06-16: row-finding usa _TEAM_ALIASES (lib/football-poisson-trained, _norm
-  // que strip de/da/do); ESTE path (nameMatches) usa norm() de lib/utils que NÃO
-  // strip do → daí costadomarfim/africadosul/coreiadosul COM 'do'. Sem isto a tip
-  // achava o jogo mas settlava loss mesmo o time escolhido tendo vencido (Ex:
-  // França venceu 3-1 mas tip França marcava loss). Só seleções com norm PT ≠ EN.
-  'brasil': ['brazil'], 'brazil': ['brasil'],
-  'franca': ['france'], 'france': ['franca'],
-  'alemanha': ['germany'], 'germany': ['alemanha'],
-  'espanha': ['spain'], 'spain': ['espanha'],
-  'inglaterra': ['england'], 'england': ['inglaterra'],
-  'escocia': ['scotland'], 'scotland': ['escocia'],
-  'paisesbaixos': ['netherlands'], 'holanda': ['netherlands'], 'netherlands': ['holanda', 'paisesbaixos'],
-  'belgica': ['belgium'], 'belgium': ['belgica'],
-  'suica': ['switzerland'], 'switzerland': ['suica'],
-  'croacia': ['croatia'], 'croatia': ['croacia'],
-  'suecia': ['sweden'], 'sweden': ['suecia'],
-  'noruega': ['norway'], 'norway': ['noruega'],
-  'turquia': ['turkiye', 'turkey'], 'turkiye': ['turquia'], 'turkey': ['turquia'],
-  'uzbequistao': ['uzbekistan'], 'uzbekistan': ['uzbequistao'],
-  'tchequia': ['czechia'], 'republicatcheca': ['czechia'], 'czechia': ['tchequia', 'republicatcheca'],
-  'bosnia': ['bosniaherzegovina'], 'bosniaeherzegovina': ['bosniaherzegovina'], 'bosniaherzegovina': ['bosnia', 'bosniaeherzegovina'],
-  'marrocos': ['morocco'], 'morocco': ['marrocos'],
-  'argelia': ['algeria'], 'algeria': ['argelia'],
-  'egito': ['egypt'], 'egypt': ['egito'],
-  'costadomarfim': ['ivorycoast'], 'ivorycoast': ['costadomarfim'],
-  'caboverde': ['capeverde'], 'capeverde': ['caboverde'],
-  'africadosul': ['southafrica'], 'southafrica': ['africadosul'],
-  'gana': ['ghana'], 'ghana': ['gana'],
-  'rdcongo': ['congodr'], 'republicademocraticadocongo': ['congodr'], 'congodr': ['rdcongo'],
-  'uruguai': ['uruguay'], 'uruguay': ['uruguai'],
-  'paraguai': ['paraguay'], 'paraguay': ['paraguai'],
-  'equador': ['ecuador'], 'ecuador': ['equador'],
-  'estadosunidos': ['unitedstates'], 'eua': ['unitedstates'], 'unitedstates': ['estadosunidos'],
-  'ira': ['iran'], 'iran': ['ira'],
-  'iraque': ['iraq'], 'iraq': ['iraque'],
-  'arabiasaudita': ['saudiarabia'], 'saudiarabia': ['arabiasaudita'],
-  'jordania': ['jordan'], 'jordan': ['jordania'],
-  'catar': ['qatar'], 'qatar': ['catar'],
-  'coreiadosul': ['southkorea'], 'southkorea': ['coreiadosul'],
-  'japao': ['japan'], 'japan': ['japao'],
-  'novazelandia': ['newzealand'], 'newzealand': ['novazelandia'],
-};
 
 function findOdds(sport, t1, t2) {
   const nt1 = norm(t1), nt2 = norm(t2);
@@ -5299,10 +5226,10 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
         matchMethod = nameMatched ? 'tennis' : 'none';
       } else {
         // game, not sport: tips are stored as 'lol' (and legacy 'esports' → deriveGame).
-        const aliases = game === 'lol' ? LOL_ALIASES
-          : sport === 'football' ? FOOTBALL_ALIASES
-          : null;
-        const r = nameMatches(tip.tip_participant, row.winner, { aliases });
+        // Football: same _norm + alias table as the row-find (lib/football-poisson-trained).
+        const r = sport === 'football'
+          ? require('./lib/football-poisson-trained').footballNameMatch(tip.tip_participant, row.winner)
+          : nameMatches(tip.tip_participant, row.winner, { aliases: game === 'lol' ? LOL_ALIASES : null });
         nameMatched = r.match;
         matchMethod = r.method;
       }
@@ -36271,10 +36198,10 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
               matchMethod = nameMatched ? 'tennis' : 'none';
               matchScore = nameMatched ? 1.0 : 0;
             } else {
-              const aliases = (sport === 'esports' || sport === 'lol') ? LOL_ALIASES
-                : sport === 'football' ? FOOTBALL_ALIASES
-                : null;
-              const r = nameMatches(tip.tip_participant, winner, { aliases });
+              const r = sport === 'football'
+                ? require('./lib/football-poisson-trained').footballNameMatch(tip.tip_participant, winner)
+                : nameMatches(tip.tip_participant, winner,
+                  { aliases: (sport === 'esports' || sport === 'lol') ? LOL_ALIASES : null });
               nameMatched = r.match;
               matchMethod = r.method;
               matchScore = r.score;
