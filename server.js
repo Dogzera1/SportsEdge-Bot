@@ -9639,7 +9639,8 @@ setInterval(load, 10000);
   // Cobre tips LoL ML per-mapa emitidas via Sprint 1 (LOL_ML_PER_MAP=true).
   if (p === '/ps-result') {
     if (!_matchResultRateLimit(req, res, p)) return;
-    const rawId = parsed.query.matchId || '';
+    // Signal tips (lol-live-fair / soft-vs-sharp) carry "::<tag>::<n>" — the result belongs to the base id.
+    const rawId = require('./lib/match-id-resolver').stripSignalSuffix(parsed.query.matchId);
     const mapMatch = rawId.match(/_MAP(\d+)$/);
     const mapN = mapMatch ? parseInt(mapMatch[1], 10) : null;
     const baseId = rawId.replace(/_MAP\d+$/, '');
