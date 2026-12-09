@@ -2129,13 +2129,14 @@ async function runLolLiveFairCycle() {
   const refreshMin = Math.max(1, parseInt(process.env.PINNACLE_LOL_LIVE_REFRESH_MIN || '2', 10) || 2);
   const now = Date.now();
   const quotes = [];
-  const { liveMatchupIds, fresh } = LF.selectLiveEntries(oddsCache, now, refreshMin);
+  const { liveMatchupIds, fresh } = LF.selectLiveEntries(LF.lolEntriesFromOddsCache(oddsCache), now, refreshMin);
   _lolLiveFair.tracker.retain(liveMatchupIds);
-  for (const { matchupId, entry: e } of fresh) {
-    const base = { matchupId, team1: e.t1Name, team2: e.t2Name, league: e.league };
-    const series = LF.quoteLegs(e.t1, e.t2);
+  for (const e of fresh) {
+    const { matchupId } = e;
+    const base = { matchupId, team1: e.team1, team2: e.team2, league: e.league };
+    const series = LF.quoteLegs(e.odds1, e.odds2);
     if (series) {
-      quotes.push({ ...base, pinFetchedAt: e._fetchedAt, pinAgeSec: (now - e._fetchedAt) / 1000,
+      quotes.push({ ...base, pinFetchedAt: e.fetchedAt, pinAgeSec: (now - e.fetchedAt) / 1000,
         market: 'series', period: null, ...series });
     }
     // Markets cache TTL is 10s → the 5 lookups share one fetch. Pinnacle team1 = home.

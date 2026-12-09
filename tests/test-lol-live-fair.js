@@ -74,15 +74,39 @@ module.exports = function (t) {
 
   t.test('selectLiveEntries: stale live entries are skipped but still count as live', () => {
     const now = Date.parse('2026-12-09T12:00:00Z');
-    const cache = {
-      a: { source: 'pinnacle', isLive: true, fixtureId: 'pin_1', _fetchedAt: now - 60000 },
-      b: { source: 'pinnacle', isLive: true, fixtureId: 'pin_2', _fetchedAt: now - 30 * 60000 },
-      c: { source: 'pinnacle', isLive: false, fixtureId: 'pin_3', _fetchedAt: now },
-      d: { source: 'oddspapi', isLive: true, fixtureId: 'x_4', _fetchedAt: now },
-    };
-    const r = L.selectLiveEntries(cache, now, 2);
+    const e = (id, isLive, ageMin) => ({ matchupId: id, isLive, fetchedAt: now - ageMin * 60000 });
+    const r = L.selectLiveEntries([e('1', true, 1), e('2', true, 30), e('3', false, 0)], now, 2);
     assert.deepStrictEqual(r.fresh.map(x => x.matchupId), ['1']);
     assert.deepStrictEqual([...r.liveMatchupIds].sort(), ['1', '2']);
+  });
+
+  t.test('lolEntriesFromOddsCache: only Pinnacle entries, normalized', () => {
+    const cache = {
+      a: { source: 'pinnacle', isLive: true, fixtureId: 'pin_1', _fetchedAt: 5, t1: '1.8', t2: '2.1',
+        t1Name: 'T1', t2Name: 'Gen.G', league: 'LCK' },
+      d: { source: 'oddspapi', isLive: true, fixtureId: 'x_4', _fetchedAt: 5 },
+    };
+    assert.deepStrictEqual(L.lolEntriesFromOddsCache(cache), [{ matchupId: '1', team1: 'T1', team2: 'Gen.G',
+      league: 'LCK', odds1: '1.8', odds2: '2.1', fetchedAt: 5, isLive: true }]);
+  });
+
+  t.test('csEntriesFromPinnacle: pin_cs_ ids, live status, odds fetch time', () => {
+    const list = [{ id: 'pin_cs_9', team1: 'NAVI', team2: 'FaZe', league: 'IEM', status: 'live',
+      odds: { t1: '1.7', t2: '2.2', _fetchedAt: 7 } }];
+    assert.deepStrictEqual(L.csEntriesFromPinnacle(list), [{ matchupId: '9', team1: 'NAVI', team2: 'FaZe',
+      league: 'IEM', odds1: '1.7', odds2: '2.2', fetchedAt: 7, isLive: true }]);
+  });
+
+  t.test('quoteLegs: CS margin from SOFT_VS_SHARP_MIN_EV_CS, not the LoL one', () => {
+    const q = L.quoteLegs(1.80, 2.10, { SOFT_VS_SHARP_MIN_EV_CS: '6', SOFT_VS_SHARP_MIN_EV_LOL: '1' }, 'cs');
+    near(q.minOdd1, 1.06 / q.fairP1, 'minOdd1');
+  });
+
+  t.test('buildAlertRecord: CS map alert → cs_ps_ id, cs-live-fair label', () => {
+    const r = L.buildAlertRecord({ sport: 'cs', psId: '77', market: 'map', period: 2, side: 1, team1: 'NAVI',
+      team2: 'FaZe', league: 'IEM', minOdd: 1.85, fairP: 0.556, seq: 3 });
+    assert.strictEqual(r.matchId, 'cs_ps_77_MAP2::livefair::3');
+    assert.strictEqual(r.modelLabel, 'cs-live-fair');
   });
 
   t.test('pickCurrentMapPeriod: lowest open period', () => {
