@@ -1074,6 +1074,29 @@ button { cursor: pointer; }
   display: none;
 }
 #csLab.open { display: block; }
+.csw-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: var(--pad-4); }
+.csw-item { display: flex; gap: 10px; align-items: center; padding: 6px 10px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--ink-soft); }
+.csw-item:hover, .csw-item.active { border-color: var(--gold-deep); color: var(--ink); }
+.csw-when { font-family: monospace; color: var(--ink-mute); min-width: 92px; }
+.csw-event { margin-left: auto; color: var(--ink-faint); font-size: 11px; }
+.csw-head { font-family: monospace; font-size: 13px; line-height: 1.7; margin-bottom: var(--pad-3); }
+.csw-good { color: var(--aqua); } .csw-bad { color: var(--side-red); }
+.csw-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: var(--pad-3) 0; }
+.csw-chip { padding: 3px 10px; border: 1px solid var(--border-strong); border-radius: 12px; cursor: pointer;
+  font-size: 12px; color: var(--ink-mute); background: none; }
+.csw-chip.on { border-color: var(--gold); color: var(--gold-glow); }
+.csw-table { border-collapse: collapse; font-size: 12px; font-family: monospace; width: 100%; max-width: 980px; }
+.csw-table th, .csw-table td { padding: 4px 8px; border-bottom: 1px solid var(--line-grid); text-align: right; }
+.csw-table th { color: var(--ink-mute); font-weight: normal; }
+.csw-table td.map, .csw-table th.map { text-align: left; color: var(--ink); }
+.csw-table td.t1 { color: var(--side-blue); text-align: left; }
+.csw-table td.t2 { color: var(--side-red); text-align: left; }
+.csw-table td.na { color: var(--ink-faint); text-align: center; }
+.csw-cards { display: flex; gap: var(--pad-3); flex-wrap: wrap; margin-top: var(--pad-3); }
+.csw-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px;
+  min-width: 260px; font-family: monospace; font-size: 12px; line-height: 1.7; }
+.csw-card h4 { margin: 0 0 4px; color: var(--gold-glow); font-size: 14px; }
 #tennisLab {
   position: fixed; top: 56px; left: 0; right: 0; bottom: 0;
   z-index: 40;
@@ -1410,6 +1433,10 @@ button { cursor: pointer; }
     <button class="btn" onclick="toggleCsLab(false)" style="margin-left:auto;">✕ fechar</button>
   </div>
   <datalist id="csTeamList"></datalist>
+  <div class="dl-gp-note" style="margin-bottom:4px;">Partidas da semana (HLTV · só com odd na Pinnacle ou auge)</div>
+  <div id="csWeekNote" class="dl-gp-warn"></div>
+  <div id="csWeekList" class="csw-list"></div>
+  <div id="csMatchView"></div>
   <div class="dl-body">
     <div class="dl-team">
       <div class="dl-team-label blue">Time 1</div>
@@ -2888,7 +2915,157 @@ function toggleCsLab(force) {
     if (d.ok) document.getElementById('csTeamList').innerHTML = d.teams.map(t => `<option value="${t.replace(/"/g, '&quot;')}">`).join('');
   }).catch(() => {});
   document.getElementById('csAnalyzeBtn').addEventListener('click', csAnalyze);
+  csLoadWeek();
 })();
+
+// ── CS Lab: week matches + HLTV map pool (display-only) ──
+const csPct = (v) => (v == null ? '—' : `${v}%`);
+const csWhen = (iso) => {
+  const d = new Date(iso);
+  return isNaN(d) ? '?' : d.toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+};
+
+async function csLoadWeek() {
+  const list = document.getElementById('csWeekList');
+  const note = document.getElementById('csWeekNote');
+  try {
+    // /cs-matches fills the server's Pinnacle cache that /api/cs-match-maps reads for the header odds.
+    await fetch('/cs-matches').catch(() => {});
+    const d = await (await fetch('/api/cs-week-matches')).json();
+    const ms = (d && d.matches) || [];
+    list.innerHTML = '';
+    note.textContent = ms.length ? '' : 'Nenhuma partida coletada para os próximos 7 dias — rode a coleta HLTV (skill cs-hltv-collect).';
+    if (ms.some(m => m.stale)) note.textContent = '⚠ coleta com mais de 7 dias — dados podem estar desatualizados; rode a coleta de novo.';
+    for (const m of ms) {
+      const item = el('div', { class: 'csw-item', 'data-id': m.matchId },
+        el('span', { class: 'csw-when' }, csWhen(m.startAt)),
+        el('b', {}, m.team1 || '?'), ' vs ', el('b', {}, m.team2 || '?'),
+        el('span', { class: 'dl-gp-note' }, m.bestOf ? `Bo${m.bestOf}${m.isLan ? ' LAN' : ''}` : ''),
+        el('span', { class: 'csw-event' }, m.event || ''));
+      item.onclick = () => csOpenMatch(m.matchId);
+      list.appendChild(item);
+    }
+  } catch (e) { note.textContent = 'Falha ao carregar partidas da semana: ' + e.message; }
+}
+
+async function csOpenMatch(id) {
+  const root = document.getElementById('csMatchView');
+  document.querySelectorAll('#csWeekList .csw-item').forEach(n => n.classList.toggle('active', n.dataset.id == id));
+  root.textContent = 'carregando…';
+  try {
+    const d = await (await fetch('/api/cs-match-maps?match_id=' + encodeURIComponent(id))).json();
+    if (!d.ok) { root.textContent = 'Partida não encontrada.'; return; }
+    document.getElementById('csTeam1').value = d.match.team1 || '';
+    document.getElementById('csTeam2').value = d.match.team2 || '';
+    document.getElementById('csOdd1').value = d.odds.pinnacle ? d.odds.pinnacle.t1 : '';
+    document.getElementById('csOdd2').value = d.odds.pinnacle ? d.odds.pinnacle.t2 : '';
+    csRenderMatch(root, d);
+  } catch (e) { root.textContent = 'Falha: ' + e.message; }
+}
+
+function csOddsHeader(d) {
+  const { team1: t1, team2: t2 } = d.match;
+  const o = d.odds;
+  const head = el('div', { class: 'csw-head' });
+  head.appendChild(el('div', {}, el('b', {}, `${t1} vs ${t2}`), `  ·  ${d.match.event || ''}  ·  ${csWhen(d.match.startAt)}`,
+    d.match.bestOf ? `  ·  Bo${d.match.bestOf}${d.match.isLan ? ' LAN' : ' online'}` : ''));
+  if (o.pinnacle) {
+    head.appendChild(el('div', {}, `Pinnacle: ${t1} ${o.pinnacle.t1} · ${t2} ${o.pinnacle.t2}`));
+    head.appendChild(el('div', {}, `Justo (sem margem): ${t1} ${(o.fair.p1 * 100).toFixed(1)}% (${(1 / o.fair.p1).toFixed(2)})`
+      + ` · ${t2} ${(o.fair.p2 * 100).toFixed(1)}% (${(1 / o.fair.p2).toFixed(2)})`));
+  } else {
+    head.appendChild(el('div', { class: 'dl-gp-note' }, 'Pinnacle: sem linha agora — informe as odds nos campos abaixo se tiver.'));
+  }
+  if (d.elo) {
+    head.appendChild(el('div', { class: 'dl-gp-note' }, `Elo cs2: ${t1} ${(d.elo.pTeam1 * 100).toFixed(1)}%`
+      + ` (${d.elo.gamesTeam1}g vs ${d.elo.gamesTeam2}g, confiança ${d.elo.confidence})`));
+  }
+  if (o.auge) {
+    const cls = (v) => (v == null ? '' : v > 0 ? 'csw-good' : 'csw-bad');
+    const vs = (v) => (v == null ? '' : ` (${v > 0 ? '+' : ''}${v}% vs justo)`);
+    head.appendChild(el('div', {}, 'auge: ', `${t1} ${o.auge.t1}`, el('span', { class: cls(o.auge.vsFairPct1) }, vs(o.auge.vsFairPct1)),
+      ` · ${t2} ${o.auge.t2}`, el('span', { class: cls(o.auge.vsFairPct2) }, vs(o.auge.vsFairPct2))));
+    head.appendChild(el('div', { class: 'dl-gp-warn' },
+      '⚠ auge acima da Pinnacle foi sinal adverso no football (n=15) — não é edge garantido.'));
+  }
+  return head;
+}
+
+function csPoolTable(d) {
+  const { team1: t1, team2: t2 } = d.match;
+  const cols = [['J', 'played'], ['V-D', null], ['WR', 'winPct'], ['Pick', 'pickPct'], ['Ban', 'banPct'],
+    ['CT', 'ctRoundPct'], ['TR', 'tRoundPct'], ['Pistol', 'pistolPct']];
+  const table = el('table', { class: 'csw-table' });
+  table.appendChild(el('tr', {}, el('th', { class: 'map' }, 'Mapa'), el('th', { class: 'map' }, 'Time'),
+    ...cols.map(([h]) => el('th', {}, h)), el('th', {}, 'Mapa CT/TR')));
+  for (const p of d.pool) {
+    [[t1, p.t1, 't1'], [t2, p.t2, 't2']].forEach(([name, r, cls], i) => {
+      const tr = el('tr', {});
+      tr.appendChild(el('td', { class: 'map' }, i === 0 ? p.map : ''));
+      tr.appendChild(el('td', { class: cls }, name + (r && r.small_sample ? ' ⚠' : '')));
+      if (!r) tr.appendChild(el('td', { class: 'na', colspan: cols.length }, 'sem dados HLTV'));
+      else cols.forEach(([h, k]) => tr.appendChild(el('td', {},
+        h === 'V-D' ? `${r.wins ?? '?'}-${r.losses ?? '?'}` : k === 'played' ? String(r.played ?? '—') : csPct(r[k]))));
+      tr.appendChild(el('td', {}, i === 0 && p.side ? `${csPct(p.side.ctRoundPct)} / ${csPct(p.side.tRoundPct)}` : ''));
+      table.appendChild(tr);
+    });
+  }
+  return table;
+}
+
+function csMapCard(d, p) {
+  const { team1: t1, team2: t2 } = d.match;
+  const line = (name, r) => (r
+    ? `${name}${r.small_sample ? ' ⚠' : ''}: ${r.played}J ${r.wins}-${r.losses} · WR ${csPct(r.winPct)} · CT ${csPct(r.ctRoundPct)} · TR ${csPct(r.tRoundPct)} · pistol ${csPct(r.pistolPct)}`
+    : `${name}: sem dados HLTV`);
+  const card = el('div', { class: 'csw-card' }, el('h4', {}, p.map));
+  if (p.side) {
+    const ctFav = p.side.ctRoundPct != null && p.side.tRoundPct != null && p.side.ctRoundPct >= p.side.tRoundPct;
+    card.appendChild(el('div', {}, `Lado do mapa: CT ${csPct(p.side.ctRoundPct)} · TR ${csPct(p.side.tRoundPct)} → ${ctFav ? 'CT' : 'TR'} favorecido`));
+    card.appendChild(el('div', { class: 'dl-gp-note' }, `Pistol CT ${csPct(p.side.ctPistolPct)} · TR ${csPct(p.side.tPistolPct)}`));
+  }
+  card.appendChild(el('div', {}, line(t1, p.t1)));
+  card.appendChild(el('div', {}, line(t2, p.t2)));
+  return card;
+}
+
+function csRenderMatch(root, d) {
+  root.innerHTML = '';
+  root.appendChild(csOddsHeader(d));
+  if (d.stale) root.appendChild(el('div', { class: 'dl-gp-warn' }, `⚠ coletado em ${csWhen(d.collectedAt)} — mais de 7 dias.`));
+  if (d.veto && d.veto.length) {
+    root.appendChild(el('div', { class: 'dl-gp-note' }, 'Veto: ' + d.veto.join(' · ')));
+  } else if (d.vetoSim && d.vetoSim.length) {
+    root.appendChild(el('div', { class: 'dl-gp-note' }, 'Simulação de veto (HLTV): '
+      + d.vetoSim.map(s => `${s.step}. ${s.text}${s.pct != null ? ` ${s.pct}%` : ''}`).join(' · ')));
+  }
+  if (!d.pool.length) {
+    root.appendChild(el('div', { class: 'dl-gp-warn' }, 'Sem estatísticas de mapa coletadas para estes times.'));
+    return;
+  }
+  const selected = new Set(d.maps || []);
+  const chips = el('div', { class: 'csw-chips' });
+  const cards = el('div', { class: 'csw-cards' });
+  const drawCards = () => {
+    cards.innerHTML = '';
+    d.pool.filter(p => selected.has(p.map)).forEach(p => cards.appendChild(csMapCard(d, p)));
+  };
+  for (const p of d.pool) {
+    const chip = el('button', { class: 'csw-chip' + (selected.has(p.map) ? ' on' : '') }, p.map);
+    chip.onclick = () => {
+      if (selected.has(p.map)) selected.delete(p.map); else selected.add(p.map);
+      chip.classList.toggle('on', selected.has(p.map));
+      drawCards();
+    };
+    chips.appendChild(chip);
+  }
+  root.appendChild(el('div', { class: 'dl-gp-note' }, 'Mapas jogados (clique para comparar; o veto real já marca):'));
+  root.appendChild(chips);
+  root.appendChild(cards);
+  root.appendChild(csPoolTable(d));
+  root.appendChild(el('div', { class: 'dl-gp-note' }, 'HLTV, últimos 3 meses · ⚠ = menos de 5 mapas jogados · display-only, não é sinal de aposta'));
+  drawCards();
+}
 
 function csCollect() {
   const team1 = (document.getElementById('csTeam1').value || '').trim() || null;
