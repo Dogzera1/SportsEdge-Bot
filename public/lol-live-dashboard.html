@@ -2970,7 +2970,10 @@ function csOddsHeader(d) {
   head.appendChild(el('div', {}, el('b', {}, `${t1} vs ${t2}`), `  ·  ${d.match.event || ''}  ·  ${csWhen(d.match.startAt)}`,
     d.match.bestOf ? `  ·  Bo${d.match.bestOf}${d.match.isLan ? ' LAN' : ' online'}` : ''));
   if (o.pinnacle) {
-    head.appendChild(el('div', {}, `Pinnacle: ${t1} ${o.pinnacle.t1} · ${t2} ${o.pinnacle.t2}`));
+    const ageMin = o.pinnacle.fetchedAt ? Math.round((Date.now() - o.pinnacle.fetchedAt) / 60000) : null;
+    head.appendChild(el('div', {}, `Pinnacle: ${t1} ${o.pinnacle.t1} · ${t2} ${o.pinnacle.t2}`,
+      el('span', { class: ageMin != null && ageMin > 30 ? 'csw-bad' : 'dl-gp-note' },
+        ageMin == null ? '  (horário desconhecido)' : `  (há ${ageMin} min)`)));
     head.appendChild(el('div', {}, `Justo (sem margem): ${t1} ${(o.fair.p1 * 100).toFixed(1)}% (${(1 / o.fair.p1).toFixed(2)})`
       + ` · ${t2} ${(o.fair.p2 * 100).toFixed(1)}% (${(1 / o.fair.p2).toFixed(2)})`));
   } else {

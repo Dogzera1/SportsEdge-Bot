@@ -45,9 +45,12 @@ const SECTION = {
 };
 const unixEl = document.querySelector('.timeAndEvent [data-unix]');
 const LINKS = { matches: /^\/matches\/\d+\//, match: /^\/(team|events)\//, 'team-maps': /^\/stats\/teams\/map\/\d+\// };
-const links = [...new Map([...root.querySelectorAll('a[href]')]
-  .map(a => [(a.getAttribute('href') || '').split('?')[0], a.innerText.trim()])).entries()]
-  .filter(([h]) => LINKS[KIND] && LINKS[KIND].test(h)).map(([href, text]) => ({ text, href }));
+const byHref = new Map(); // first non-empty text per href (logo-only anchors have no text)
+for (const a of root.querySelectorAll('a[href]')) {
+  const href = (a.getAttribute('href') || '').split('?')[0];
+  if (LINKS[KIND] && LINKS[KIND].test(href) && !byHref.get(href)) byHref.set(href, a.innerText.trim());
+}
+const links = [...byHref].map(([href, text]) => ({ text, href }));
 window.__cap = JSON.stringify({ kind: KIND, url: location.pathname, capturedAt: new Date().toISOString(),
   meta: KIND === 'match' && unixEl ? { unix: Number(unixEl.getAttribute('data-unix')) } : undefined,
   text: SECTION[KIND](), links });
@@ -65,12 +68,14 @@ team-map ≈0.5 KB, map-side ≈0.5 KB.
 
 ## Order
 
-1. `https://www.hltv.org/matches` → capture `matches` (no file, see above).
-   Upcoming match ids = links `/matches/<id>/<slug>`. Keep those starting within 7 days (date headers
-   on the page); skip obvious showmatches.
-2. Each upcoming match page `/matches/<id>/<slug>` → capture `match` (`$D/match-<id>.json`).
-3. `node scripts/cs-hltv-targets.js $D` → `keep` (matches with Pinnacle or auge odds) and `teams`.
-   Matches in `drop` are not collected further (their `match-*.json` may stay; ingest is harmless).
+1. `https://www.hltv.org/matches` → capture `matches` (no file, see above) → `<id>/<slug>` list.
+   Pre-filter BEFORE opening any match page (keeps HLTV volume low):
+   `node scripts/cs-hltv-targets.js --prefilter "<id>/<slug> <id>/<slug> ..."` → prints only the slugs whose
+   two teams are on Pinnacle or auge right now.
+2. Each pre-filtered match page `/matches/<id>/<slug>` → capture `match` (`$D/match-<id>.json`).
+   Skip TBD/TBA matches (no two team links) — they are not collectable yet.
+3. `node scripts/cs-hltv-targets.js $D` → `keep` (next 7 days, Pinnacle or auge odds) and `teams`.
+   Dropped matches are moved to `$D/dropped/` so ingest never lists them.
 4. For each team in `teams`:
    - `/stats/teams/maps/<teamId>/<slug>?startDate=<S>&endDate=<E>` → `team-maps` (`$D/team-maps-<teamId>.json`)
    - for each map in that page's pool (map links `/stats/teams/map/<mapId>/<teamId>/<slug>`), open it with the

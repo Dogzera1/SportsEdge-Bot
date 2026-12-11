@@ -40,6 +40,12 @@ module.exports = function (t) {
     t.assert(b.auge.vsFairPct1 === want1, `${b.auge.vsFairPct1} vs ${want1}`);
   });
 
+  t.test('oddsBlock: Pinnacle block carries when the odds were fetched', async () => {
+    const b = await oddsBlock({ pinMatches: [pin('Vitality', '1W', 1.131, 6.68)], team1: 'Vitality', team2: '1win',
+      startAt: START, augeLookup: async () => null });
+    t.assert(b.pinnacle.fetchedAt === 1, JSON.stringify(b.pinnacle));
+  });
+
   t.test('oddsBlock: auge lookup failure → auge null', async () => {
     const b = await oddsBlock({ pinMatches: [pin('Vitality', '1W', 1.131, 6.68)], team1: 'Vitality', team2: '1win',
       startAt: START, augeLookup: async () => { throw new Error('HTTP 403'); } });

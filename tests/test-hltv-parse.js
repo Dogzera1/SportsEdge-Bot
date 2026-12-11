@@ -53,6 +53,14 @@ module.exports = function (t) {
     t.assert(r.vetoSim.length === 0, 'no sim after veto');
   });
 
+  t.test('parseMatchPage: team name from the first link that has text', () => {
+    const cap = { ...fx('match-preveto.json'), links: [
+      { text: '', href: '/team/9565/vitality' }, { text: 'Vitality', href: '/team/9565/vitality' },
+      { text: '1win', href: '/team/10621/1win' }] };
+    const r = P.parseMatchPage(cap);
+    t.assert(r.team1.name === 'Vitality' && r.team2.name === '1win', JSON.stringify([r.team1, r.team2]));
+  });
+
   t.test('parseMatchesList: unique match ids, ignores non-match links', () => {
     const r = P.parseMatchesList(fx('matches.json'));
     t.assert(r.length === 2 && r[0].matchId === 2400791 && r[1].slug === 'furia-vs-spirit-pgl-major-singapore-2026',

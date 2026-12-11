@@ -9,9 +9,42 @@ const path = require('path');
 const http = require('http');
 const { parseMatchPage } = require('../lib/hltv-parse');
 const { findPinnacle } = require('../lib/cs-odds-pairing');
-const { findMatchOdds } = require('../lib/betby-odds');
+const { findMatchOdds, listUpcomingPairs } = require('../lib/betby-odds');
+
+const { nameMatches } = require('../lib/name-match');
+const { CS_ALIASES } = require('../lib/esports-aliases');
 
 const WINDOW_MS = 7 * 86400000;
+
+const same = (a, b) => nameMatches(a, b, { aliases: CS_ALIASES }).match;
+
+/**
+ * Before opening any match page: keep only `<id>/<teamA>-vs-<teamB>-<event>` slugs whose two teams are on
+ * a book (Pinnacle or auge pairs). The event part of the slug is unknown length, so team B is tried as the
+ * first 1–4 tokens after "-vs-".
+ */
+function prefilterSlugs(slugs, pairs) {
+  return slugs.filter((s) => {
+    const body = String(s).split('/').pop();
+    const i = body.indexOf('-vs-');
+    if (i < 0) return false;
+    const a = body.slice(0, i).replace(/-/g, ' ');
+    const rest = body.slice(i + 4).split('-');
+    const bs = [1, 2, 3, 4].map(n => rest.slice(0, n).join(' '));
+    return pairs.some(([x, y]) => (same(a, x) && bs.some(b => same(b, y))) || (same(a, y) && bs.some(b => same(b, x))));
+  });
+}
+
+// Dropped matches must not reach ingest: the week list shows every hltv_matches row.
+function moveDropped(dir, drop) {
+  const dest = path.join(dir, 'dropped');
+  for (const { matchId } of drop) {
+    const f = path.join(dir, `match-${matchId}.json`);
+    if (!fs.existsSync(f)) continue;
+    fs.mkdirSync(dest, { recursive: true });
+    fs.renameSync(f, path.join(dest, `match-${matchId}.json`));
+  }
+}
 
 /**
  * @param {object[]} matchCaps captures of kind 'match'
@@ -67,16 +100,36 @@ async function main(dir) {
       console.error(`auge lookup failed for ${m.matchId}: ${e.message}`);
     }
   }
-  console.log(JSON.stringify(selectTargets(caps, Array.isArray(pinMatches) ? pinMatches : [], augeHits, Date.now()),
-    null, 1));
+  const r = selectTargets(caps, Array.isArray(pinMatches) ? pinMatches : [], augeHits, Date.now());
+  moveDropped(dir, r.drop);
+  console.log(JSON.stringify(r, null, 1));
+}
+
+// Step 1 filter: which `<id>/<slug>` from /matches are worth opening at all.
+async function prefilter(slugs) {
+  const base = process.env.CS_LAB_BASE || 'http://localhost:3000';
+  const pin = await getJson(`${base}/cs-matches`);
+  const pairs = (Array.isArray(pin) ? pin : []).filter(m => /pinnacle/i.test(m?.odds?.bookmaker || ''))
+    .map(m => [m.team1, m.team2]);
+  try {
+    pairs.push(...await listUpcomingPairs('auge', 'cs'));
+  } catch (e) {
+    console.error(`auge list failed, Pinnacle only: ${e.message}`);
+  }
+  console.log(prefilterSlugs(slugs, pairs).join(' '));
 }
 
 if (require.main === module) {
-  if (!process.argv[2]) {
-    console.error('usage: node scripts/cs-hltv-targets.js data/hltv/<YYYY-MM-DD>');
+  const [arg, ...rest] = process.argv.slice(2);
+  if (arg === '--prefilter' && rest.length) {
+    prefilter(rest.join(' ').split(/\s+/).filter(Boolean)).catch((e) => { console.error(e.message); process.exit(1); });
+  } else if (arg && arg !== '--prefilter') {
+    main(arg).catch((e) => { console.error(e.message); process.exit(1); });
+  } else {
+    console.error('usage: node scripts/cs-hltv-targets.js data/hltv/<YYYY-MM-DD>\n'
+      + '       node scripts/cs-hltv-targets.js --prefilter "<id>/<slug> <id>/<slug> ..."');
     process.exit(2);
   }
-  main(process.argv[2]).catch((e) => { console.error(e.message); process.exit(1); });
 }
 
-module.exports = { selectTargets };
+module.exports = { selectTargets, prefilterSlugs, moveDropped };
