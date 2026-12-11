@@ -165,13 +165,19 @@ async function valRefreshVeto(btn) {
     const d = await (await fetch('/api/val-match-refresh', { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ match_id: valState.matchId }) })).json();
     if (!d.ok) {
-      btn.textContent = 'falha ao atualizar';
+      btn.textContent = 'falha ao atualizar — tentar de novo';
+      btn.disabled = false;
       return;
     }
+    // the user may have closed the Lab while the POST was in flight; reopening resumes the match anyway
+    if (!document.getElementById('valLab').classList.contains('open')) return;
     valState.refreshAt = Date.now();
     valState.startedAt = Date.now();
     valFetchMatch(++valState.seq);
-  } catch (e) { btn.textContent = 'falha: ' + e.message; }
+  } catch (e) {
+    btn.textContent = 'falha: ' + e.message;
+    btn.disabled = false;
+  }
 }
 
 // ── match: render (sections in the spec's order) ──
@@ -222,14 +228,18 @@ function valEloLine(d, t1) {
 const valHandicapText = (h, t1, t2) => `${t1} ${valSigned(h.line)} @${h.oddsT1} / ${t2} ${valSigned(-h.line)}`
   + ` @${h.oddsT2} · justo ${t1} ${valP(h.fairT1)}`;
 const valTotalText = (t) => `${t.line}: over @${t.over} / under @${t.under} · justo over ${valP(t.fairOver)}`;
+// R24: lib/val-odds puts the main line first (main:true); any other line shown is an alternate, never "the" line.
+const valAlt = (l) => (l.main ? '' : ' (alt)');
+const valAltClass = (l) => (l.main ? '' : 'val-old');
 
 function valSeriesMarkets(d, t1, t2) {
   const s = d.markets && d.markets.series;
   if (!s) return [];
   return [
-    ...s.handicaps.slice(0, 3).map(h => el('div', { class: 'dl-gp-note' }, 'Handicap de mapas: '
+    ...s.handicaps.slice(0, 3).map(h => el('div', { class: 'dl-gp-note' }, `Handicap de mapas${valAlt(h)}: `
       + valHandicapText(h, t1, t2))),
-    ...s.totals.slice(0, 3).map(t => el('div', { class: 'dl-gp-note' }, 'Total de mapas ' + valTotalText(t))),
+    ...s.totals.slice(0, 3).map(t => el('div', { class: 'dl-gp-note' },
+      `Total de mapas${valAlt(t)} ` + valTotalText(t))),
   ];
 }
 
@@ -375,8 +385,10 @@ function valPinMapLines(m, t1, t2) {
   const pm = m.pinnacle;
   if (!pm) return [el('div', { class: 'dl-gp-note' }, 'Pinnacle do mapa: sem linha')];
   return [
-    ...pm.handicaps.slice(0, 2).map(h => el('div', {}, 'Pinnacle handicap rounds: ' + valHandicapText(h, t1, t2))),
-    ...pm.totals.slice(0, 2).map(t => el('div', {}, 'Pinnacle total rounds ' + valTotalText(t))),
+    ...pm.handicaps.slice(0, 2).map(h => el('div', { class: valAltClass(h) },
+      `Pinnacle handicap rounds${valAlt(h)}: ` + valHandicapText(h, t1, t2))),
+    ...pm.totals.slice(0, 2).map(t => el('div', { class: valAltClass(t) },
+      `Pinnacle total rounds${valAlt(t)} ` + valTotalText(t))),
   ];
 }
 

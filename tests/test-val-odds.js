@@ -41,4 +41,16 @@ module.exports = function (t) {
     t.assert(r.series.totals[0].fairOver > 0.49 && r.series.totals[0].fairOver < 0.51);
     t.assert(r.maps[1] && r.maps[3] && !('2' in r.maps), Object.keys(r.maps).join());
   });
+
+  t.test('valMarkets: the main line (fair closest to 50%) comes first and is flagged (R24)', async () => {
+    const getTotals = async () => [
+      { line: 20.5, oddsOver: 1.55, oddsUnder: 2.5 },
+      { line: 22.5, oddsOver: 2.4, oddsUnder: 1.58 },
+      { line: 21.5, oddsOver: 1.94, oddsUnder: 1.9 },
+    ];
+    const r = await valMarkets({ matchupId: 1, bestOf: 1, getHandicaps: async () => [], getTotals });
+    const tot = r.series.totals;
+    t.assert(tot[0].line === 21.5 && tot[0].main === true, JSON.stringify(tot));
+    t.assert(tot.length === 3 && tot.slice(1).every(x => x.main === false), JSON.stringify(tot));
+  });
 };
