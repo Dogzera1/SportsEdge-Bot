@@ -3648,6 +3648,33 @@ const migrations = [
       addColumnIfMissing(db, 'tip_user_action', 'real_odds', 'real_odds REAL');
     },
   },
+  {
+    id: '136_hltv_cs_tables',
+    up(db) {
+      // CS analysis environment (display-only): weekly HLTV collection. Separate from
+      // cs_team_stats, which feeds model training and must stay untouched.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS hltv_teams (
+          team_id INTEGER PRIMARY KEY, name TEXT, slug TEXT, name_norm TEXT, collected_at TEXT);
+        CREATE TABLE IF NOT EXISTS hltv_team_map_stats (
+          team_id INTEGER NOT NULL, map TEXT NOT NULL, window_start TEXT NOT NULL, window_end TEXT NOT NULL,
+          played INTEGER, wins INTEGER, draws INTEGER, losses INTEGER, rounds_played INTEGER, rounds_won INTEGER,
+          pistols INTEGER, pistols_won INTEGER, ct_round_pct REAL, t_round_pct REAL, pick_pct REAL, ban_pct REAL,
+          fk_round_win_pct REAL, fd_round_win_pct REAL, collected_at TEXT,
+          PRIMARY KEY (team_id, map, window_start, window_end));
+        CREATE TABLE IF NOT EXISTS hltv_map_side_stats (
+          map TEXT NOT NULL, window_start TEXT NOT NULL, window_end TEXT NOT NULL,
+          ct_round_pct REAL, t_round_pct REAL, ct_pistol_pct REAL, t_pistol_pct REAL,
+          ct_r2_conv_pct REAL, t_r2_conv_pct REAL, collected_at TEXT,
+          PRIMARY KEY (map, window_start, window_end));
+        CREATE TABLE IF NOT EXISTS hltv_matches (
+          match_id INTEGER PRIMARY KEY, slug TEXT, team1_id INTEGER, team2_id INTEGER, event TEXT,
+          start_at TEXT, best_of INTEGER, is_lan INTEGER, veto_sim_json TEXT, veto_json TEXT, maps_json TEXT,
+          collected_at TEXT);
+        CREATE INDEX IF NOT EXISTS idx_hltv_matches_start ON hltv_matches(start_at);
+      `);
+    },
+  },
 ];
 
 function applyMigrations(db) {
