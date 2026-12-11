@@ -122,14 +122,16 @@ function capture(KIND) {
 // Runs in the page. One "M|" line per map row of /stats/teams/matches (format in lib/hltv-parse parseTeamMatches);
 // event names repeat over dozens of rows, so they go once as "E|idx|name".
 function teamMatches(root) {
+  // A team with 0 maps still renders the table header: save an empty page so history_until advances.
+  if (!root.querySelector('table.stats-table')) return `!!NOSECTION team-matches ${location.pathname}`;
   const rows = root.querySelectorAll('table.stats-table tbody tr');
-  if (!rows.length) return `!!NOSECTION team-matches ${location.pathname}`;
   const own = location.pathname.split('/')[4];
   const clean = v => String(v || '').replace(/[|\n]/g, ' ').trim();
   const events = [];
   const lines = [];
   for (const tr of rows) {
     const cells = [...tr.children];
+    if (!cells.length) continue;
     const ev = clean(tr.querySelector('td.gtSmartphone-only span')?.innerText);
     if (!events.includes(ev)) events.push(ev);
     const opp = [...tr.querySelectorAll('.teamCol a[href]')].map(a => a.getAttribute('href').split('?')[0])
@@ -191,4 +193,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { DICT, checksum, packCaps, asciiJson, unpackCap, unpackFile, fileName, snippet };
+module.exports = { DICT, checksum, packCaps, asciiJson, unpackCap, unpackFile, fileName, snippet, teamMatches };

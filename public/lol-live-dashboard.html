@@ -2948,7 +2948,10 @@ async function csLoadWeek() {
   } catch (e) { note.textContent = 'Falha ao carregar partidas da semana: ' + e.message; }
 }
 
-async function csOpenMatch(id, months) {
+// Map chips picked for the open match survive a 1m/3m/6m reload of the same match.
+let csSel = null;
+
+async function csOpenMatch(id, months, keepInputs) {
   const root = document.getElementById('csMatchView');
   document.querySelectorAll('#csWeekList .csw-item').forEach(n => n.classList.toggle('active', n.dataset.id == id));
   root.textContent = 'carregando…';
@@ -2956,10 +2959,13 @@ async function csOpenMatch(id, months) {
     const d = await (await fetch('/api/cs-match-maps?match_id=' + encodeURIComponent(id)
       + (months ? '&months=' + months : ''))).json();
     if (!d.ok) { root.textContent = 'Partida não encontrada.'; return; }
-    document.getElementById('csTeam1').value = d.match.team1 || '';
-    document.getElementById('csTeam2').value = d.match.team2 || '';
-    document.getElementById('csOdd1').value = d.odds.pinnacle ? d.odds.pinnacle.t1 : '';
-    document.getElementById('csOdd2').value = d.odds.pinnacle ? d.odds.pinnacle.t2 : '';
+    if (!keepInputs) {
+      csSel = null;
+      document.getElementById('csTeam1').value = d.match.team1 || '';
+      document.getElementById('csTeam2').value = d.match.team2 || '';
+      document.getElementById('csOdd1').value = d.odds.pinnacle ? d.odds.pinnacle.t1 : '';
+      document.getElementById('csOdd2').value = d.odds.pinnacle ? d.odds.pinnacle.t2 : '';
+    }
     csRenderMatch(root, d);
   } catch (e) { root.textContent = 'Falha: ' + e.message; }
 }
@@ -3029,9 +3035,13 @@ function csSeriesRow(s) {
 
 function csFormCard(name, f, until) {
   const card = el('div', { class: 'csw-card' }, el('h4', {}, `Forma · ${name}`));
-  card.appendChild(el('div', { class: 'dl-gp-note' }, until ? `histórico até ${csDay(until)}` : 'sem histórico coletado'));
+  // Without its own page, the only rows are where it was another collected team's opponent: a biased subset.
+  const note = until ? `histórico até ${csDay(until)}`
+    : f.series.length ? 'parcial: só jogos contra times coletados' : 'sem histórico coletado';
+  card.appendChild(el('div', { class: until ? 'dl-gp-note' : 'csw-bad' }, note));
   if (!f.series.length) return card;
-  card.appendChild(el('div', {}, el('b', {}, `${f.w}-${f.l}`), `  ·  Bo1 ${f.bo1.w}-${f.bo1.l} · Bo3+ ${f.bo3.w}-${f.bo3.l}`,
+  card.appendChild(el('div', {}, el('b', {}, `${f.w}-${f.l}`),
+    `  ·  Bo1 ${f.bo1.w}-${f.bo1.l} · Bo3+ ${f.bo3.w}-${f.bo3.l}`,
     el('span', { class: 'dl-gp-note' }, `  (últimas ${f.series.length} séries)`)));
   f.series.forEach(s => card.appendChild(csSeriesRow(s)));
   return card;
@@ -3044,7 +3054,7 @@ function csHistorySection(d) {
   const chips = el('div', { class: 'csw-chips' }, el('span', { class: 'dl-gp-note' }, 'Histórico HLTV: '));
   [1, 3, 6].forEach((m) => {
     const b = el('button', { class: 'csw-chip' + (h.months === m ? ' on' : '') }, `${m}m`);
-    b.onclick = () => csOpenMatch(d.match.matchId, m);
+    b.onclick = () => csOpenMatch(d.match.matchId, m, true);
     chips.appendChild(b);
   });
   wrap.appendChild(chips);
@@ -3116,7 +3126,8 @@ function csRenderMatch(root, d) {
     root.appendChild(el('div', { class: 'dl-gp-warn' }, 'Sem estatísticas de mapa coletadas para estes times.'));
     return;
   }
-  const selected = new Set(d.maps || []);
+  const selected = csSel && csSel.id === d.match.matchId ? csSel.maps : new Set(d.maps || []);
+  csSel = { id: d.match.matchId, maps: selected };
   const chips = el('div', { class: 'csw-chips' });
   const cards = el('div', { class: 'csw-cards' });
   const drawCards = () => {
@@ -3137,7 +3148,9 @@ function csRenderMatch(root, d) {
   root.appendChild(cards);
   root.appendChild(csPoolTable(d));
   root.appendChild(el('div', { class: 'dl-gp-note' }, 'HLTV, últimos 3 meses · ⚠ = menos de 5 mapas jogados · display-only, não é sinal de aposta'));
-  root.appendChild(el('div', { class: 'dl-gp-note' }, 'Histórico: séries agrupadas por adversário+evento (≤1 dia entre mapas) — duas séries seguidas no mesmo evento podem aparecer juntas · OT = mais de 24 rounds · saldo = rounds a favor − contra, média'));
+  root.appendChild(el('div', { class: 'dl-gp-note' }, 'Histórico: séries agrupadas por adversário+evento'
+    + ' (≤1 dia entre mapas) — duas séries seguidas no mesmo evento podem aparecer juntas'
+    + ' · OT = mais de 24 rounds · saldo = rounds a favor − contra, média'));
   drawCards();
 }
 

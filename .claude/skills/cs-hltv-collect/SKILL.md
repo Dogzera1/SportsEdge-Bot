@@ -72,7 +72,7 @@ the checksum, so the pack still verifies (2026-12-11 backfill: 15 teams, 1165 ma
    capture prints `maps=<ids>`: that is the team's pool. A team with no maps in the window prints `maps=` (fine).
 4b. Batch `/stats/teams/matches/<teamId>/<slug>?startDate=<historyStart>&endDate=E` (kind `team-matches`), 7 teams
    per batch. One line per map played (`rows=<n>`); `historyStart` is 6 months back for a team never collected,
-   else the last collection day − 1 (incremental). A page with no maps prints `!!NOSECTION` — fine.
+   else the last collection day − 1 (incremental). A team with no maps returns `rows=0` (empty page, saved so it goes incremental too).
 5. Batch `/stats/teams/map/<mapId>/<teamId>/<slug>?startDate=S&endDate=E` (kind `team-map`) for each team × pool
    map — 2 teams per batch.
 6. Batch `/stats/maps/map/<mapId>/<Name>?startDate=S&endDate=E` (kind `map-side`) for the active pool seen in

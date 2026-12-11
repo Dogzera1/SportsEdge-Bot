@@ -9,6 +9,7 @@ const { migrations } = require('../migrations');
 const { parseTeamMatches } = require('../lib/hltv-parse');
 const { ingestCaptureDir } = require('../lib/hltv-cs-store');
 const { historyStarts } = require('../scripts/cs-hltv-targets');
+const { teamMatches } = require('../scripts/cs-hltv-unpack');
 const { groupSeries, historyView, matchView } = require('../lib/cs-analysis');
 
 const FIX = path.join(__dirname, 'fixtures', 'hltv');
@@ -194,5 +195,47 @@ module.exports = function (t) {
     put(db, '2026-12-01', 1, 2, 'Nuke', 13, 8);
     const v = matchView(db, 9, { now: NOW });
     t.assert(v.history && v.history.h2h.length === 1 && v.history.months === 6, JSON.stringify(v.history));
+  });
+
+  t.test('ingest: the other team page fills team_b of a row first stored without the opponent link', () => {
+    const db = freshDb();
+    const noLink = naviPage();
+    noLink.url = '/stats/teams/matches/8297/furia';
+    noLink.text = 'E|0|PGL Major Singapore 2026\nM|03/12/26|245507|||Natus Vincere|Mirage|13|2|W|0';
+    ingestCaptureDir(db, dirWith([noLink]), WINDOW);
+    ingestCaptureDir(db, dirWith([naviPage()]), WINDOW);
+    const r = db.prepare('SELECT * FROM hltv_map_results').all();
+    t.assert(r.length === 1 && r[0].team_a_id === 8297 && r[0].team_b_id === 4608 && r[0].rounds_a === 13,
+      JSON.stringify(r));
+    t.assert(historyView(db, 4608, 8297, { now: NOW }).h2h.length === 1, 'navi sees the map');
+  });
+
+  t.test('historyView: opponent name comes from hltv_teams when known (not the stored slug)', () => {
+    const db = freshDb();
+    put(db, '2026-12-01', 1, 3, 'Nuke', 13, 8);
+    db.prepare("INSERT INTO hltv_teams (team_id, slug, name, collected_at) VALUES (3, 't3', 'Team Three', 'x')").run();
+    const s = historyView(db, 1, 2, { now: NOW }).form.t1.series[0];
+    t.assert(s.oppName === 'Team Three', JSON.stringify(s));
+  });
+
+  t.test('historyView: months=1 on Mar 31 starts Feb 28, not Mar 3', () => {
+    const db = freshDb();
+    put(db, '2027-03-02', 1, 3, 'Nuke', 13, 8);
+    const v = historyView(db, 1, 2, { now: Date.parse('2027-03-31T12:00:00Z'), months: 1 });
+    t.assert(v.maps.Nuke && v.maps.Nuke.t1.n === 1, JSON.stringify(v.maps));
+  });
+
+  t.test('capture: 0-map table saves an empty page; no table is NOSECTION; empty tr skipped', () => {
+    const store = {};
+    global.sessionStorage = store;
+    global.location = { pathname: '/stats/teams/matches/12901/semperfi' };
+    const root = (table, rows) => ({ querySelector: q => (q === 'table.stats-table' ? table : null),
+      querySelectorAll: () => rows });
+    t.assert(teamMatches(root(null, [])).startsWith('!!NOSECTION'), 'no table');
+    const out = teamMatches(root({}, [{ children: [], querySelector: () => null, querySelectorAll: () => [] }]));
+    const caps = JSON.parse(store.__caps);
+    t.assert(out === '1 team-matches 12901 rows=0 0' && caps[0].text === '', out);
+    delete global.sessionStorage;
+    delete global.location;
   });
 };
