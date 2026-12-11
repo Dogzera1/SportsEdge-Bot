@@ -5593,6 +5593,24 @@ const server = http.createServer(async (req, res) => {
     sendJson(res, { ok: true, ...d });
     return;
   }
+  // CS Lab post-veto refresh: the user's browser captured the HLTV match page (bookmarklet → clipboard → paste).
+  // Display-only: rewrites that match's capture in its collection folder and re-ingests the folder.
+  if (p === '/api/cs-match-recapture' && req.method === 'POST') {
+    _readPostBody(req, res, (body) => {
+      if (body == null) return;
+      const json = safeParse(body, null);
+      const { recaptureMatch } = require('./lib/hltv-cs-store');
+      const r = recaptureMatch(db, path.join(__dirname, 'data', 'hltv'), parseInt(json?.match_id, 10), json?.capture);
+      if (r.error) { sendJson(res, { ok: false, error: r.error }, 400); return; }
+      if (r.errors.length) {
+        log('WARN', 'CS-LAB', `recapture ingest errors: ${JSON.stringify(r.errors).slice(0, 300)}`);
+        sendJson(res, { ok: false, error: 'ingest_failed' }, 500);
+        return;
+      }
+      sendJson(res, { ok: true, day: r.day });
+    });
+    return;
+  }
   // CS Match Lab — match analyze (Elo, display-only)
   if (p === '/api/cs-match-analyze' && req.method === 'POST') {
     _readPostBody(req, res, (body) => {

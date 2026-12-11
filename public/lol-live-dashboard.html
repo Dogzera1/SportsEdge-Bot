@@ -3128,6 +3128,7 @@ function csRenderMatch(root, d) {
   aiBtn.addEventListener('click', () => csExplain(aiBtn, aiOut, { match_id: d.match.matchId,
     months: d.history ? d.history.months : undefined, maps: csSel ? [...csSel.maps] : [] }));
   root.appendChild(el('div', { class: 'dl-gp-ai' }, aiBtn, aiOut));
+  root.appendChild(csRecaptureBlock(d));
   if (d.history) root.appendChild(csHistorySection(d));
   if (!d.pool.length) {
     root.appendChild(el('div', { class: 'dl-gp-warn' }, 'Sem estatísticas de mapa coletadas para estes times.'));
@@ -3206,6 +3207,62 @@ function csRender(root, d, c) {
   aiBtn.addEventListener('click', () => csExplain(aiBtn, aiOut, c));
   root.appendChild(el('div', { class: 'dl-gp-ai' }, aiBtn, aiOut));
   root.appendChild(el('div', { class: 'dl-gp-warn' }, '⚠ display-only — não é sinal de aposta'));
+}
+
+// Runs as a bookmarklet on the HLTV match page, in the user's own browser: same 'match' capture as the weekly
+// collection skill, copied to the clipboard. Must stay self-contained (it is serialized with toString()).
+function csCaptureMatchPage() {
+  const root = document.querySelector('.contentCol') || document.body;
+  const full = root.innerText.replace(/[ \t]+\n/g, '\n').replace(/\n{2,}/g, '\n');
+  const j = full.indexOf('\nWatch(', 1);
+  const unixEl = document.querySelector('.timeAndEvent [data-unix]');
+  const byHref = new Map();
+  for (const a of root.querySelectorAll('a[href]')) {
+    const href = (a.getAttribute('href') || '').split('?')[0];
+    if (/^\/(team|events)\//.test(href) && !byHref.get(href)) byHref.set(href, a.innerText.trim());
+  }
+  const cap = { kind: 'match', url: location.pathname, capturedAt: new Date().toISOString(),
+    meta: unixEl ? { unix: Number(unixEl.getAttribute('data-unix')) } : undefined,
+    text: j > 0 ? full.slice(0, j) : full, links: [...byHref].map(([href, text]) => ({ text, href })) };
+  navigator.clipboard.writeText(JSON.stringify(cap)).then(
+    () => alert('CS Lab: captura copiada. Volte ao CS Lab e clique em "Colar captura".'),
+    (e) => alert('CS Lab: não consegui copiar (' + e.message + ').'));
+}
+
+function csRecaptureBlock(d) {
+  const id = d.match.matchId;
+  const wrap = el('div', { class: 'dl-gp-ai' });
+  const steps = el('div', { class: 'dl-gp-note', style: 'display:none' });
+  const msg = el('div', {});
+  const open = el('button', { class: 'dl-ai-btn' },
+    d.veto.length ? '🔄 Recapturar veto (HLTV)' : '🔄 Atualizar veto (HLTV)');
+  open.addEventListener('click', () => {
+    if (d.match.slug) window.open(`https://www.hltv.org/matches/${id}/${d.match.slug}`, '_blank', 'noopener');
+    steps.style.display = '';
+  });
+  const mark = el('a', { href: 'javascript:' + encodeURIComponent('(' + csCaptureMatchPage.toString() + ')()'),
+    class: 'dl-ai-btn',
+    title: 'Arraste para a barra de favoritos' }, 'CS Lab: capturar');
+  mark.addEventListener('click', (e) => e.preventDefault());
+  const paste = el('button', { class: 'dl-ai-btn' }, '📋 Colar captura');
+  paste.addEventListener('click', async () => {
+    msg.textContent = 'enviando…';
+    try {
+      const capture = JSON.parse(await navigator.clipboard.readText());
+      const r = await (await fetch('/api/cs-match-recapture', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ match_id: id, capture }) })).json();
+      if (r.ok) { csOpenMatch(id, d.history ? d.history.months : undefined); return; }
+      msg.textContent = r.error === 'wrong_match' ? 'A captura é de outra partida.'
+        : r.error === 'not_a_match_capture' ? 'A área de transferência não tem uma captura de partida.'
+          : r.error === 'not_collected' ? 'Partida fora das coletas salvas.' : 'Falha ao gravar a captura.';
+    } catch (e) { msg.textContent = 'A área de transferência não tem uma captura válida (' + e.message + ').'; }
+  });
+  steps.append(
+    el('div', {}, '1. Na aba da HLTV que abriu, clique no favorito "CS Lab: capturar". '
+      + 'Primeira vez: arraste este botão para a barra de favoritos → ', mark),
+    el('div', {}, '2. Volte aqui e clique em ', paste), msg);
+  wrap.append(open, steps);
+  return wrap;
 }
 
 async function csExplain(btn, outEl, c) {

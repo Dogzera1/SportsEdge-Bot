@@ -41,6 +41,10 @@ module.exports = function (t) {
     t.assert(v.pool.length === 2 && d2.t1 && d2.t2 === null, JSON.stringify(v.pool));
   });
 
+  t.test('matchView: carries the HLTV slug so the screen can open the match page', () => {
+    t.assert(matchView(seed(), 10, { now: NOW }).match.slug === 'v-vs-1w', 'slug');
+  });
+
   t.test('matchView: team without HLTV rows → t2 null everywhere, no error', () => {
     const db = seed();
     teamMap(db, 1, 'Dust2', 15);
