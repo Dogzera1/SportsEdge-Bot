@@ -65,12 +65,13 @@ async function valLoadWeek() {
 }
 
 function valWeekItem(m) {
-  const fair = m.odds.fair ? ` · justo ${valP(m.odds.fair.p1)}/${valP(m.odds.fair.p2)}` : '';
+  const fair = m.odds && m.odds.fair ? ` · justo ${valP(m.odds.fair.p1)}/${valP(m.odds.fair.p2)}` : '';
+  const price = m.odds ? `Pinnacle ${m.odds.t1}/${m.odds.t2}${fair}` : 'sem odd pré-jogo (já começou)';
   const item = el('div', { class: 'csw-item', 'data-id': m.matchId },
-    el('span', { class: 'csw-when' }, csWhen(m.startAt)),
+    el('span', { class: 'csw-when' }, m.live ? '🔴 AO VIVO' : csWhen(m.startAt)),
     el('b', {}, m.team1), ' vs ', el('b', {}, m.team2),
     el('span', { class: 'dl-gp-note' }, `${m.bestOf ? 'Bo' + m.bestOf : ''}${m.hasVeto ? ' · veto ✓' : ''}`),
-    el('span', { class: 'dl-gp-note' }, `Pinnacle ${m.odds.t1}/${m.odds.t2}${fair}`),
+    el('span', { class: 'dl-gp-note' }, price),
     el('span', { class: 'csw-event' },
       `${m.event || ''} · ${m.ageMin == null ? 'não carregado' : 'dados há ' + valAgeMin(m.ageMin)}`));
   item.onclick = () => valOpenMatch(m.matchId);

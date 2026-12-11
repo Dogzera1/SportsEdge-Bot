@@ -198,4 +198,11 @@ module.exports = async function (t) {
     assert.strictEqual(out[0].startAt, '2026-12-12T18:00:00Z');
     assert.strictEqual(out[0].odds.t1, 1.8);
   });
+
+  await t.test('buildValWeek: a match already live (Pinnacle line pulled) stays listed, without odds', async () => {
+    const week = [{ matchId: 9, team1: 'LOUD', team2: 'Shopify Rebellion Black', startAt: null, event: 'RBHG' }];
+    const pins = [{ team1: 'Shopify Rebellion Black', team2: 'LOUD', status: 'live', time: '2026-12-11T11:30:00Z' }];
+    const out = await buildValWeek({ fetcher: fakeFetcher([], week), pinMatches: pins, now: NOW });
+    assert.deepStrictEqual(out.map(m => [m.matchId, m.live, m.odds]), [[9, true, null]]);
+  });
 };
