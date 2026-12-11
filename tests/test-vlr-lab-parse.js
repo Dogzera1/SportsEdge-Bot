@@ -178,6 +178,11 @@ module.exports = function (t) {
     assert.ok(!games.some(g => g.oppName === 'Forfeit Team'));
   });
 
+  t.test('parseTeamStats → row without opponent name is dropped', () => {
+    const html = fx('team-stats.html').replace('class="game-vs"', 'class="game-vs-missing"');
+    assert.strictEqual(P.parseTeamStats(html).games.length, 2);
+  });
+
   t.test('parseTeamStats output is accepted by replaceTeamStats (Task 1 contract)', () => {
     const Database = require('better-sqlite3');
     const { migrations } = require('../migrations');
