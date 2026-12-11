@@ -5549,6 +5549,25 @@ const server = http.createServer(async (req, res) => {
     } catch (e) { sendJson(res, { ok: false, error: 'teams_failed' }, 500); }
     return;
   }
+  // CS Lab — week matches collected from HLTV (display-only, hltv_* tables)
+  if (p === '/api/cs-week-matches' && req.method === 'GET') {
+    const { listWeekMatches } = require('./lib/cs-analysis');
+    sendJson(res, { ok: true, matches: listWeekMatches(db) });
+    return;
+  }
+  // CS Lab — one match: map pool, side bias, veto + Pinnacle/auge odds and Elo (display-only)
+  if (p === '/api/cs-match-maps' && req.method === 'GET') {
+    const { matchView } = require('./lib/cs-analysis');
+    const view = matchView(db, parseInt(parsed.query.match_id, 10));
+    if (!view) { sendJson(res, { ok: false, error: 'match_not_found' }, 404); return; }
+    const { oddsBlock } = require('./lib/cs-odds-pairing');
+    const { predictMatch } = require('./lib/cs-match-predict');
+    const { team1, team2, startAt } = view.match;
+    const odds = await oddsBlock({ pinMatches: _csMatchesResp.data || [], team1, team2, startAt });
+    const elo = predictMatch(db, { team1, team2 }).components.elo;
+    sendJson(res, { ok: true, ...view, odds, elo });
+    return;
+  }
   // CS Match Lab — match analyze (Elo, display-only)
   if (p === '/api/cs-match-analyze' && req.method === 'POST') {
     _readPostBody(req, res, (body) => {
