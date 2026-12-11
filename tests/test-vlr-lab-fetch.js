@@ -8,7 +8,8 @@ const { migrations } = require('../migrations');
 const S = require('../lib/vlr-lab-store');
 const P = require('../lib/vlr-lab-parse');
 const vlr = require('../lib/vlr');
-const { createLabFetcher } = require('../lib/vlr-lab-fetch');
+const http = require('http');
+const { createLabFetcher, defaultGet } = require('../lib/vlr-lab-fetch');
 
 const fx = name => fs.readFileSync(path.join(__dirname, 'fixtures', 'vlr-lab', name), 'utf8');
 const MIN = 60 * 1000;
@@ -138,6 +139,22 @@ module.exports = async function (t) {
     await f.ensureMatch(5);
     assert.deepStrictEqual(f.pending(5), ['match']);
     assert.deepStrictEqual(f.progress(), { queued: 0, done: 0, failed: 1, breakerOpen: false });
+  });
+
+  await t.test('defaultGet rejects when the server closes the connection mid-body', async () => {
+    const server = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-length': '1000' });
+      res.write('partial');
+      setTimeout(() => res.socket.destroy(), 20);
+    });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address();
+    const outcome = await Promise.race([
+      defaultGet('/1', { mod: http, host: '127.0.0.1', port }).then(() => 'resolved', () => 'rejected'),
+      new Promise(r => setTimeout(() => r('pending'), 2000)),
+    ]);
+    server.close();
+    assert.strictEqual(outcome, 'rejected');
   });
 
   await t.test('listWeek caches the /matches list for 30 min', async () => {
