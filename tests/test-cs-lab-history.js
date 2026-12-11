@@ -49,6 +49,21 @@ module.exports = function (t) {
     t.assert(msg === 'W/L mismatch at mapstatsid 245700', msg);
   });
 
+  t.test('parseTeamMatches: a row without mapstatsid, date or score throws (NULL PK would duplicate)', () => {
+    for (const bad of ['M||245700|', 'M|04/12/26||', 'M|4/12/26|245700|']) {
+      const cap = furia();
+      cap.text = cap.text.replace('M|04/12/26|245700|', bad);
+      let msg = '';
+      try { parseTeamMatches(cap); } catch (e) { msg = e.message; }
+      t.assert(msg.startsWith('malformed row'), `${bad} → ${msg}`);
+    }
+    const cap = furia();
+    cap.text = cap.text.replace('|Dust2|13|6|W|', '|Dust2|||-|');
+    let msg = '';
+    try { parseTeamMatches(cap); } catch (e) { msg = e.message; }
+    t.assert(msg.startsWith('malformed row'), msg);
+  });
+
   t.test('parseTeamMatches: row without opponent link keeps oppId null', () => {
     const cap = furia();
     cap.text = cap.text.replace('|245700|10621|1win|1win|', '|245700|||Old Team|');
