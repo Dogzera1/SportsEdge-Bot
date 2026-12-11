@@ -3692,6 +3692,50 @@ const migrations = [
       addColumnIfMissing(db, 'hltv_teams', 'history_until', 'history_until TEXT');
     },
   },
+  {
+    id: '139_vlr_lab_tables',
+    up(db) {
+      // Valorant Lab (display-only): VLR.gg pages cached on demand. team_map_games is the per-map list the pool
+      // window is computed from; team_map_stats is the all-time aggregate (secondary column only).
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS vlr_teams (
+          team_id INTEGER PRIMARY KEY, name TEXT, slug TEXT, name_norm TEXT, roster_json TEXT, roster_at TEXT,
+          stats_at TEXT);
+        CREATE TABLE IF NOT EXISTS vlr_team_map_stats (
+          team_id INTEGER, map TEXT, played INTEGER, wins INTEGER, losses INTEGER, atk_first INTEGER,
+          def_first INTEGER, atk_rw INTEGER, atk_rl INTEGER, def_rw INTEGER, def_rl INTEGER, fetched_at TEXT,
+          PRIMARY KEY (team_id, map));
+        CREATE TABLE IF NOT EXISTS vlr_team_map_games (
+          team_id INTEGER, map TEXT, played_on TEXT, opp_name TEXT, rounds_for INTEGER, rounds_against INTEGER,
+          atk_w INTEGER, atk_l INTEGER, def_w INTEGER, def_l INTEGER, ot_w INTEGER, ot_l INTEGER,
+          start_side TEXT, event TEXT, stage TEXT, fetched_at TEXT,
+          PRIMARY KEY (team_id, map, played_on, opp_name));
+        CREATE TABLE IF NOT EXISTS vlr_team_map_comps (
+          team_id INTEGER, map TEXT, comp_key TEXT, agents_json TEXT, times INTEGER, fetched_at TEXT,
+          PRIMARY KEY (team_id, map, comp_key));
+        CREATE TABLE IF NOT EXISTS vlr_matches (
+          match_id INTEGER PRIMARY KEY, slug TEXT, team1_id INTEGER, team2_id INTEGER, team1_tag TEXT,
+          team2_tag TEXT, event TEXT, stage TEXT, start_at TEXT, best_of INTEGER, patch TEXT, status TEXT,
+          veto_json TEXT, h2h_json TEXT, past_json TEXT, winner_id INTEGER, score TEXT, fetched_at TEXT,
+          economy_at TEXT);
+        CREATE TABLE IF NOT EXISTS vlr_match_maps (
+          match_id INTEGER, map_pos INTEGER, map TEXT, picked_by TEXT, t1_rounds INTEGER, t2_rounds INTEGER,
+          t1_atk_rw INTEGER, t1_def_rw INTEGER, t2_atk_rw INTEGER, t2_def_rw INTEGER, t1_start_side TEXT,
+          PRIMARY KEY (match_id, map_pos));
+        CREATE TABLE IF NOT EXISTS vlr_match_players (
+          match_id INTEGER, map_pos INTEGER, player_id INTEGER, player_name TEXT, team_id INTEGER, agent TEXT,
+          rating REAL, acs REAL, k INTEGER, d INTEGER, a INTEGER, kast REAL, adr REAL, hs_pct REAL, fk INTEGER,
+          fd INTEGER, PRIMARY KEY (match_id, map_pos, player_id));
+        CREATE TABLE IF NOT EXISTS vlr_match_economy (
+          match_id INTEGER, map_pos INTEGER, team_id INTEGER, pistol_w INTEGER, pistol_p INTEGER, conv_w INTEGER,
+          conv_p INTEGER, eco_w INTEGER, eco_p INTEGER, half_w INTEGER, half_p INTEGER, full_w INTEGER,
+          full_p INTEGER, PRIMARY KEY (match_id, map_pos, team_id));
+        CREATE INDEX IF NOT EXISTS idx_vlr_matches_t1 ON vlr_matches(team1_id, start_at);
+        CREATE INDEX IF NOT EXISTS idx_vlr_matches_t2 ON vlr_matches(team2_id, start_at);
+        CREATE INDEX IF NOT EXISTS idx_vlr_match_players_player ON vlr_match_players(player_id);
+      `);
+    },
+  },
 ];
 
 function applyMigrations(db) {
