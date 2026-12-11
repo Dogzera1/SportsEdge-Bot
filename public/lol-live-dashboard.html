@@ -1074,6 +1074,20 @@ button { cursor: pointer; }
   display: none;
 }
 #csLab.open { display: block; }
+#valLab {
+  position: fixed; top: 56px; left: 0; right: 0; bottom: 0;
+  z-index: 40;
+  overflow-y: auto;
+  background: var(--bg-deep);
+  padding: var(--pad-5) var(--pad-6);
+  display: none;
+}
+#valLab.open { display: block; }
+.val-badge { margin-left: 6px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 8px;
+  font-size: 10px; color: var(--ink-mute); }
+.val-ab { display: flex; gap: var(--pad-3); flex-wrap: wrap; margin: 4px 0; }
+.val-ab > div { flex: 1; min-width: 200px; border-left: 2px solid var(--border-strong); padding-left: 8px; }
+.val-old { color: var(--ink-faint); }
 .csw-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: var(--pad-4); }
 .csw-item { display: flex; gap: 10px; align-items: center; padding: 6px 10px; background: var(--surface);
   border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--ink-soft); }
@@ -1379,6 +1393,7 @@ button { cursor: pointer; }
     <button class="btn" id="draftLabBtn" onclick="toggleDraftLab()">⚗ Draft Lab</button>
     <button class="btn" id="dotaLabBtn" onclick="toggleDotaLab()">⚗ Dota Lab</button>
     <button class="btn" id="csLabBtn" onclick="toggleCsLab()">⚗ CS Lab</button>
+    <button class="btn" id="valLabBtn" onclick="toggleValLab()">⚗ Valorant Lab</button>
     <button class="btn" id="tennisLabBtn" onclick="toggleTennisLab()">🎾 Tennis Lab</button>
   </div>
 </header>
@@ -1456,6 +1471,22 @@ button { cursor: pointer; }
   </div>
   <div id="csLiveList" style="margin-top: var(--pad-3); display:none;"></div>
   <div id="csResult" style="margin-top: var(--pad-4);"></div>
+</div>
+
+<!-- ── Valorant Lab (UI in /val-lab.js) ───────────────────────── -->
+<div id="valLab">
+  <div class="dl-header">
+    <span class="dl-title">Valorant Lab</span>
+    <span class="dl-subtitle">VLR.gg sob demanda + Pinnacle + Elo · <span style="opacity:.6">display-only</span></span>
+    <button class="btn" onclick="toggleValLab(false)" style="margin-left:auto;">✕ fechar</button>
+  </div>
+  <div class="dl-gp-note" style="margin-bottom:4px;">Partidas da semana (VLR · só com odd na Pinnacle)
+    <button class="dl-ai-btn" id="valPrefetchBtn" style="margin-left:8px;">Pré-carregar semana</button>
+    <span id="valPrefetchNote"></span>
+  </div>
+  <div id="valWeekNote" class="dl-gp-warn"></div>
+  <div id="valWeekList" class="csw-list"></div>
+  <div id="valMatchView"></div>
 </div>
 
 <div id="dotaLab">
@@ -2651,6 +2682,7 @@ function toggleDraftLab(force) {
   lab.classList.toggle('open', open);
   const btn = document.getElementById('draftLabBtn');
   if (btn) btn.classList.toggle('primary', open);
+  if (open) toggleValLab(false);
 }
 
 // Ctrl+V a screenshot straight into whichever lab is open — same path as that lab's file picker.
@@ -2670,7 +2702,13 @@ document.addEventListener('paste', (e) => {
   }
 });
 
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { toggleDraftLab(false); toggleDotaLab(false); toggleCsLab(false); } });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  toggleDraftLab(false);
+  toggleDotaLab(false);
+  toggleCsLab(false);
+  toggleValLab(false);
+});
 
 // Populate team autocomplete from /api/lol-teams
 fetch('/api/lol-teams').then(r => r.json()).then(d => {
@@ -2839,7 +2877,7 @@ function toggleDotaLab(force) {
   if (!lab) return;
   const open = typeof force === 'boolean' ? force : !lab.classList.contains('open');
   lab.classList.toggle('open', open);
-  if (open) { toggleDraftLab(false); }
+  if (open) { toggleDraftLab(false); toggleValLab(false); }
 }
 
 (function initDotaLab() {
@@ -2908,7 +2946,7 @@ function toggleCsLab(force) {
   if (!lab) return;
   const open = typeof force === 'boolean' ? force : !lab.classList.contains('open');
   lab.classList.toggle('open', open);
-  if (open) { toggleDraftLab(false); toggleDotaLab(false); }
+  if (open) { toggleDraftLab(false); toggleDotaLab(false); toggleValLab(false); }
 }
 
 (function initCsLab() {
@@ -2971,19 +3009,28 @@ async function csOpenMatch(id, months, keepInputs) {
   } catch (e) { root.textContent = 'Falha: ' + e.message; }
 }
 
+// Pinnacle ML + no-vig fair price lines, shared by the CS and Valorant Labs; [] when there is no Pinnacle line.
+function oddsFairLines(o, t1, t2) {
+  if (!o.pinnacle) return [];
+  const ageMin = o.pinnacle.fetchedAt ? Math.round((Date.now() - o.pinnacle.fetchedAt) / 60000) : null;
+  return [
+    el('div', {}, `Pinnacle: ${t1} ${o.pinnacle.t1} · ${t2} ${o.pinnacle.t2}`,
+      el('span', { class: ageMin != null && ageMin > 30 ? 'csw-bad' : 'dl-gp-note' },
+        ageMin == null ? '  (horário desconhecido)' : `  (há ${ageMin} min)`)),
+    el('div', {}, `Justo (sem margem): ${t1} ${(o.fair.p1 * 100).toFixed(1)}% (${(1 / o.fair.p1).toFixed(2)})`
+      + ` · ${t2} ${(o.fair.p2 * 100).toFixed(1)}% (${(1 / o.fair.p2).toFixed(2)})`),
+  ];
+}
+
 function csOddsHeader(d) {
   const { team1: t1, team2: t2 } = d.match;
   const o = d.odds;
   const head = el('div', { class: 'csw-head' });
   head.appendChild(el('div', {}, el('b', {}, `${t1} vs ${t2}`), `  ·  ${d.match.event || ''}  ·  ${csWhen(d.match.startAt)}`,
     d.match.bestOf ? `  ·  Bo${d.match.bestOf}${d.match.isLan ? ' LAN' : ' online'}` : ''));
-  if (o.pinnacle) {
-    const ageMin = o.pinnacle.fetchedAt ? Math.round((Date.now() - o.pinnacle.fetchedAt) / 60000) : null;
-    head.appendChild(el('div', {}, `Pinnacle: ${t1} ${o.pinnacle.t1} · ${t2} ${o.pinnacle.t2}`,
-      el('span', { class: ageMin != null && ageMin > 30 ? 'csw-bad' : 'dl-gp-note' },
-        ageMin == null ? '  (horário desconhecido)' : `  (há ${ageMin} min)`)));
-    head.appendChild(el('div', {}, `Justo (sem margem): ${t1} ${(o.fair.p1 * 100).toFixed(1)}% (${(1 / o.fair.p1).toFixed(2)})`
-      + ` · ${t2} ${(o.fair.p2 * 100).toFixed(1)}% (${(1 / o.fair.p2).toFixed(2)})`));
+  const pinLines = oddsFairLines(o, t1, t2);
+  if (pinLines.length) {
+    head.append(...pinLines);
   } else {
     head.appendChild(el('div', { class: 'dl-gp-note' }, 'Pinnacle: sem linha agora — informe as odds nos campos abaixo se tiver.'));
   }
@@ -3265,10 +3312,12 @@ function csRecaptureBlock(d) {
   return wrap;
 }
 
-async function csExplain(btn, outEl, c) {
+// The Valorant Lab reuses this renderer: its explain route answers with the same analysis schema.
+async function csExplain(btn, outEl, c, url = '/api/cs-match-explain') {
   const old = btn.textContent; btn.disabled = true; btn.textContent = 'analisando…'; outEl.innerHTML = '';
   try {
-    const r = await fetch('/api/cs-match-explain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c) });
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(c) });
     const d = await r.json();
     if (!d.ok) {
       outEl.textContent = aiErrMsg(d.error) || 'Falha.';
@@ -3468,5 +3517,6 @@ function dotaParsePrint(input) {
 // initial
 startPolling();
 </script>
+<script src="/val-lab.js"></script>
 </body>
 </html>
