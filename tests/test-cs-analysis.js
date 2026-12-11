@@ -12,7 +12,9 @@ const W = ['2026-09-10', '2026-12-10'];
 
 function seed({ collectedAt = iso(NOW), veto = [], startAt = iso(NOW + DAY) } = {}) {
   const db = new Database(':memory:');
-  migrations.find(m => m.id === '136_hltv_cs_tables').up(db);
+  for (const id of ['136_hltv_cs_tables', '137_hltv_map_results']) {
+    migrations.find(m => m.id === id).up(db);
+  }
   db.prepare(`INSERT INTO hltv_teams (team_id, name, slug) VALUES (1, 'Vitality', 'vitality'), (2, '1win', '1win')`).run();
   db.prepare(`INSERT INTO hltv_matches (match_id, slug, team1_id, team2_id, event, start_at, best_of, is_lan,
     veto_sim_json, veto_json, maps_json, collected_at) VALUES (10, 'v-vs-1w', 1, 2, 'Major', ?, 3, 1, ?, ?, ?, ?)`)

@@ -9,6 +9,7 @@ const { migrations } = require('../migrations');
 const { parseTeamMatches } = require('../lib/hltv-parse');
 const { ingestCaptureDir } = require('../lib/hltv-cs-store');
 const { historyStarts } = require('../scripts/cs-hltv-targets');
+const { groupSeries, historyView, matchView } = require('../lib/cs-analysis');
 
 const FIX = path.join(__dirname, 'fixtures', 'hltv');
 const WINDOW = { windowStart: '2026-09-11', windowEnd: '2026-12-11' };
@@ -83,5 +84,100 @@ module.exports = function (t) {
     db.prepare("INSERT INTO hltv_teams (team_id, slug, history_until) VALUES (8297, 'furia', '2026-12-11')").run();
     const r = historyStarts(db, [{ id: 8297, slug: 'furia' }, { id: 4608, slug: 'natus-vincere' }], '2026-12-11');
     t.assert(r[0].historyStart === '2026-12-10' && r[1].historyStart === '2026-06-11', JSON.stringify(r));
+  });
+
+  // --- read model ---------------------------------------------------------------------------------------------
+  const NOW = Date.parse('2026-12-11T12:00:00Z');
+  let msid = 1;
+  const put = (db, playedOn, a, b, map, ra, rb, event = 'Ev') => db.prepare(`INSERT INTO hltv_map_results
+    (mapstats_id, played_on, team_a_id, team_a_name, team_b_id, team_b_name, map, rounds_a, rounds_b, event)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`)
+    .run(msid++, playedOn, a, `T${a}`, b, b == null ? 'Old' : `T${b}`, map, ra, rb, event);
+  const row = (playedOn, oppId, map, rf, ra, event = 'Ev') => ({
+    playedOn, oppId, oppName: `T${oppId}`, event, map, rf, ra });
+
+  t.test('groupSeries: same opp+event within 1 day → one series; a 2-day gap → two', () => {
+    const s = groupSeries([row('2026-12-01', 2, 'Dust2', 13, 5), row('2026-12-02', 2, 'Mirage', 9, 13),
+      row('2026-12-02', 2, 'Nuke', 13, 11), row('2026-12-04', 2, 'Inferno', 13, 3)]);
+    t.assert(s.length === 2, `series ${s.length}`);
+    t.assert(s[0].mapsWon === 2 && s[0].mapsLost === 1 && s[0].won === true && s[0].maps.length === 3
+      && s[0].start === '2026-12-01' && s[0].end === '2026-12-02', JSON.stringify(s[0]));
+    t.assert(s[1].maps.length === 1 && s[1].won === true, JSON.stringify(s[1]));
+  });
+
+  t.test('historyView: overtime counts 16-14 not 13-11; avgMargin; last5 newest first', () => {
+    const db = freshDb();
+    put(db, '2026-12-01', 1, 3, 'Dust2', 16, 14);
+    put(db, '2026-12-03', 1, 4, 'Dust2', 13, 11);
+    put(db, '2026-12-05', 5, 1, 'Dust2', 13, 7); // team 1 on side b: lost 7-13
+    const d = historyView(db, 1, 2, { now: NOW }).maps.Dust2.t1;
+    t.assert(d.n === 3 && d.otPct === 33.3 && d.avgTotal === 24.7, JSON.stringify(d));
+    t.assert(d.avgMargin === -0.7, `margin ${d.avgMargin}`); // (2 + 2 − 6) / 3
+    t.assert(d.last5[0].playedOn === '2026-12-05' && d.last5[0].won === false && d.last5[0].rf === 7
+      && d.last5[0].oppName === 'T5', JSON.stringify(d.last5[0]));
+  });
+
+  t.test('historyView: h2h only between the two ids, from team1 perspective', () => {
+    const db = freshDb();
+    put(db, '2026-12-01', 2, 1, 'Nuke', 13, 8);
+    put(db, '2026-12-01', 2, 1, 'Ancient', 10, 13);
+    put(db, '2026-12-01', 2, 1, 'Mirage', 13, 4);
+    put(db, '2026-12-02', 1, 3, 'Nuke', 13, 0);
+    const v = historyView(db, 1, 2, { now: NOW });
+    t.assert(v.h2h.length === 1 && v.h2h[0].mapsWon === 1 && v.h2h[0].mapsLost === 2 && v.h2h[0].won === false,
+      JSON.stringify(v.h2h));
+    t.assert(v.maps.Nuke.h2h.length === 1 && v.maps.Nuke.h2h[0].rf === 8 && v.maps.Nuke.h2h[0].won === false,
+      JSON.stringify(v.maps.Nuke.h2h));
+  });
+
+  t.test('historyView: months=1 drops a row from 2 months ago; months=7 behaves as 6', () => {
+    const db = freshDb();
+    put(db, '2026-10-05', 1, 3, 'Dust2', 13, 5);
+    put(db, '2026-12-05', 1, 3, 'Dust2', 13, 6);
+    t.assert(historyView(db, 1, 2, { now: NOW, months: 1 }).maps.Dust2.t1.n === 1, 'months=1');
+    const v = historyView(db, 1, 2, { now: NOW, months: 7 });
+    t.assert(v.months === 6 && v.maps.Dust2.t1.n === 2, `months=${v.months}`);
+  });
+
+  t.test('historyView: team without history → empty form/h2h/maps, coverage null', () => {
+    const v = historyView(freshDb(), 1, 2, { now: NOW });
+    t.assert(v.form.t1.series.length === 0 && v.form.t1.w === 0 && v.h2h.length === 0
+      && Object.keys(v.maps).length === 0 && v.coverage.t1 === null, JSON.stringify(v));
+  });
+
+  t.test('historyView: small_sample true at n=4, false at n=5', () => {
+    const db = freshDb();
+    for (let i = 1; i <= 4; i++) put(db, `2026-11-0${i}`, 1, 3, 'Mirage', 13, i);
+    t.assert(historyView(db, 1, 2, { now: NOW }).maps.Mirage.t1.small_sample === true, 'n=4');
+    put(db, '2026-11-09', 1, 3, 'Mirage', 13, 9);
+    t.assert(historyView(db, 1, 2, { now: NOW }).maps.Mirage.t1.small_sample === false, 'n=5');
+  });
+
+  t.test('historyView: form counts Bo1 (1-map series) apart from Bo3, last 10 series newest first', () => {
+    const db = freshDb();
+    put(db, '2026-11-01', 1, 3, 'Dust2', 13, 5, 'A');
+    put(db, '2026-11-10', 1, 4, 'Nuke', 13, 5, 'B');
+    put(db, '2026-11-10', 1, 4, 'Mirage', 13, 7, 'B');
+    put(db, '2026-11-20', 5, 1, 'Ancient', 13, 2, 'C');
+    const f = historyView(db, 1, 2, { now: NOW }).form.t1;
+    t.assert(f.w === 2 && f.l === 1 && f.bo1.w === 1 && f.bo1.l === 1 && f.bo3.w === 1 && f.bo3.l === 0,
+      JSON.stringify(f));
+    t.assert(f.series[0].oppName === 'T5' && f.series[0].won === false, JSON.stringify(f.series[0]));
+  });
+
+  t.test('historyView: row whose opponent has no id counts in form, never in h2h', () => {
+    const db = freshDb();
+    put(db, '2026-12-01', 1, null, 'Dust2', 13, 5);
+    const v = historyView(db, 1, 2, { now: NOW });
+    t.assert(v.form.t1.w === 1 && v.h2h.length === 0, JSON.stringify(v.form.t1));
+  });
+
+  t.test('matchView: includes history for the match two team ids', () => {
+    const db = freshDb();
+    db.prepare(`INSERT INTO hltv_matches (match_id, team1_id, team2_id, start_at, collected_at)
+      VALUES (9, 1, 2, '2026-12-12T10:00:00Z', '2026-12-11T10:00:00Z')`).run();
+    put(db, '2026-12-01', 1, 2, 'Nuke', 13, 8);
+    const v = matchView(db, 9, { now: NOW });
+    t.assert(v.history && v.history.h2h.length === 1 && v.history.months === 6, JSON.stringify(v.history));
   });
 };
