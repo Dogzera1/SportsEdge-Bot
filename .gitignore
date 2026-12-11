@@ -29,3 +29,6 @@ dash_hist.json
 
 # Local launcher log files (start.js)
 logs/
+
+# local git worktrees (Claude Code)
+.claude/worktrees/
