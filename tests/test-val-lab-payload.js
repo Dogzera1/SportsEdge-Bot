@@ -130,6 +130,21 @@ module.exports = async function (t) {
     assert.deepStrictEqual(asked, { matchupId: 77, swap: true, bestOf: 3 });
   });
 
+  await t.test('payload: Elo pTeam1 does not move when the Pinnacle fair price changes (R22)', async () => {
+    const db = freshDb();
+    seed(db);
+    // same blend as getValorantElo: Elo 0.7 weighted by eloWeight, the rest from the implied price it is given
+    const blend = (_db, _a, _b, imp1) => ({ modelP1: 0.7 * 0.4 + (imp1 || 0.5) * 0.6, eloMatches1: 10,
+      eloMatches2: 10, eloWeight: 0.4 });
+    const run = (o1, o2) => buildValMatchPayload({ db, matchId: 500, fetcher: fakeFetcher(), eloFn: blend, now: NOW,
+      pinMatches: [{ ...pin('Sentinels', 'Gen.G', '2026-12-12T18:00:00Z'), odds: { t1: o1, t2: o2,
+        bookmaker: 'Pinnacle' } }] });
+    const [a, b] = [await run('1.30', '3.60'), await run('3.60', '1.30')];
+    assert.ok(a.odds.fair.p1 > 0.6 && b.odds.fair.p1 < 0.4);
+    assert.ok(Math.abs(a.elo.pTeam1 - b.elo.pTeam1) < 1e-12 && Math.abs(a.elo.pTeam1 - 0.58) < 1e-9);
+    assert.strictEqual(a.elo.eloWeight, 0.4);
+  });
+
   await t.test('payload with real veto renders into the AI prompt with the map cards', async () => {
     const { buildValExplainPrompt } = require('../lib/val-match-explain');
     const db = freshDb();

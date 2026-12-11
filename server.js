@@ -1512,6 +1512,94 @@ async function csMatchPayload(matchId, months) {
   return { ...view, odds, elo: predictMatch(db, { team1, team2 }).components.elo };
 }
 
+// /valorant-matches producer (Pinnacle + PandaScore merge, BR enrich), shared by the route and the Valorant Lab;
+// short TTL + in-flight coalescing live here so every caller gets the same snapshot.
+async function getValorantMatchesCombined() {
+  const _nowVal = Date.now();
+  if (_valorantMatchesResp.data && (_nowVal - _valorantMatchesResp.ts) < MATCHES_RESP_TTL_MS) {
+    return _valorantMatchesResp.data;
+  }
+  if (_valorantMatchesResp.inflight) {
+    try { await _valorantMatchesResp.inflight; } catch (_) {}
+    return _valorantMatchesResp.data || [];
+  }
+  let _resolveValInflight;
+  _valorantMatchesResp.inflight = new Promise((resolve) => { _resolveValInflight = resolve; });
+  try {
+    const [pinMatches, psMatches] = await Promise.all([
+      getPinnacleValorantMatches().catch(() => []),
+      getPandaScoreValorantMatches().catch(() => []),
+    ]);
+
+    // 2026-05-14 fix: NFD normalize antes do strip pra acentos não quebrarem merge.
+    // Bug: "Leviatán Esports" (PS) vs "Leviatan" (Pin) — `á` era stripped resultando
+    // "leviatn" vs "leviatan" — nenhuma inclusão funcionava → duplicata em
+    // /valorant-matches output. Reportado live-scout 2026-05-14.
+    // 2026-05-15: alias expansion + swap check. Case observado prod
+    // /live-snapshot: "Vitality vs FUT" (Pinnacle) vs "FUT Esports vs Team
+    // Vitality" (PandaScore canonical). Forward check (t1↔t1, t2↔t2)
+    // falhava porque ORDER era reverso. Adicionado swap check (t1↔t2,
+    // t2↔t1) + alias expand pra cobrir variants "VIT"/"FaZe"/"KC" etc.
+    let _expandValAlias;
+    try { _expandValAlias = require('./lib/valorant-team-aliases').expandAlias; }
+    catch (_) { _expandValAlias = (s) => s; }
+    const normTeam = s => String(_expandValAlias(s) || '').toLowerCase()
+      .normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .replace(/[^a-z0-9]/g,'');
+    const _pairMatch = (n1, n2, pn1, pn2) => {
+      const fwd = (pn1.includes(n1) || n1.includes(pn1)) && (pn2.includes(n2) || n2.includes(pn2));
+      if (fwd) return true;
+      // Swap: source pode ter team order reverso
+      return (pn1.includes(n2) || n2.includes(pn1)) && (pn2.includes(n1) || n1.includes(pn2));
+    };
+
+    for (const om of pinMatches) {
+      const n1 = normTeam(om.team1), n2 = normTeam(om.team2);
+      const ps = psMatches.find(p => _pairMatch(n1, n2, normTeam(p.team1), normTeam(p.team2)));
+      if (ps) {
+        om.format = ps.format;
+        om.leagueSlug = ps.leagueSlug || '';
+        om.score1 = ps.score1; om.score2 = ps.score2;
+        om._psId = ps._psId || null;
+      }
+    }
+
+    const liveFromPs = psMatches.filter(p => {
+      if (p.status !== 'live') return false;
+      const pn1 = normTeam(p.team1), pn2 = normTeam(p.team2);
+      return !pinMatches.some(om => _pairMatch(normTeam(om.team1), normTeam(om.team2), pn1, pn2));
+    });
+
+    const combined = [...liveFromPs, ...pinMatches];
+    combined.sort((a, b) => {
+      const sa = a.status === 'live' ? 0 : 1;
+      const sb = b.status === 'live' ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+      return new Date(a.time) - new Date(b.time);
+    });
+
+    try {
+      if (process.env.SUPABASE_URL && process.env.SUPABASE_ANON_KEY && process.env.AGGREGATOR_DISABLED !== 'true') {
+        const aggClient = require('./lib/odds-aggregator-client');
+        const r = await aggClient.enrichEsportsMatches(combined);
+        if (r?.enriched > 0) log('INFO', 'AGGREGATOR-VAL', `BR odds enriched ${r.enriched}/${combined.length} (${r.totalEsports || 0} esports jogos)`);
+      }
+    } catch (e) { log('WARN', 'AGGREGATOR-VAL', `enrich err: ${e.message}`); }
+    log('INFO', 'VALORANT', `/valorant-matches: ${combined.length} total (${liveFromPs.length} live PS, ${pinMatches.length} odds Pinnacle)`);
+    if (pinMatches.length === 0 && liveFromPs.length > 0) {
+      try { logSourceSilent('valorant', 'pinnacle', `Pinnacle Valorant retornou 0 odds com ${liveFromPs.length} live PS — outage upstream OU rate-limit. /valorant-matches sem anchor sharp.`); } catch (_) {}
+    }
+    _valorantMatchesResp = { data: combined, ts: Date.now(), inflight: null };
+    _resolveValInflight(combined);
+    return combined;
+  } catch (e) {
+    _valorantMatchesResp.inflight = null;
+    _resolveValInflight(null);
+    log('ERROR', 'VALORANT', `/valorant-matches: ${e.message}`);
+    return [];
+  }
+}
+
 // Valorant Lab: exactly one VLR fetcher per process, so its "1 request in flight" holds across every route.
 let _valLabFetcher = null;
 function valLabFetcher() {
@@ -1524,15 +1612,25 @@ function valLabError(res, what, e) {
   sendJson(res, { ok: false, error: `${what}_failed` }, 500);
 }
 
+// Lab odds must not depend on the bot polling /valorant-matches: a missing or >10 min old snapshot is refreshed
+// through the same producer (its TTL and in-flight coalescing apply).
+const VAL_LAB_PIN_MAX_AGE_MS = 10 * 60 * 1000;
+async function valLabPinMatches() {
+  if (_valorantMatchesResp.data && Date.now() - _valorantMatchesResp.ts <= VAL_LAB_PIN_MAX_AGE_MS) {
+    return _valorantMatchesResp.data;
+  }
+  return getValorantMatchesCombined();
+}
+
 // Valorant Lab match screen (display-only), shared by the screen and its AI reading. days: 30 | 90 | 180.
-function valLabPayload(matchId, days, selectedMaps = []) {
+async function valLabPayload(matchId, days, selectedMaps = []) {
   const { buildValMatchPayload } = require('./lib/val-lab-payload');
   const { valMarkets } = require('./lib/val-odds');
   const marketsFn = ({ matchupId, swap, bestOf }) => valMarkets({ matchupId, swap, bestOf,
     getHandicaps: (id, period) => pinnacle.getMatchupHandicaps(id, period),
     getTotals: (id, period) => pinnacle.getMatchupTotals(id, period) });
   return buildValMatchPayload({ db, matchId, windowDays: [30, 90, 180].includes(days) ? days : 90,
-    pinMatches: _valorantMatchesResp.data || [], fetcher: valLabFetcher(), marketsFn, selectedMaps });
+    pinMatches: await valLabPinMatches(), fetcher: valLabFetcher(), marketsFn, selectedMaps });
 }
 
 // Per-(IP, day) caps for the lab AI buttons. The slot is taken before the call, so failed or timed-out
@@ -5687,7 +5785,7 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/val-week-matches' && req.method === 'GET') {
     try {
       const { buildValWeek } = require('./lib/val-lab-payload');
-      const matches = await buildValWeek({ db, fetcher: valLabFetcher(), pinMatches: _valorantMatchesResp.data || [] });
+      const matches = await buildValWeek({ db, fetcher: valLabFetcher(), pinMatches: await valLabPinMatches() });
       sendJson(res, { ok: true, matches });
     } catch (e) { valLabError(res, 'week', e); }
     return;
@@ -5724,7 +5822,7 @@ const server = http.createServer(async (req, res) => {
     try {
       const { buildValWeek } = require('./lib/val-lab-payload');
       const f = valLabFetcher();
-      const ids = (await buildValWeek({ db, fetcher: f, pinMatches: _valorantMatchesResp.data || [] }))
+      const ids = (await buildValWeek({ db, fetcher: f, pinMatches: await valLabPinMatches() }))
         .map(m => m.matchId);
       f.prefetchWeek(ids);
       sendJson(res, { ok: true, queued: ids.length });
@@ -8173,91 +8271,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (p === '/valorant-matches') {
-    const _nowVal = Date.now();
-    if (_valorantMatchesResp.data && (_nowVal - _valorantMatchesResp.ts) < MATCHES_RESP_TTL_MS) {
-      sendJson(res, _valorantMatchesResp.data);
-      return;
-    }
-    if (_valorantMatchesResp.inflight) {
-      try { await _valorantMatchesResp.inflight; } catch (_) {}
-      sendJson(res, _valorantMatchesResp.data || []);
-      return;
-    }
-    let _resolveValInflight;
-    _valorantMatchesResp.inflight = new Promise((resolve) => { _resolveValInflight = resolve; });
-    try {
-      const [pinMatches, psMatches] = await Promise.all([
-        getPinnacleValorantMatches().catch(() => []),
-        getPandaScoreValorantMatches().catch(() => []),
-      ]);
-
-      // 2026-05-14 fix: NFD normalize antes do strip pra acentos não quebrarem merge.
-      // Bug: "Leviatán Esports" (PS) vs "Leviatan" (Pin) — `á` era stripped resultando
-      // "leviatn" vs "leviatan" — nenhuma inclusão funcionava → duplicata em
-      // /valorant-matches output. Reportado live-scout 2026-05-14.
-      // 2026-05-15: alias expansion + swap check. Case observado prod
-      // /live-snapshot: "Vitality vs FUT" (Pinnacle) vs "FUT Esports vs Team
-      // Vitality" (PandaScore canonical). Forward check (t1↔t1, t2↔t2)
-      // falhava porque ORDER era reverso. Adicionado swap check (t1↔t2,
-      // t2↔t1) + alias expand pra cobrir variants "VIT"/"FaZe"/"KC" etc.
-      let _expandValAlias;
-      try { _expandValAlias = require('./lib/valorant-team-aliases').expandAlias; }
-      catch (_) { _expandValAlias = (s) => s; }
-      const normTeam = s => String(_expandValAlias(s) || '').toLowerCase()
-        .normalize('NFD').replace(/[̀-ͯ]/g, '')
-        .replace(/[^a-z0-9]/g,'');
-      const _pairMatch = (n1, n2, pn1, pn2) => {
-        const fwd = (pn1.includes(n1) || n1.includes(pn1)) && (pn2.includes(n2) || n2.includes(pn2));
-        if (fwd) return true;
-        // Swap: source pode ter team order reverso
-        return (pn1.includes(n2) || n2.includes(pn1)) && (pn2.includes(n1) || n1.includes(pn2));
-      };
-
-      for (const om of pinMatches) {
-        const n1 = normTeam(om.team1), n2 = normTeam(om.team2);
-        const ps = psMatches.find(p => _pairMatch(n1, n2, normTeam(p.team1), normTeam(p.team2)));
-        if (ps) {
-          om.format = ps.format;
-          om.leagueSlug = ps.leagueSlug || '';
-          om.score1 = ps.score1; om.score2 = ps.score2;
-          om._psId = ps._psId || null;
-        }
-      }
-
-      const liveFromPs = psMatches.filter(p => {
-        if (p.status !== 'live') return false;
-        const pn1 = normTeam(p.team1), pn2 = normTeam(p.team2);
-        return !pinMatches.some(om => _pairMatch(normTeam(om.team1), normTeam(om.team2), pn1, pn2));
-      });
-
-      const combined = [...liveFromPs, ...pinMatches];
-      combined.sort((a, b) => {
-        const sa = a.status === 'live' ? 0 : 1;
-        const sb = b.status === 'live' ? 0 : 1;
-        if (sa !== sb) return sa - sb;
-        return new Date(a.time) - new Date(b.time);
-      });
-
-      try {
-        if (process.env.SUPABASE_URL && process.env.SUPABASE_ANON_KEY && process.env.AGGREGATOR_DISABLED !== 'true') {
-          const aggClient = require('./lib/odds-aggregator-client');
-          const r = await aggClient.enrichEsportsMatches(combined);
-          if (r?.enriched > 0) log('INFO', 'AGGREGATOR-VAL', `BR odds enriched ${r.enriched}/${combined.length} (${r.totalEsports || 0} esports jogos)`);
-        }
-      } catch (e) { log('WARN', 'AGGREGATOR-VAL', `enrich err: ${e.message}`); }
-      log('INFO', 'VALORANT', `/valorant-matches: ${combined.length} total (${liveFromPs.length} live PS, ${pinMatches.length} odds Pinnacle)`);
-      if (pinMatches.length === 0 && liveFromPs.length > 0) {
-        try { logSourceSilent('valorant', 'pinnacle', `Pinnacle Valorant retornou 0 odds com ${liveFromPs.length} live PS — outage upstream OU rate-limit. /valorant-matches sem anchor sharp.`); } catch (_) {}
-      }
-      _valorantMatchesResp = { data: combined, ts: Date.now(), inflight: null };
-      _resolveValInflight(combined);
-      sendJson(res, combined);
-    } catch (e) {
-      _valorantMatchesResp.inflight = null;
-      _resolveValInflight(null);
-      log('ERROR', 'VALORANT', `/valorant-matches: ${e.message}`);
-      sendJson(res, []);
-    }
+    sendJson(res, await getValorantMatchesCombined());
     return;
   }
 
