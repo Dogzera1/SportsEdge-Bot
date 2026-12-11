@@ -51,6 +51,15 @@ Join the slices exactly into one scratch file (Write tool, e.g. `<scratch>/b1.js
 transcribed wrong: re-read the slices, never hand-fix the file. Then reset with
 `sessionStorage.__caps='[]'` as the first action of the next batch.
 
+**Large packs (team-matches: ~6 KB per team, ~80 KB for a 6-month backfill)** — 950-char slices are too slow.
+After `__pk`, put the pack in the page as text and read it with `get_page_text` in 20 000-char pieces:
+`document.body.innerHTML='<article style="white-space:pre"></article>'` then
+`document.querySelector('article').textContent = window.__p.slice(i*20000, (i+1)*20000)` →
+`get_page_text max_chars 25000`. Write each piece to `<scratch>/c<i>.txt`, check each piece's `len:hash`
+against the page (`checksum` of the same slice), then concatenate and unpack. `get_page_text` refuses a
+whole 77 KB page; 20 KB passes. The Write tool decodes `\uXXXX` escapes — `cs-hltv-unpack` re-escapes before
+the checksum, so the pack still verifies (2026-12-11 backfill: 15 teams, 1165 maps, 4 pieces).
+
 ## Order
 
 1. On `/matches`: `eval(sessionStorage.__cap)('matches')` → `window.__ids` (only `-vs-` slugs; TBD/TBA

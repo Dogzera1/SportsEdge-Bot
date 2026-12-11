@@ -160,7 +160,9 @@ function snippet() {
 }
 
 function unpackFile(src, dir, expected) {
-  const raw = fs.readFileSync(src, 'utf8').replace(/\r?\n$/, '');
+  // The wire is ASCII; editors may decode its \uXXXX escapes on save, so re-escape before the checksum.
+  const raw = fs.readFileSync(src, 'utf8').replace(/\r?\n$/, '')
+    .replace(/[\u007f-\uffff]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
   const got = checksum(raw);
   if (got !== expected) throw new Error(`checksum mismatch: file ${got}, page ${expected} — re-read the slices`);
   return JSON.parse(raw).map(unpackCap).map((cap) => {
@@ -189,4 +191,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { DICT, checksum, packCaps, asciiJson, unpackCap, fileName, snippet };
+module.exports = { DICT, checksum, packCaps, asciiJson, unpackCap, unpackFile, fileName, snippet };

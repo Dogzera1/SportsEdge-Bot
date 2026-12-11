@@ -1,7 +1,12 @@
 'use strict';
 
 // scripts/cs-hltv-unpack: the in-page pack and the local unpack must be exact inverses.
-const { DICT, packCaps, asciiJson, unpackCap, fileName, snippet } = require('../scripts/cs-hltv-unpack');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const {
+  DICT, packCaps, asciiJson, checksum, unpackCap, unpackFile, fileName, snippet,
+} = require('../scripts/cs-hltv-unpack');
 
 const CAPS = [
   { kind: 'match', url: '/matches/2400792/furia-vs-spirit', capturedAt: '2026-12-11T10:06:47.202Z',
@@ -39,5 +44,14 @@ module.exports = function (t) {
   t.test('snippet is valid JavaScript', () => {
     new Function(snippet()); // eslint-disable-line no-new-func
     t.assert(true);
+  });
+
+  t.test('unpackFile: a transcription whose \\uXXXX escapes got decoded still matches the page checksum', () => {
+    const wire = asciiJson(packCaps([CAPS[0]], DICT));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hltv-unpack-'));
+    const src = path.join(dir, 'packed.json');
+    fs.writeFileSync(src, wire.replace(/\\u([0-9a-f]{4})/g, (m, h) => String.fromCharCode(parseInt(h, 16))));
+    const names = unpackFile(src, dir, checksum(wire));
+    t.assert(names.join() === 'match-2400792.json', names.join());
   });
 };
