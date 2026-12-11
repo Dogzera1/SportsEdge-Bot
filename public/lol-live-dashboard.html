@@ -2533,10 +2533,7 @@ async function dlExplainMatch(btn, outEl) {
     const r = await fetch('/api/lol-match-explain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(reqBody) });
     const data = await r.json();
     if (!data.ok) {
-      outEl.textContent = data.error === 'daily_cap_reached' ? 'Limite diário de análises atingido.'
-        : data.error === 'vision_disabled' ? 'IA indisponível (sem chave configurada).'
-        : data.error === 'empty_match' ? 'Informe os times e/ou o draft.'
-        : 'Falha na análise.';
+      outEl.textContent = aiErrMsg(data.error) || 'Falha na análise.';
       return;
     }
     dlRenderAiAnalysis(outEl, data);
@@ -2568,17 +2565,12 @@ async function dlSubmitPrintFile(file) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ imageBase64 }),
     });
-    if (r.status === 503) {
-      dlSetPrintMsg(null);
-      dlSetError('Parse por print indisponível (ANTHROPIC_API_KEY não setada).');
-      return;
-    }
     const data = await r.json();
     if (!data.ok) {
       dlSetPrintMsg(null);
       dlSetError(data.error === 'body_too_large'
         ? 'Print grande demais mesmo após reduzir — recorte só a área do draft e tente de novo.'
-        : (data.error || 'Erro ao interpretar print.'));
+        : (aiErrMsg(data.error) || data.error || 'Erro ao interpretar print.'));
       return;
     }
     // Prefill inputs
@@ -2817,12 +2809,20 @@ function tennisRender(root, d, who) {
   root.appendChild(el('div', { class: 'tn-warn' }, '⚠ display-only — não é sinal de aposta. ML/handicap/totais calibrados; sets/tiebreak/aces/DF são estimativa crua.'));
 }
 
+// AI readings run on the server's local Claude Code CLI (the user's Claude plan); these are its failure modes.
+function aiErrMsg(code) {
+  return code === 'daily_cap_reached' ? 'Limite diário atingido.'
+    : code === 'ai_auth' ? 'Claude Code não está logado nesta máquina (rode: claude, depois /login).'
+      : code === 'ai_unavailable' ? 'Claude Code não encontrado no PATH do servidor.'
+        : code === 'empty_match' ? 'Informe os times e/ou o draft.' : null;
+}
+
 async function tennisExplain(btn, outEl, ctx) {
   btn.disabled = true; const old = btn.textContent; btn.textContent = 'analisando…'; outEl.innerHTML = '';
   try {
     const r = await fetch('/api/tennis-match-explain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ player1: ctx.p1, player2: ctx.p2, surface: ctx.surface, bestOf: ctx.bestOf, league: ctx.league }) });
     const d = await r.json();
-    if (!d.ok) { outEl.textContent = d.error === 'daily_cap_reached' ? 'Limite diário atingido.' : d.error === 'vision_disabled' ? 'IA indisponível.' : 'Falha.'; return; }
+    if (!d.ok) { outEl.textContent = aiErrMsg(d.error) || 'Falha.'; return; }
     if (d.analysis) {
       [['VISÃO', d.analysis.overview], ['CONFRONTO', d.analysis.matchupRead], ['MERCADOS', d.analysis.marketsRead], ['VEREDITO', d.analysis.verdict]].forEach(([k, v]) => {
         if (v) outEl.appendChild(el('div', { class: 'dl-ai-row' }, el('span', { class: 'dl-ai-k' }, k), el('span', {}, v)));
@@ -2894,7 +2894,7 @@ async function dotaExplain(btn, outEl, c) {
   try {
     const r = await fetch('/api/dota-match-explain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...c, side: 'blue' }) });
     const d = await r.json();
-    if (!d.ok) { outEl.textContent = d.error === 'daily_cap_reached' ? 'Limite diário atingido.' : d.error === 'vision_disabled' ? 'IA indisponível.' : 'Falha.'; return; }
+    if (!d.ok) { outEl.textContent = aiErrMsg(d.error) || 'Falha.'; return; }
     if (d.analysis) { [['VISÃO', d.analysis.overview], ['DRAFT', d.analysis.draftRead], ['HERÓIS-CHAVE', d.analysis.keyHeroes], ['VEREDITO', d.analysis.verdict]].forEach(([k, v]) => { if (v) outEl.appendChild(el('div', { class: 'dl-ai-row' }, el('span', { class: 'dl-ai-k' }, k), el('span', {}, v))); }); }
     else if (d.raw) outEl.appendChild(el('div', { class: 'dl-ai-raw' }, d.raw));
     outEl.appendChild(el('div', { class: 'dl-gp-warn' }, '⚠ leitura da IA — não é sinal de aposta'));
@@ -3214,9 +3214,7 @@ async function csExplain(btn, outEl, c) {
     const r = await fetch('/api/cs-match-explain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c) });
     const d = await r.json();
     if (!d.ok) {
-      outEl.textContent = d.error === 'daily_cap_reached' ? 'Limite diário atingido.'
-        : d.error === 'ai_auth' ? 'Claude Code não está logado nesta máquina (rode: claude, depois /login).'
-          : d.error === 'ai_unavailable' ? 'Claude Code não encontrado no PATH do servidor.' : 'Falha.';
+      outEl.textContent = aiErrMsg(d.error) || 'Falha.';
       return;
     }
     if (d.analysis) {
@@ -3341,7 +3339,7 @@ async function dotaExplainDraft(btn, outEl, c) {
   try {
     const r = await fetch('/api/dota-draft-explain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c) });
     const d = await r.json();
-    if (!d.ok) { outEl.textContent = d.error === 'daily_cap_reached' ? 'Limite diário atingido.' : d.error === 'vision_disabled' ? 'IA indisponível.' : 'Falha.'; return; }
+    if (!d.ok) { outEl.textContent = aiErrMsg(d.error) || 'Falha.'; return; }
     if (d.analysis) { [['VISÃO', d.analysis.overview], ['MATCHUPS', d.analysis.matchups], ['JOGADORES-CHAVE', d.analysis.keyPlayers], ['VEREDITO', d.analysis.verdict]].forEach(([k, v]) => { if (v) outEl.appendChild(el('div', { class: 'dl-ai-row' }, el('span', { class: 'dl-ai-k' }, k), el('span', {}, v))); }); }
     else if (d.raw) outEl.appendChild(el('div', { class: 'dl-ai-raw' }, d.raw));
     outEl.appendChild(el('div', { class: 'dl-gp-warn' }, '⚠ leitura da IA — não é sinal de aposta'));
@@ -3372,13 +3370,12 @@ async function dotaSubmitPrintFile(file) {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ imageBase64 }),
     });
-    if (r.status === 503) { dotaSetPrintMsg(null); dotaSetError('Parse por print indisponível (ANTHROPIC_API_KEY não setada).'); return; }
     const data = await r.json();
     if (!data.ok) {
       dotaSetPrintMsg(null);
       dotaSetError((data.error === 'body_too_large' || data.error === 'image_too_large')
         ? 'Print grande demais mesmo após reduzir — recorte só a área do draft e tente de novo.'
-        : (data.error || 'Erro ao interpretar print.'));
+        : (aiErrMsg(data.error) || data.error || 'Erro ao interpretar print.'));
       return;
     }
     const fill = (containerId, picks) => {

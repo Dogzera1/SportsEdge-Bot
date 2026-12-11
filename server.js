@@ -21,6 +21,7 @@ const initDatabase = require('./lib/database');
 const { SPORTS, getSportById } = require('./lib/sports');
 const { ML_MARKETS, ML_MARKETS_LIST, isMlMarket } = require('./lib/constants');
 const { isBelowMinStake, canonicalSportKey, getMaxStakeUnits, log, sendJson, safeParse, parseJsonEnv, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent } = require('./lib/utils');
+const { runClaudeCli } = require('./lib/claude-cli');
 const dashboard = require('./lib/dashboard');
 const footballData  = require('./lib/football-data');
 const apiFootball   = require('./lib/api-football');
@@ -5608,7 +5609,7 @@ const server = http.createServer(async (req, res) => {
         const dayKey = `${ip}|${new Date().toISOString().slice(0, 10)}`;
         const usedN = _amap.get(dayKey) || 0;
         if (usedN >= cap) { sendJson(res, { ok: false, error: 'daily_cap_reached', cap }, 429); return; }
-        const { buildCsExplainPrompt, runClaudeCli } = require('./lib/cs-match-explain');
+        const { buildCsExplainPrompt, explainCs } = require('./lib/cs-match-explain');
         // A collected match gets the full screen data; typed team names fall back to market-free Elo only.
         let d;
         if (matchId) d = await csMatchPayload(matchId, parseInt(json.months, 10));
@@ -5622,7 +5623,7 @@ const server = http.createServer(async (req, res) => {
         const bookOdds = (typeof json?.bookOdds === 'number' && json.bookOdds > 1) ? json.bookOdds : null;
         const selectedMaps = Array.isArray(json?.maps) ? json.maps.filter(x => typeof x === 'string') : [];
         // Local Claude Code CLI on the user's Claude plan login (no API key); ~10-60 s per reading.
-        const out = await runClaudeCli(buildCsExplainPrompt(d, { selectedMaps, bookOdds }));
+        const out = await explainCs(buildCsExplainPrompt(d, { selectedMaps, bookOdds }));
         if (out.error) {
           log('WARN', 'CS-LAB', `explain cli ${out.error}: ${out.detail || ''}`);
           sendJson(res, { ok: false, error: out.error }, 502);
@@ -5726,13 +5727,11 @@ const server = http.createServer(async (req, res) => {
     });
     return;
   }
-  // Tennis Lab — AI explain (Sonnet, capped, display-only).
+  // Tennis Lab — AI explain (local Claude Code CLI, capped, display-only).
   if (p === '/api/tennis-match-explain' && req.method === 'POST') {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
       try {
-        const KEY = process.env.ANTHROPIC_API_KEY;
-        if (!KEY) { sendJson(res, { ok: false, error: 'vision_disabled' }, 503); return; }
         const json = safeParse(body, null);
         if (!json?.player1 || !json?.player2) { sendJson(res, { ok: false, error: 'empty_match' }, 400); return; }
         const ip = getClientIp(req);
@@ -5751,13 +5750,13 @@ const server = http.createServer(async (req, res) => {
           bookOdds: (json?.bookOdds && typeof json.bookOdds === 'object') ? json.bookOdds : {},
         });
         const prompt = buildTennisExplainPrompt({ pred, players: { player1: json.player1, player2: json.player2 }, surface: pred.headline.surface, bestOf });
-        const model = process.env.AI_ANALYSIS_MODEL || 'claude-sonnet-4-5';
-        const r = await aiPost('anthropic', 'https://api.anthropic.com/v1/messages',
-          { model, max_tokens: 800, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }] },
-          { 'x-api-key': KEY, 'anthropic-version': '2023-06-01' }, { timeoutMs: 30000, retry: { maxAttempts: 2 } });
-        try { stmts.incrApiUsage.run('anthropic', new Date().toISOString().slice(0, 7)); } catch (_) {}
-        const rj = r ? safeParse(r.body, {}) : {};
-        const text = (rj?.content || []).map(c => c.text || '').join('');
+        const ai = await runClaudeCli({ prompt });
+        if (ai.error) {
+          log('WARN', 'TENNIS-LAB', `ai cli ${ai.error}: ${ai.detail}`);
+          sendJson(res, { ok: false, error: ai.error }, 502);
+          return;
+        }
+        const text = ai.text;
         const analysis = parseTennisExplain(text);
         if (analysis) sendJson(res, { ok: true, analysis });
         else if (text && text.trim()) sendJson(res, { ok: true, analysis: null, raw: text.slice(0, 1200) });
@@ -5802,13 +5801,11 @@ const server = http.createServer(async (req, res) => {
     });
     return;
   }
-  // Dota Lab — AI explain (Sonnet, capped, display-only)
+  // Dota Lab — AI explain (local Claude Code CLI, capped, display-only)
   if (p === '/api/dota-match-explain' && req.method === 'POST') {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
       try {
-        const KEY = process.env.ANTHROPIC_API_KEY;
-        if (!KEY) { sendJson(res, { ok: false, error: 'vision_disabled' }, 503); return; }
         const json = safeParse(body, null);
         const draft = (Array.isArray(json?.blue) && Array.isArray(json?.red) && json.blue.length && json.red.length)
           ? { blue: json.blue.slice(0, 5), red: json.red.slice(0, 5) } : null;
@@ -5830,13 +5827,13 @@ const server = http.createServer(async (req, res) => {
         const edge = bookOdds ? +((out.prob * bookOdds) - 1).toFixed(3) : null;
         const teams = { blue: side === 'blue' ? (json?.team1 || null) : (json?.team2 || null), red: side === 'blue' ? (json?.team2 || null) : (json?.team1 || null) };
         const prompt = buildDotaExplainPrompt({ pred: out, draft, teams, fairOdds, edge });
-        const model = process.env.AI_ANALYSIS_MODEL || 'claude-sonnet-4-5';
-        const r = await aiPost('anthropic', 'https://api.anthropic.com/v1/messages',
-          { model, max_tokens: 700, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }] },
-          { 'x-api-key': KEY, 'anthropic-version': '2023-06-01' }, { timeoutMs: 30000, retry: { maxAttempts: 2 } });
-        try { stmts.incrApiUsage.run('anthropic', new Date().toISOString().slice(0, 7)); } catch (_) {}
-        const rj = r ? safeParse(r.body, {}) : {};
-        const text = (rj?.content || []).map(c => c.text || '').join('');
+        const ai = await runClaudeCli({ prompt });
+        if (ai.error) {
+          log('WARN', 'DOTA-LAB', `ai cli ${ai.error}: ${ai.detail}`);
+          sendJson(res, { ok: false, error: ai.error }, 502);
+          return;
+        }
+        const text = ai.text;
         const analysis = parseDotaExplain(text);
         if (analysis) sendJson(res, { ok: true, analysis });
         else if (text && text.trim()) sendJson(res, { ok: true, analysis: null, raw: text.slice(0, 1200) });
@@ -5847,15 +5844,13 @@ const server = http.createServer(async (req, res) => {
   }
 
   // Dota Lab — parse a draft/scoreboard screenshot into heroes via Claude vision.
-  // Dormant until ANTHROPIC_API_KEY is set. Result is for USER CONFIRMATION before analyze.
+  // Runs on the local Claude Code CLI. Result is for USER CONFIRMATION before analyze.
   // Display-only: feeds only the Dota Lab inputs, never stake/EV. Shares the vision daily cap
-  // (_draftVisionDayMap + ANTHROPIC_VISION_DAILY_CAP) with /api/lol-draft-parse-print — same paid API.
+  // (_draftVisionDayMap + ANTHROPIC_VISION_DAILY_CAP) with /api/lol-draft-parse-print.
   if (p === '/api/dota-draft-parse-print' && req.method === 'POST') {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
       try {
-        const KEY = process.env.ANTHROPIC_API_KEY;
-        if (!KEY) { sendJson(res, { ok: false, error: 'vision_disabled', tip: 'set ANTHROPIC_API_KEY' }, 503); return; }
         const json = safeParse(body, null);
         const dataUrl = String(json?.imageBase64 || '');
         const m = dataUrl.match(/^data:(image\/(png|jpeg|webp));base64,(.+)$/);
@@ -5869,23 +5864,17 @@ const server = http.createServer(async (req, res) => {
         const dayKey = `${ip}|${new Date().toISOString().slice(0, 10)}`;
         const used = _vmap.get(dayKey) || 0;
         if (used >= cap) { sendJson(res, { ok: false, error: 'daily_cap_reached', cap }, 429); return; }
-        // Reserve the slot BEFORE the paid call so failures still count toward the cap.
+        // Reserve the slot BEFORE the call so failures still count toward the cap.
         _vmap.set(dayKey, used + 1);
 
         const { buildDotaPrintPrompt, normalizeHeroName } = require('./lib/dota-draft-parse');
-        const payload = {
-          model: 'claude-sonnet-4-5', max_tokens: 1024,
-          messages: [{ role: 'user', content: [
-            { type: 'image', source: { type: 'base64', media_type: mediaType, data: b64 } },
-            { type: 'text', text: buildDotaPrintPrompt() },
-          ] }],
-        };
-        const r = await aiPost('anthropic', 'https://api.anthropic.com/v1/messages', payload,
-          { 'x-api-key': KEY, 'anthropic-version': '2023-06-01' }, { timeoutMs: 30000, retry: { maxAttempts: 2 } });
-        try { stmts.incrApiUsage.run('anthropic', new Date().toISOString().slice(0, 7)); } catch (_) {}
-
-        const rj = r ? safeParse(r.body, {}) : {};
-        const text = (rj?.content || []).map(c => c.text || '').join('');
+        const ai = await runClaudeCli({ prompt: buildDotaPrintPrompt(), image: { mediaType, b64 }, effort: 'low' });
+        if (ai.error) {
+          log('WARN', 'DOTA-LAB', `ai cli ${ai.error}: ${ai.detail}`);
+          sendJson(res, { ok: false, error: ai.error }, 502);
+          return;
+        }
+        const text = ai.text;
         const parsed = safeParse((text.match(/\{[\s\S]*\}/) || [null])[0], null);
         if (!parsed) { sendJson(res, { ok: false, error: 'parse_failed', raw: text.slice(0, 300) }, 502); return; }
         const { stripPlayerTeamTag } = require('./lib/lol-champions');
@@ -5919,13 +5908,11 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // Dota Lab — "Analisar draft" AI reading (Sonnet, anchored on the objective numbers). Display-only.
+  // Dota Lab — "Analisar draft" AI reading (local Claude Code CLI, anchored on the objective numbers). Display-only.
   if (p === '/api/dota-draft-explain' && req.method === 'POST') {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
       try {
-        const KEY = process.env.ANTHROPIC_API_KEY;
-        if (!KEY) { sendJson(res, { ok: false, error: 'vision_disabled' }, 503); return; }
         const json = safeParse(body, null);
         const blue = Array.isArray(json?.blue) ? json.blue.slice(0, 5) : [];
         const red = Array.isArray(json?.red) ? json.red.slice(0, 5) : [];
@@ -5943,13 +5930,13 @@ const server = http.createServer(async (req, res) => {
         const data = await computeDotaDraftAnalysis(db, { blue, red, players });
         const teams = { blue: json?.team1 || null, red: json?.team2 || null };
         const prompt = buildDotaDraftPrompt({ teams, draft: { blue, red }, matchupEdge: data.matchupEdge, playerHeroes: data.playerHeroes, composition: data.composition });
-        const model = process.env.AI_ANALYSIS_MODEL || 'claude-sonnet-4-5';
-        const r = await aiPost('anthropic', 'https://api.anthropic.com/v1/messages',
-          { model, max_tokens: 700, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }] },
-          { 'x-api-key': KEY, 'anthropic-version': '2023-06-01' }, { timeoutMs: 30000, retry: { maxAttempts: 2 } });
-        try { stmts.incrApiUsage.run('anthropic', new Date().toISOString().slice(0, 7)); } catch (_) {}
-        const rj = r ? safeParse(r.body, {}) : {};
-        const text = (rj?.content || []).map(c => c.text || '').join('');
+        const ai = await runClaudeCli({ prompt });
+        if (ai.error) {
+          log('WARN', 'DOTA-LAB', `ai cli ${ai.error}: ${ai.detail}`);
+          sendJson(res, { ok: false, error: ai.error }, 502);
+          return;
+        }
+        const text = ai.text;
         const analysis = parseDotaDraftExplain(text);
         if (analysis) sendJson(res, { ok: true, analysis });
         else if (text && text.trim()) sendJson(res, { ok: true, analysis: null, raw: text.slice(0, 1200) });
@@ -5959,13 +5946,11 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // Match Lab — AI match reading (display-only). Sonnet explains the game-profile; never feeds stake.
+  // Match Lab — AI match reading (display-only, local Claude Code CLI). Explains the game-profile; never feeds stake.
   if (p === '/api/lol-match-explain' && req.method === 'POST') {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
       try {
-        const KEY = process.env.ANTHROPIC_API_KEY;
-        if (!KEY) { sendJson(res, { ok: false, error: 'vision_disabled', tip: 'set ANTHROPIC_API_KEY' }, 503); return; }
         const json = safeParse(body, null);
         const draft = (Array.isArray(json?.blue) && Array.isArray(json?.red) && json.blue.length && json.red.length)
           ? { blue: json.blue.slice(0, 5), red: json.red.slice(0, 5) } : null;
@@ -5978,7 +5963,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (!json?.team1 && !json?.team2 && !draft) { sendJson(res, { ok: false, error: 'empty_match' }, 400); return; }
 
-        // Daily cap per (IP, day). Reserve BEFORE the paid call so failures count (anti-abuse).
+        // Daily cap per (IP, day). Reserve BEFORE the call so failures count (anti-abuse).
         const ip = getClientIp(req);
         const cap = parseInt(process.env.AI_ANALYSIS_DAILY_CAP || '30', 10);
         const _amap = (global._aiAnalysisDayMap = global._aiAnalysisDayMap || new Map());
@@ -6004,14 +5989,13 @@ const server = http.createServer(async (req, res) => {
         const teams = { blue: side === 'blue' ? (json?.team1 || null) : (json?.team2 || null),
                         red:  side === 'blue' ? (json?.team2 || null) : (json?.team1 || null) };
         const prompt = buildExplainPrompt({ gameProfile, draft, teams, probPct: Math.round(out.probBlue * 100), label: out.label });
-        const model = process.env.AI_ANALYSIS_MODEL || 'claude-sonnet-4-5';
-        const payload = { model, max_tokens: 700, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }] };
-        const r = await aiPost('anthropic', 'https://api.anthropic.com/v1/messages', payload,
-          { 'x-api-key': KEY, 'anthropic-version': '2023-06-01' }, { timeoutMs: 30000, retry: { maxAttempts: 2 } });
-        try { stmts.incrApiUsage.run('anthropic', new Date().toISOString().slice(0, 7)); } catch (_) {}
-
-        const rj = r ? safeParse(r.body, {}) : {};
-        const text = (rj?.content || []).map(c => c.text || '').join('');
+        const ai = await runClaudeCli({ prompt });
+        if (ai.error) {
+          log('WARN', 'MATCH-LAB', `ai cli ${ai.error}: ${ai.detail}`);
+          sendJson(res, { ok: false, error: ai.error }, 502);
+          return;
+        }
+        const text = ai.text;
         const analysis = parseExplainResponse(text);
         if (analysis) sendJson(res, { ok: true, analysis });
         else if (text && text.trim()) sendJson(res, { ok: true, analysis: null, raw: text.slice(0, 1200) });
@@ -6024,14 +6008,12 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // Draft Lab — parse a draft screenshot into champions via Claude Haiku vision.
-  // Dormant until ANTHROPIC_API_KEY is set in env. Result is for USER CONFIRMATION before analyze.
+  // Draft Lab — parse a draft screenshot into champions via Claude vision (local Claude Code CLI).
+  // Result is for USER CONFIRMATION before analyze.
   if (p === '/api/lol-draft-parse-print' && req.method === 'POST') {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
       try {
-        const KEY = process.env.ANTHROPIC_API_KEY;
-        if (!KEY) { sendJson(res, { ok: false, error: 'vision_disabled', tip: 'set ANTHROPIC_API_KEY' }, 503); return; }
         const json = safeParse(body, null);
         const dataUrl = String(json?.imageBase64 || '');
         const m = dataUrl.match(/^data:(image\/(png|jpeg|webp));base64,(.+)$/);
@@ -6045,7 +6027,7 @@ const server = http.createServer(async (req, res) => {
         const dayKey = `${ip}|${new Date().toISOString().slice(0, 10)}`;
         const used = _vmap.get(dayKey) || 0;
         if (used >= cap) { sendJson(res, { ok: false, error: 'daily_cap_reached', cap }, 429); return; }
-        // Reserve the slot BEFORE the paid call so failed/timed-out attempts still count toward the
+        // Reserve the slot BEFORE the call so failed/timed-out attempts still count toward the
         // cap (prevents quota exhaustion via repeated failures). Map is bounded by distinct (ip, day)
         // keys — negligible for this low-traffic, user-triggered endpoint.
         _vmap.set(dayKey, used + 1);
@@ -6059,19 +6041,13 @@ const server = http.createServer(async (req, res) => {
           + 'For "player": in a scoreboard each row contains TWO separate texts — the champion name, and the human player handle (a person nickname, usually with a short team tag, e.g. "SLY Kryze", "GL Carlsen"). Put that handle in "player". The handle is NOT the champion name — never copy the champion name into "player". If no separate human handle is visible, use null. '
           + 'CRITICAL: read all text exactly as shown — never guess, translate, or invent a team, player, or champion name. '
           + 'If any single value is not clearly legible, use null for that value instead of guessing.';
-        const payload = {
-          model: 'claude-sonnet-4-5', max_tokens: 1024,
-          messages: [{ role: 'user', content: [
-            { type: 'image', source: { type: 'base64', media_type: mediaType, data: b64 } },
-            { type: 'text', text: prompt },
-          ] }],
-        };
-        const r = await aiPost('anthropic', 'https://api.anthropic.com/v1/messages', payload,
-          { 'x-api-key': KEY, 'anthropic-version': '2023-06-01' }, { timeoutMs: 30000, retry: { maxAttempts: 2 } });
-        try { stmts.incrApiUsage.run('anthropic', new Date().toISOString().slice(0, 7)); } catch (_) {}
-
-        const rj = r ? safeParse(r.body, {}) : {};
-        const text = (rj?.content || []).map(c => c.text || '').join('');
+        const ai = await runClaudeCli({ prompt, image: { mediaType, b64 }, effort: 'low' });
+        if (ai.error) {
+          log('WARN', 'DRAFT-LAB', `ai cli ${ai.error}: ${ai.detail}`);
+          sendJson(res, { ok: false, error: ai.error }, 502);
+          return;
+        }
+        const text = ai.text;
         const parsed = safeParse((text.match(/\{[\s\S]*\}/) || [null])[0], null);
         if (!parsed) { sendJson(res, { ok: false, error: 'parse_failed', raw: text.slice(0, 300) }, 502); return; }
         const { normalizeChampion, stripPlayerTeamTag } = require('./lib/lol-champions');
