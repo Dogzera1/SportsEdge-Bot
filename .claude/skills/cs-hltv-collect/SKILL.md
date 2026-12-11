@@ -57,10 +57,13 @@ transcribed wrong: re-read the slices, never hand-fix the file. Then reset with
    placeholders are dropped, they are not collectable). Read it in 950-char slices and run
    `node scripts/cs-hltv-targets.js --prefilter "<slugs>"` → only matches whose teams are on Pinnacle or auge.
 2. Batch the pre-filtered `/matches/<id>/<slug>` pages with kind `match` → unpack.
-3. `node scripts/cs-hltv-targets.js $D` → `keep` (next 7 days with odds) and `teams`. Dropped matches move to
-   `$D/dropped/`.
+3. `node scripts/cs-hltv-targets.js $D` → `keep` (next 7 days with odds) and `teams` (each with `historyStart`).
+   Dropped matches move to `$D/dropped/`.
 4. Batch `/stats/teams/maps/<teamId>/<slug>?startDate=S&endDate=E` (kind `team-maps`) for every team. Each
    capture prints `maps=<ids>`: that is the team's pool. A team with no maps in the window prints `maps=` (fine).
+4b. Batch `/stats/teams/matches/<teamId>/<slug>?startDate=<historyStart>&endDate=E` (kind `team-matches`), 7 teams
+   per batch. One line per map played (`rows=<n>`); `historyStart` is 6 months back for a team never collected,
+   else the last collection day − 1 (incremental). A page with no maps prints `!!NOSECTION` — fine.
 5. Batch `/stats/teams/map/<mapId>/<teamId>/<slug>?startDate=S&endDate=E` (kind `team-map`) for each team × pool
    map — 2 teams per batch.
 6. Batch `/stats/maps/map/<mapId>/<Name>?startDate=S&endDate=E` (kind `map-side`) for the active pool seen in

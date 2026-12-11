@@ -14,6 +14,8 @@ const CAPS = [
     text: 'Ancient raw stats\nTimes played\n15\nBan percent\n27.3%\n', links: [] },
   { kind: 'map-side', url: '/stats/maps/map/47/Ancient', capturedAt: '2026-12-11T10:34:31.493Z',
     text: 'Counter-Terrorist stats\n52.9%\nCT round win\nTerrorist stats\n47.1%\nT round win\n', links: [] },
+  { kind: 'team-matches', url: '/stats/teams/matches/8297/furia', capturedAt: '2026-12-11T11:02:10.000Z',
+    text: 'E|0|PGL Major Singapore 2026\nM|04/12/26|245700|10621|1win|1win|Dust2|13|6|W|0', links: [] },
 ];
 
 module.exports = function (t) {
@@ -30,7 +32,8 @@ module.exports = function (t) {
 
   t.test('fileName: one file per page, named as ingest expects', () => {
     const names = CAPS.map(fileName).join(' ');
-    t.assert(names === 'match-2400792.json team-maps-8297.json team-map-47-8297.json map-side-47.json', names);
+    t.assert(names === 'match-2400792.json team-maps-8297.json team-map-47-8297.json map-side-47.json '
+      + 'team-matches-8297.json', names);
   });
 
   t.test('snippet is valid JavaScript', () => {

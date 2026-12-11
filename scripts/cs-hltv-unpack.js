@@ -55,10 +55,11 @@ function fileName(cap) {
   if (cap.kind === 'team-maps') return `team-maps-${p[3]}.json`;
   if (cap.kind === 'team-map') return `team-map-${p[3]}-${p[4]}.json`;
   if (cap.kind === 'map-side') return `map-side-${p[3]}.json`;
+  if (cap.kind === 'team-matches') return `team-matches-${p[3]}.json`;
   throw new Error(`unknown capture kind: ${cap.kind}`);
 }
 
-// Runs in the page (inlined by --snippet). kind: matches | match | team-maps | team-map | map-side.
+// Runs in the page (inlined by --snippet). kind: matches | match | team-maps | team-map | map-side | team-matches.
 function capture(KIND) {
   if (/Um momento|Just a moment|Attention Required/i.test(document.title)) return `!!CHALLENGE ${document.title}`;
   const root = document.querySelector('.contentCol') || document.body;
@@ -71,6 +72,7 @@ function capture(KIND) {
     window.__ids = [...ids].join(' ');
     return `${ids.size} slugs, ${window.__ids.length} chars`;
   }
+  if (KIND === 'team-matches') return teamMatches(root);
   const full = root.innerText.replace(/[ \t]+\n/g, '\n').replace(/\n{2,}/g, '\n');
   const find = (p, from) => {
     if (!(p instanceof RegExp)) return full.indexOf(p, from);
@@ -117,12 +119,43 @@ function capture(KIND) {
   return `${caps.length} ${KIND} ${location.pathname.split('/').slice(-2).join('/')} ${text.length}${extra}`;
 }
 
+// Runs in the page. One "M|" line per map row of /stats/teams/matches (format in lib/hltv-parse parseTeamMatches);
+// event names repeat over dozens of rows, so they go once as "E|idx|name".
+function teamMatches(root) {
+  const rows = root.querySelectorAll('table.stats-table tbody tr');
+  if (!rows.length) return `!!NOSECTION team-matches ${location.pathname}`;
+  const own = location.pathname.split('/')[4];
+  const clean = v => String(v || '').replace(/[|\n]/g, ' ').trim();
+  const events = [];
+  const lines = [];
+  for (const tr of rows) {
+    const cells = [...tr.children];
+    const ev = clean(tr.querySelector('td.gtSmartphone-only span')?.innerText);
+    if (!events.includes(ev)) events.push(ev);
+    const opp = [...tr.querySelectorAll('.teamCol a[href]')].map(a => a.getAttribute('href').split('?')[0])
+      .map(h => /^\/stats\/teams\/(\d+)\/([^/]+)$/.exec(h)).find(m => m && m[1] !== own);
+    const score = cells.map(c => /^(\d+) - (\d+)$/.exec(c.innerText.trim())).find(Boolean);
+    const msid = /\/mapstatsid\/(\d+)\//.exec(tr.querySelector('td.time a')?.getAttribute('href') || '');
+    lines.push(['M', clean(tr.querySelector('td.time')?.innerText), msid ? msid[1] : '', opp ? opp[1] : '',
+      opp ? opp[2] : '', clean(tr.querySelector('.teamCol')?.innerText.split(/\n| \(/)[0]),
+      clean(tr.querySelector('.statsMapPlayed')?.innerText), score ? score[1] : '', score ? score[2] : '',
+      clean(cells[cells.length - 1].innerText), events.indexOf(ev)].join('|'));
+  }
+  const text = [...events.map((e, i) => `E|${i}|${e}`), ...lines].join('\n');
+  const cap = { kind: 'team-matches', url: location.pathname, capturedAt: new Date().toISOString(), text, links: [] };
+  const caps = JSON.parse(sessionStorage.__caps || '[]').filter(c => c.url !== cap.url);
+  caps.push(cap);
+  sessionStorage.__caps = JSON.stringify(caps);
+  return `${caps.length} team-matches ${own} rows=${lines.length} ${text.length}`;
+}
+
 function snippet() {
   const pack = `(()=>{const packCaps=${packCaps};const checksum=${checksum};const asciiJson=${asciiJson};`
     + `const r=packCaps(JSON.parse(sessionStorage.__caps||'[]'),${JSON.stringify(DICT)});`
     + "if(!r)return 'CONFLICT: a page line looks like a ~N token';"
     + 'window.__p=asciiJson(r);return checksum(window.__p)+" slices="+Math.ceil(window.__p.length/950);})()';
-  return `sessionStorage.__cap=${JSON.stringify(`(${capture})`)};sessionStorage.__pk=${JSON.stringify(pack)};`
+  const cap = `(()=>{${teamMatches};return ${capture};})()`;
+  return `sessionStorage.__cap=${JSON.stringify(cap)};sessionStorage.__pk=${JSON.stringify(pack)};`
     + "sessionStorage.__caps='[]';'ready'";
 }
 
