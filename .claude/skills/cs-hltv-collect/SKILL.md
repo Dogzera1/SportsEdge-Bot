@@ -25,30 +25,47 @@ then `scripts/cs-hltv-ingest.js` parses and writes the `hltv_*` tables. Display-
 
 ## Capture snippet
 
-On every page, after it loads, run with `javascript_tool` (set `KIND` first) and save the returned object
-with the Write tool as `$D/<kind>-<id>.json` (`id` = match id, team id, `<mapId>-<teamId>` or map id):
+`javascript_tool` output is cut at ~1 KB, so a whole page never comes back. Each capture keeps only
+the section the parser reads (validated on real pages 2026-12-10). On every page, after it loads, run
+(set `KIND` first):
 
 ```js
 const KIND = 'team-maps'; // matches | match | team-maps | team-map | map-side
 const root = document.querySelector('.contentCol') || document.body;
-const unixEl = document.querySelector('.timeAndEvent [data-unix], .match-page [data-unix]');
-({
-  kind: KIND,
-  url: location.pathname,
-  capturedAt: new Date().toISOString(),
-  meta: unixEl ? { unix: Number(unixEl.getAttribute('data-unix')) } : undefined,
-  text: root.innerText,
-  links: [...root.querySelectorAll('a[href]')]
-    .map(a => ({ text: a.innerText.trim(), href: (a.getAttribute('href') || '').split('?')[0] }))
-    .filter(l => /^\/(matches|team|events|stats)\//.test(l.href)),
-})
+const full = root.innerText.replace(/[ \t]+\n/g, '\n').replace(/\n{2,}/g, '\n');
+const cut = (a, b) => { const i = a instanceof RegExp ? full.search(a) : full.indexOf(a);
+  const j = b ? full.indexOf(b, i + 1) : -1; return full.slice(Math.max(0, i), j > i ? j : undefined); };
+const SECTION = {
+  matches: () => '',
+  match: () => cut('', '\nWatch('),                          // header, veto/simulation, "Best of"
+  'team-maps': () => cut('Map overview', 'TEAM CONTEXT')
+    .replace(/\n(Biggest win|Biggest defeat|Total rounds)\n[^\n]*/g, ''),
+  'team-map': () => cut(/[^\n]* raw stats\n/, 'Side breakdown'),
+  'map-side': () => cut('Counter-Terrorist stats', 'MR12'),
+};
+const unixEl = document.querySelector('.timeAndEvent [data-unix]');
+const LINKS = { matches: /^\/matches\/\d+\//, match: /^\/(team|events)\//, 'team-maps': /^\/stats\/teams\/map\/\d+\// };
+const links = [...new Map([...root.querySelectorAll('a[href]')]
+  .map(a => [(a.getAttribute('href') || '').split('?')[0], a.innerText.trim()])).entries()]
+  .filter(([h]) => LINKS[KIND] && LINKS[KIND].test(h)).map(([href, text]) => ({ text, href }));
+window.__cap = JSON.stringify({ kind: KIND, url: location.pathname, capturedAt: new Date().toISOString(),
+  meta: KIND === 'match' && unixEl ? { unix: Number(unixEl.getAttribute('data-unix')) } : undefined,
+  text: SECTION[KIND](), links });
+window.__cap.length
 ```
 
-`url` must be the pathname only (the parser reads ids from it; query strings are dropped).
+Then read it back in slices — `window.__cap.slice(0, 900)`, `window.__cap.slice(900, 1800)`, … until
+empty — join the slices exactly and save with the Write tool as `$D/<kind>-<id>.json` (`id` = match id,
+team id, `<mapId>-<teamId>` or map id). For `matches`, skip the file: read
+`JSON.parse(window.__cap).links.map(l => l.href.slice(9)).join(' ')` (`<id>/<slug>` pairs, in slices) and
+open the match pages from it — only `match-*.json` files feed the targets and ingest steps.
+
+`url` is the pathname only (the parser reads ids from it). Real sizes: match ≈0.5 KB, team-maps ≈1.5 KB,
+team-map ≈0.5 KB, map-side ≈0.5 KB.
 
 ## Order
 
-1. `https://www.hltv.org/matches` → capture `matches` (`$D/matches-list.json`).
+1. `https://www.hltv.org/matches` → capture `matches` (no file, see above).
    Upcoming match ids = links `/matches/<id>/<slug>`. Keep those starting within 7 days (date headers
    on the page); skip obvious showmatches.
 2. Each upcoming match page `/matches/<id>/<slug>` → capture `match` (`$D/match-<id>.json`).
