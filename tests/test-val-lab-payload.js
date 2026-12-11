@@ -16,12 +16,13 @@ function freshDb() {
   return db;
 }
 
-function fakeFetcher(pending = ['stats'], week = []) {
+function fakeFetcher(pending = ['stats'], week = [], failed = []) {
   const calls = [];
   return {
     calls,
     ensureMatch: (id, opts) => { calls.push([id, opts]); return Promise.resolve(); },
     pending: () => pending,
+    failed: () => failed,
     progress: () => ({ queued: 0, done: 0, failed: 0, breakerOpen: false }),
     listWeek: async () => week,
   };
@@ -100,6 +101,36 @@ module.exports = async function (t) {
     const step = d.veto.predicted.find(s => s.team === 1);
     assert.strictEqual(step.pct, null);
     assert.strictEqual(step.noHistory, true);
+  });
+
+  await t.test('payload: depth labels carry the cached match count and pick/ban rows their veto n (R25)', async () => {
+    const { buildValExplainPrompt } = require('../lib/val-match-explain');
+    const db = freshDb();
+    seed(db);
+    S.upsertMatch(db, { matchId: 600, team1: { id: 3, tag: 'ABC' }, team2: { id: 2, tag: 'GEN' },
+      startAt: '2026-12-01T18:00:00Z', bestOf: 3, status: 'finished', fetchedAt: FRESH, maps: [], players: [],
+      veto: REAL_VETO.map(s => ({ ...s, teamSlugOrName: s.teamSlugOrName === 'SEN' ? 'ABC' : s.teamSlugOrName })) });
+    const d = await buildValMatchPayload({ db, matchId: 500, pinMatches: [], fetcher: fakeFetcher([], [], ['past']),
+      eloFn: elo(), now: NOW });
+    assert.deepStrictEqual(d.meta.depth.matches, { t1: 0, t2: 1 });
+    assert.strictEqual(d.meta.depth.pickBan, 'últimas 0/1 partidas em cache (time1/time2)');
+    const haven = d.pool.rows.find(r => r.map === 'Haven');
+    assert.deepStrictEqual([haven.t2.vetoN, haven.t2.vetoSmall, haven.t1.vetoN], [1, true, 0]);
+    assert.deepStrictEqual(d.failed, ['past']);
+    const p = buildValExplainPrompt(d);
+    assert.ok(p.includes('pick/ban/pistol = últimas 0/1 partidas em cache') && p.includes('de 1 vetos, amostra pequena'),
+      p);
+    assert.ok(!p.includes('últimas 15'));
+  });
+
+  await t.test('payload: Pinnacle price without its own stamp takes the snapshot time as its age', async () => {
+    const db = freshDb();
+    seed(db);
+    const raw = pin('Sentinels', 'Gen.G', '2026-12-12T18:00:00Z');
+    delete raw.odds._fetchedAt;
+    const d = await buildValMatchPayload({ db, matchId: 500, pinMatches: [raw], oddsTs: 1765454400000,
+      fetcher: fakeFetcher(), eloFn: elo(), now: NOW });
+    assert.strictEqual(d.odds.pinnacle.fetchedAt, 1765454400000);
   });
 
   await t.test('payload: stats 8 days old → freshness.stale', async () => {

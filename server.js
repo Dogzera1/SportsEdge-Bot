@@ -1607,6 +1607,9 @@ function valLabFetcher() {
   return _valLabFetcher;
 }
 
+// VLR match ids are short positive integers; anything else never reaches the fetcher (no junk paths queued).
+const valLabMatchId = v => (/^\d{1,7}$/.test(String(v ?? '')) ? Number(v) : null);
+
 function valLabError(res, what, e) {
   log('WARN', 'VAL-LAB', `${what} err: ${e.message}`);
   sendJson(res, { ok: false, error: `${what}_failed` }, 500);
@@ -1630,7 +1633,8 @@ async function valLabPayload(matchId, days, selectedMaps = []) {
     getHandicaps: (id, period) => pinnacle.getMatchupHandicaps(id, period),
     getTotals: (id, period) => pinnacle.getMatchupTotals(id, period) });
   return buildValMatchPayload({ db, matchId, windowDays: [30, 90, 180].includes(days) ? days : 90,
-    pinMatches: await valLabPinMatches(), fetcher: valLabFetcher(), marketsFn, selectedMaps });
+    pinMatches: await valLabPinMatches(), oddsTs: _valorantMatchesResp.ts || null, fetcher: valLabFetcher(),
+    marketsFn, selectedMaps });
 }
 
 // Per-(IP, day) caps for the lab AI buttons. The slot is taken before the call, so failed or timed-out
@@ -5794,12 +5798,13 @@ const server = http.createServer(async (req, res) => {
   // is empty or progress.breakerOpen). An unknown match answers 404 with `pending` while its first fetch runs.
   if (p === '/api/val-match' && req.method === 'GET') {
     try {
-      const matchId = parseInt(parsed.query.match_id, 10);
+      const matchId = valLabMatchId(parsed.query.match_id);
+      if (!matchId) { sendJson(res, { ok: false, error: 'bad_match_id' }, 400); return; }
       const maps = String(parsed.query.maps || '').split(',').map(s => s.trim()).filter(Boolean);
-      const d = matchId ? await valLabPayload(matchId, parseInt(parsed.query.days, 10), maps) : null;
+      const d = await valLabPayload(matchId, parseInt(parsed.query.days, 10), maps);
       if (!d) {
         const f = valLabFetcher();
-        sendJson(res, { ok: false, error: 'match_not_found', pending: matchId ? f.pending(matchId) : [],
+        sendJson(res, { ok: false, error: 'match_not_found', pending: f.pending(matchId), failed: f.failed(matchId),
           progress: f.progress() }, 404);
         return;
       }
@@ -5811,8 +5816,8 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/val-match-refresh' && req.method === 'POST') {
     _readPostBody(req, res, (body) => {
       if (body == null) return;
-      const matchId = parseInt(safeParse(body, null)?.match_id, 10);
-      if (!matchId) { sendJson(res, { ok: false, error: 'empty_match' }, 400); return; }
+      const matchId = valLabMatchId(safeParse(body, null)?.match_id);
+      if (!matchId) { sendJson(res, { ok: false, error: 'bad_match_id' }, 400); return; }
       valLabFetcher().refreshMatch(matchId).catch(e => log('WARN', 'VAL-LAB', `refresh ${matchId}: ${e.message}`));
       sendJson(res, { ok: true });
     });
@@ -5839,8 +5844,8 @@ const server = http.createServer(async (req, res) => {
       if (body == null) return;
       try {
         const json = safeParse(body, null);
-        const matchId = parseInt(json?.match_id, 10);
-        if (!matchId) { sendJson(res, { ok: false, error: 'empty_match' }, 400); return; }
+        const matchId = valLabMatchId(json?.match_id);
+        if (!matchId) { sendJson(res, { ok: false, error: 'bad_match_id' }, 400); return; }
         const selectedMaps = Array.isArray(json?.maps) ? json.maps.filter(x => typeof x === 'string') : [];
         const d = await valLabPayload(matchId, parseInt(json.days, 10), selectedMaps);
         if (!d) { sendJson(res, { ok: false, error: 'match_not_found' }, 404); return; }

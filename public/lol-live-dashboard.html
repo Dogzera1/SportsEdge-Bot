@@ -2702,7 +2702,13 @@ document.addEventListener('paste', (e) => {
   }
 });
 
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { toggleDraftLab(false); toggleDotaLab(false); toggleCsLab(false); toggleValLab(false); } });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  toggleDraftLab(false);
+  toggleDotaLab(false);
+  toggleCsLab(false);
+  toggleValLab(false);
+});
 
 // Populate team autocomplete from /api/lol-teams
 fetch('/api/lol-teams').then(r => r.json()).then(d => {
@@ -3310,7 +3316,8 @@ function csRecaptureBlock(d) {
 async function csExplain(btn, outEl, c, url = '/api/cs-match-explain') {
   const old = btn.textContent; btn.disabled = true; btn.textContent = 'analisando…'; outEl.innerHTML = '';
   try {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c) });
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(c) });
     const d = await r.json();
     if (!d.ok) {
       outEl.textContent = aiErrMsg(d.error) || 'Falha.';

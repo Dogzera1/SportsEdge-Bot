@@ -123,7 +123,13 @@ function valOpenMatch(id, days) {
   return valFetchMatch(++valState.seq);
 }
 
-function valStatusText(pending, progress, breaker, polling, refreshing) {
+// R26: sections whose VLR page failed are not polled again for 10 min; they are named instead of "carregando".
+function valStatusText(pending, progress, breaker, polling, refreshing, failed) {
+  const gone = failed.length ? `indisponível no VLR: ${failed.join(', ')}` : '';
+  return [valQueueText(pending, progress, breaker, polling, refreshing), gone].filter(Boolean).join(' · ');
+}
+
+function valQueueText(pending, progress, breaker, polling, refreshing) {
   if (breaker && (pending.length || refreshing)) return 'VLR indisponível, tente mais tarde.';
   if (!pending.length && !refreshing) return '';
   const what = pending.length ? `${pending.length} pendentes (${pending.join(', ')})` : 'veto';
@@ -150,7 +156,7 @@ async function valFetchMatch(seq) {
   if (valState.refreshAt && d.ok && Date.parse(d.freshness.matchAt) >= valState.refreshAt) valState.refreshAt = 0;
   const expired = Date.now() - valState.startedAt > VAL_POLL_MAX_MS;
   const poll = (pending.length > 0 || !!valState.refreshAt) && !breaker && !expired;
-  const status = valStatusText(pending, progress, breaker, poll, !!valState.refreshAt);
+  const status = valStatusText(pending, progress, breaker, poll, !!valState.refreshAt, d.failed || []);
   if (!poll) valState.refreshAt = 0;
   if (d.ok) valRenderMatch(root, d, status);
   else if (d.error !== 'match_not_found') root.textContent = 'Falha ao montar a partida.';
@@ -275,8 +281,13 @@ const VAL_POOL_COLS = [
   ['J', r => String(r.n)], ['V-D', r => `${r.wins}-${r.n - r.wins}`], ['WR', r => valP(r.wr)],
   ['ATK%', r => csPct(r.atkPct)], ['DEF%', r => csPct(r.defPct)], ['1º ATK', r => `${r.atkFirstN}/${r.n}`],
   ['WR 1ºATK', r => valP(r.atkFirstWr)], ['WR 1ºDEF', r => valP(r.defFirstWr)],
-  ['Pick', r => csPct(r.pickPct)], ['Ban', r => csPct(r.banPct)], ['Pistol', r => csPct(r.pistolPct)],
+  ['Pick', r => valVetoPct(r.pickPct, r)], ['Ban', r => valVetoPct(r.banPct, r)], ['Pistol', r => csPct(r.pistolPct)],
 ];
+
+// R25: pick/ban % shows how many of the team's vetos it comes from; under 5 vetos is flagged like small maps.
+function valVetoPct(v, r) {
+  return `${csPct(v)} (n${r.vetoN})${r.vetoSmall ? ' ⚠' : ''}`;
+}
 
 function valDaysChips(d) {
   const chips = el('div', { class: 'csw-chips' }, el('span', { class: 'dl-gp-note' }, 'Janela: '));
@@ -313,7 +324,7 @@ function valPoolSection(d) {
   const wrap = el('div', {}, valDaysChips(d), el('div', { class: 'dl-gp-note' },
     `Pool de mapas ${csDay(p.window.from)} → ${csDay(p.window.to)}`
     + `${p.currentPatch ? ' · patch atual ' + p.currentPatch : ''}`
-    + ' · pick/ban/pistol: últimas 15 partidas · histórico = todo o histórico VLR'));
+    + ` · pick/ban/pistol: ${d.meta.depth.label} · histórico = todo o histórico VLR`));
   if (!p.rows.length) wrap.appendChild(el('div', { class: 'dl-gp-warn' }, 'Sem mapas no cache ainda.'));
   else wrap.appendChild(valPoolTable(d));
   return wrap;
@@ -336,7 +347,7 @@ function valVetoSection(d) {
   const pred = d.veto.predicted || [];
   if (!pred.length) return el('div', { class: 'dl-gp-note' }, 'Previsão de veto: sem vetos no cache destes times.');
   return el('div', { class: 'dl-gp-note' },
-    'Previsão de veto (últimas 15): ' + pred.map(s => valVetoStep(d, s, true)).join(' → '));
+    `Previsão de veto (${d.meta.depth.label}): ` + pred.map(s => valVetoStep(d, s, true)).join(' → '));
 }
 
 // ── map cards ──
@@ -444,7 +455,7 @@ function valMapsSection(d) {
 
 // ── economy, players, form / H2H / map history ──
 function valEconomySection(d) {
-  const card = el('div', { class: 'csw-card' }, el('h4', {}, 'Economia (últimas 15)'));
+  const card = el('div', { class: 'csw-card' }, el('h4', {}, `Economia (${d.meta.depth.label})`));
   [1, 2].forEach(n => {
     const e = d.economy[`t${n}`];
     card.appendChild(el('div', {}, `${valName(d, n)}: ` + (e && e.all.n ? valEconText(e.all) : 'sem dados')));
@@ -468,7 +479,7 @@ function valPlayersSection(d) {
       el('td', { class: 'map' }, p.agents.slice(0, 3).map(a => `${a.agent} ${a.n}`).join(', '))));
   }));
   return el('div', { style: 'margin-top: var(--pad-3)' },
-    el('div', { class: 'dl-gp-note' }, 'Jogadores (médias nas últimas 15 partidas):'), table);
+    el('div', { class: 'dl-gp-note' }, `Jogadores (médias nas ${d.meta.depth.label}):`), table);
 }
 
 function valFormCard(d, n) {
