@@ -20,7 +20,7 @@ catch (e) { console.error('[MODEL-PERSIST] boot sync err:', e.message); }
 const initDatabase = require('./lib/database');
 const { SPORTS, getSportById } = require('./lib/sports');
 const { ML_MARKETS, ML_MARKETS_LIST, isMlMarket } = require('./lib/constants');
-const { isBelowMinStake, canonicalSportKey, getMaxStakeUnits, log, sendJson, safeParse, parseJsonEnv, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent } = require('./lib/utils');
+const { isBelowMinStake, canonicalSportKey, getMaxStakeUnits, log, sendJson, safeParse, parseJsonEnv, norm, httpGet, cachedHttpGet, aiPost, anthropicKey, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent } = require('./lib/utils');
 const dashboard = require('./lib/dashboard');
 const footballData  = require('./lib/football-data');
 const apiFootball   = require('./lib/api-football');
@@ -1498,6 +1498,18 @@ const UPCOMING_SNAPSHOT_TTL_MS = parseInt(process.env.UPCOMING_SNAPSHOT_TTL_MS |
 const MATCHES_RESP_TTL_MS = parseInt(process.env.MATCHES_RESP_TTL_MS || '3000', 10);
 let _dotaMatchesResp = { data: null, ts: 0, inflight: null };
 let _csMatchesResp = { data: null, ts: 0, inflight: null };
+
+// CS Lab match screen data (HLTV view + Pinnacle/auge odds + Elo), shared by the screen and its AI reading.
+async function csMatchPayload(matchId, months) {
+  const { matchView } = require('./lib/cs-analysis');
+  const view = matchView(db, matchId, { months });
+  if (!view) return null;
+  const { oddsBlock } = require('./lib/cs-odds-pairing');
+  const { predictMatch } = require('./lib/cs-match-predict');
+  const { team1, team2, startAt } = view.match;
+  const odds = await oddsBlock({ pinMatches: _csMatchesResp.data || [], team1, team2, startAt });
+  return { ...view, odds, elo: predictMatch(db, { team1, team2 }).components.elo };
+}
 let _valorantMatchesResp = { data: null, ts: 0, inflight: null };
 let _tennisMatchesResp = { data: null, ts: 0 };
 let _mmaMatchesResp = { data: null, ts: 0 };
@@ -5557,15 +5569,9 @@ const server = http.createServer(async (req, res) => {
   }
   // CS Lab — one match: map pool, side bias, veto + Pinnacle/auge odds and Elo (display-only)
   if (p === '/api/cs-match-maps' && req.method === 'GET') {
-    const { matchView } = require('./lib/cs-analysis');
-    const view = matchView(db, parseInt(parsed.query.match_id, 10), { months: parseInt(parsed.query.months, 10) });
-    if (!view) { sendJson(res, { ok: false, error: 'match_not_found' }, 404); return; }
-    const { oddsBlock } = require('./lib/cs-odds-pairing');
-    const { predictMatch } = require('./lib/cs-match-predict');
-    const { team1, team2, startAt } = view.match;
-    const odds = await oddsBlock({ pinMatches: _csMatchesResp.data || [], team1, team2, startAt });
-    const elo = predictMatch(db, { team1, team2 }).components.elo;
-    sendJson(res, { ok: true, ...view, odds, elo });
+    const d = await csMatchPayload(parseInt(parsed.query.match_id, 10), parseInt(parsed.query.months, 10));
+    if (!d) { sendJson(res, { ok: false, error: 'match_not_found' }, 404); return; }
+    sendJson(res, { ok: true, ...d });
     return;
   }
   // CS Match Lab — match analyze (Elo, display-only)
@@ -5585,39 +5591,53 @@ const server = http.createServer(async (req, res) => {
     });
     return;
   }
-  // CS Match Lab — AI explain (Sonnet, capped, display-only)
+  // CS Match Lab — AI reading of the whole match screen (Opus 5.5, capped, display-only)
   if (p === '/api/cs-match-explain' && req.method === 'POST') {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
       try {
-        const KEY = process.env.ANTHROPIC_API_KEY;
+        const KEY = anthropicKey();
         if (!KEY) { sendJson(res, { ok: false, error: 'vision_disabled' }, 503); return; }
         const json = safeParse(body, null);
-        if (!json?.team1 || !json?.team2) { sendJson(res, { ok: false, error: 'empty_match' }, 400); return; }
+        const matchId = parseInt(json?.match_id, 10);
+        if (!matchId && (!json?.team1 || !json?.team2)) {
+          sendJson(res, { ok: false, error: 'empty_match' }, 400);
+          return;
+        }
         const ip = getClientIp(req);
         const cap = parseInt(process.env.AI_ANALYSIS_DAILY_CAP || '30', 10);
         const _amap = (global._aiAnalysisDayMap = global._aiAnalysisDayMap || new Map());
         const dayKey = `${ip}|${new Date().toISOString().slice(0, 10)}`;
         const usedN = _amap.get(dayKey) || 0;
         if (usedN >= cap) { sendJson(res, { ok: false, error: 'daily_cap_reached', cap }, 429); return; }
+        const { buildCsExplainPrompt, parseCsExplain, explainRequest } = require('./lib/cs-match-explain');
+        // A collected match gets the full screen data; typed team names fall back to market-free Elo only.
+        let d;
+        if (matchId) d = await csMatchPayload(matchId, parseInt(json.months, 10));
+        else {
+          const { predictMatch } = require('./lib/cs-match-predict');
+          d = { match: { team1: json.team1, team2: json.team2 },
+            elo: predictMatch(db, { team1: json.team1, team2: json.team2 }).components.elo };
+        }
+        if (!d) { sendJson(res, { ok: false, error: 'match_not_found' }, 404); return; }
         _amap.set(dayKey, usedN + 1);
-        const { predictMatch } = require('./lib/cs-match-predict');
-        const { buildCsExplainPrompt, parseCsExplain } = require('./lib/cs-match-explain');
-        const out = predictMatch(db, { team1: json.team1, team2: json.team2 });
-        const p1 = Math.max(1e-6, Math.min(1 - 1e-6, out.prob));
-        const fairOdds = { team1: +(1 / p1).toFixed(2), team2: +(1 / (1 - p1)).toFixed(2) };
         const bookOdds = (typeof json?.bookOdds === 'number' && json.bookOdds > 1) ? json.bookOdds : null;
-        const edge = bookOdds ? +((out.prob * bookOdds) - 1).toFixed(3) : null;
-        const prompt = buildCsExplainPrompt({ pred: out, teams: { team1: json.team1, team2: json.team2 }, fairOdds, edge });
-        const model = process.env.AI_ANALYSIS_MODEL || 'claude-sonnet-4-5';
-        const r = await aiPost('anthropic', 'https://api.anthropic.com/v1/messages',
-          { model, max_tokens: 700, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }] },
-          { 'x-api-key': KEY, 'anthropic-version': '2023-06-01' }, { timeoutMs: 30000, retry: { maxAttempts: 2 } });
+        const selectedMaps = Array.isArray(json?.maps) ? json.maps.filter(x => typeof x === 'string') : [];
+        const req1 = explainRequest(buildCsExplainPrompt(d, { selectedMaps, bookOdds }));
+        const r = await aiPost('anthropic', 'https://api.anthropic.com/v1/messages', req1.body,
+          { 'x-api-key': KEY, ...req1.headers }, { timeoutMs: 120000, retry: { maxAttempts: 2 } });
         try { stmts.incrApiUsage.run('anthropic', new Date().toISOString().slice(0, 7)); } catch (_) {}
         const rj = r ? safeParse(r.body, {}) : {};
-        const text = (rj?.content || []).map(c => c.text || '').join('');
+        if (rj?.stop_reason === 'refusal') { sendJson(res, { ok: false, error: 'ai_refused' }, 502); return; }
+        if (rj?.error) {
+          log('WARN', 'CS-LAB', `explain api error: ${rj.error.type} ${rj.error.message}`);
+          const authErr = rj.error.type === 'authentication_error';
+          sendJson(res, { ok: false, error: authErr ? 'ai_auth' : 'ai_failed' }, 502);
+          return;
+        }
+        const text = (rj?.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
         const analysis = parseCsExplain(text);
-        if (analysis) sendJson(res, { ok: true, analysis });
+        if (analysis) sendJson(res, { ok: true, analysis, model: rj.model });
         else if (text && text.trim()) sendJson(res, { ok: true, analysis: null, raw: text.slice(0, 1200) });
         else sendJson(res, { ok: false, error: 'ai_failed' }, 500);
       } catch (e) { log('WARN', 'CS-LAB', `explain err: ${e.message}`); sendJson(res, { ok: false, error: 'ai_failed' }, 500); }
@@ -5722,7 +5742,7 @@ const server = http.createServer(async (req, res) => {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
       try {
-        const KEY = process.env.ANTHROPIC_API_KEY;
+        const KEY = anthropicKey();
         if (!KEY) { sendJson(res, { ok: false, error: 'vision_disabled' }, 503); return; }
         const json = safeParse(body, null);
         if (!json?.player1 || !json?.player2) { sendJson(res, { ok: false, error: 'empty_match' }, 400); return; }
@@ -5798,7 +5818,7 @@ const server = http.createServer(async (req, res) => {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
       try {
-        const KEY = process.env.ANTHROPIC_API_KEY;
+        const KEY = anthropicKey();
         if (!KEY) { sendJson(res, { ok: false, error: 'vision_disabled' }, 503); return; }
         const json = safeParse(body, null);
         const draft = (Array.isArray(json?.blue) && Array.isArray(json?.red) && json.blue.length && json.red.length)
@@ -5845,7 +5865,7 @@ const server = http.createServer(async (req, res) => {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
       try {
-        const KEY = process.env.ANTHROPIC_API_KEY;
+        const KEY = anthropicKey();
         if (!KEY) { sendJson(res, { ok: false, error: 'vision_disabled', tip: 'set ANTHROPIC_API_KEY' }, 503); return; }
         const json = safeParse(body, null);
         const dataUrl = String(json?.imageBase64 || '');
@@ -5915,7 +5935,7 @@ const server = http.createServer(async (req, res) => {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
       try {
-        const KEY = process.env.ANTHROPIC_API_KEY;
+        const KEY = anthropicKey();
         if (!KEY) { sendJson(res, { ok: false, error: 'vision_disabled' }, 503); return; }
         const json = safeParse(body, null);
         const blue = Array.isArray(json?.blue) ? json.blue.slice(0, 5) : [];
@@ -5955,7 +5975,7 @@ const server = http.createServer(async (req, res) => {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
       try {
-        const KEY = process.env.ANTHROPIC_API_KEY;
+        const KEY = anthropicKey();
         if (!KEY) { sendJson(res, { ok: false, error: 'vision_disabled', tip: 'set ANTHROPIC_API_KEY' }, 503); return; }
         const json = safeParse(body, null);
         const draft = (Array.isArray(json?.blue) && Array.isArray(json?.red) && json.blue.length && json.red.length)
@@ -6021,7 +6041,7 @@ const server = http.createServer(async (req, res) => {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
       try {
-        const KEY = process.env.ANTHROPIC_API_KEY;
+        const KEY = anthropicKey();
         if (!KEY) { sendJson(res, { ok: false, error: 'vision_disabled', tip: 'set ANTHROPIC_API_KEY' }, 503); return; }
         const json = safeParse(body, null);
         const dataUrl = String(json?.imageBase64 || '');

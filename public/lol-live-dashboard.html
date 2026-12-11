@@ -3121,6 +3121,12 @@ function csRenderMatch(root, d) {
     root.appendChild(el('div', { class: 'dl-gp-note' }, 'Simulação de veto (HLTV): '
       + d.vetoSim.map(s => `${s.step}. ${s.text}${s.pct != null ? ` ${s.pct}%` : ''}`).join(' · ')));
   }
+  // Sends the screen's own match id, window and chosen maps; the server rebuilds the data it shows here.
+  const aiBtn = el('button', { class: 'dl-ai-btn' }, '🤖 Análise da IA (série e mapas)');
+  const aiOut = el('div', {});
+  aiBtn.addEventListener('click', () => csExplain(aiBtn, aiOut, { match_id: d.match.matchId,
+    months: d.history ? d.history.months : undefined, maps: csSel ? [...csSel.maps] : [] }));
+  root.appendChild(el('div', { class: 'dl-gp-ai' }, aiBtn, aiOut));
   if (d.history) root.appendChild(csHistorySection(d));
   if (!d.pool.length) {
     root.appendChild(el('div', { class: 'dl-gp-warn' }, 'Sem estatísticas de mapa coletadas para estes times.'));
@@ -3207,13 +3213,22 @@ async function csExplain(btn, outEl, c) {
     const r = await fetch('/api/cs-match-explain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c) });
     const d = await r.json();
     if (!d.ok) {
-      outEl.textContent = d.error === 'vision_disabled' ? 'IA indisponível.' : d.error === 'daily_cap_reached' ? 'Limite diário atingido.' : 'Falha.';
+      outEl.textContent = d.error === 'vision_disabled' ? 'IA indisponível (sem chave da API).'
+        : d.error === 'daily_cap_reached' ? 'Limite diário atingido.'
+          : d.error === 'ai_refused' ? 'A IA recusou este pedido.'
+            : d.error === 'ai_auth' ? 'Chave da API da Anthropic inválida ou expirada.' : 'Falha.';
       return;
     }
     if (d.analysis) {
-      [['Visão geral', d.analysis.overview], ['Leitura do confronto', d.analysis.matchupRead], ['Veredito', d.analysis.verdict]].forEach(([k, v]) => {
-        if (v) outEl.appendChild(el('div', { class: 'dl-ai-row' }, el('span', { class: 'dl-ai-k' }, k), el('span', {}, v)));
-      });
+      const a = d.analysis;
+      const row = (k, v) => outEl.appendChild(el('div', { class: 'dl-ai-row' }, el('span', { class: 'dl-ai-k' }, k),
+        el('span', {}, v)));
+      if (a.overview) row('Visão geral', a.overview);
+      if (a.series) row('Série', a.series);
+      a.maps.forEach(m => row(m.map, m.read));
+      if (a.market) row('Mercado', a.market);
+      if (a.gaps) row('Lacunas', a.gaps);
+      if (a.verdict) row('Veredito', a.verdict);
     } else if (d.raw) {
       outEl.appendChild(el('div', { class: 'dl-ai-raw' }, d.raw));
     }
