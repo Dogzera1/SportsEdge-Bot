@@ -5,89 +5,84 @@ description: Weekly HLTV collection for the CS Lab analysis environment (/edge �
 
 # Coleta semanal HLTV → CS Lab
 
-Captures HLTV pages with Claude in Chrome, saves raw JSON to `data/hltv/<YYYY-MM-DD>/` (gitignored),
-then `scripts/cs-hltv-ingest.js` parses and writes the `hltv_*` tables. Display-only data.
+Captures HLTV pages with Claude in Chrome into the tab's `sessionStorage`, reads them back packed + checksummed,
+writes raw JSON to `data/hltv/<YYYY-MM-DD>/` (gitignored), then `scripts/cs-hltv-ingest.js` writes the `hltv_*`
+tables. Display-only data. Data persists in `sportsedge.db`: collect **once a week**, plus one page per match
+after its veto.
 
 ## Rules (non-negotiable)
 
-- **One tab, one page at a time, wait 3–6 s between pages.** No parallel tabs, no bursts.
-- **Captcha / "verify you are human" / any challenge that asks for a click → STOP.** Tell the user and
-  wait. Never try to solve or bypass it.
+- **One tab, one page at a time, `wait 4` s between pages.** No parallel tabs, no bursts.
+- **Captcha / "verify you are human" / any challenge that asks for a click → STOP.** Tell the user and wait.
+  Never solve or bypass it. A Cloudflare "Um momento… / Just a moment" interstitial that clears by itself in a few
+  seconds (no click) is fine: `wait 6`, screenshot, re-capture that page.
 - Never commit anything under `data/`. Close the tab at the end.
-- Stats window: **last 3 months** — `startDate` = collection day − 3 months, `endDate` = collection day.
+- Stats window: **last 3 months** — `S` = collection day − 3 months, `E` = collection day.
 
-## Before starting
+## Setup
 
-1. Local server running (`node start.js` or `npm run server`) — the targets step reads `/cs-matches`.
-2. `D=data/hltv/<today>`; create the folder.
-3. Load Chrome tools in one ToolSearch (tabs_context_mcp, tabs_create_mcp, navigate, javascript_tool,
-   computer, tabs_close_mcp) and open a new tab.
+1. Local server running (`node start.js`) — targets reads `/cs-matches`, the CS Lab reads `/api/cs-week-matches`.
+2. `D=data/hltv/<today>`; `mkdir -p $D`. Run every `node` below with **`~/tools/node22/node.exe`** (system Node
+   26 fails to load better-sqlite3 → ingest `ERR_DLOPEN_FAILED`).
+3. One ToolSearch: `tabs_context_mcp, tabs_create_mcp, navigate, javascript_tool, computer, tabs_close_mcp,
+   browser_batch`. Open a tab, navigate to `https://www.hltv.org/matches`.
+4. `node scripts/cs-hltv-unpack.js --snippet` → run its output once in the tab with `javascript_tool` (→ `'ready'`).
+   It installs `sessionStorage.__cap` (capture) and `__pk` (pack) and empties `__caps`. They survive navigation
+   inside the tab; re-run the snippet only if the tab changes.
 
-## Capture snippet
+## Batch loop (every page kind)
 
-`javascript_tool` output is cut at ~1 KB, so a whole page never comes back. Each capture keeps only
-the section the parser reads (validated on real pages 2026-12-10). On every page, after it loads, run
-(set `KIND` first):
+One `browser_batch` per block of ≤14 pages:
 
-```js
-const KIND = 'team-maps'; // matches | match | team-maps | team-map | map-side
-const root = document.querySelector('.contentCol') || document.body;
-const full = root.innerText.replace(/[ \t]+\n/g, '\n').replace(/\n{2,}/g, '\n');
-const cut = (a, b) => { const i = a instanceof RegExp ? full.search(a) : full.indexOf(a);
-  const j = b ? full.indexOf(b, i + 1) : -1; return full.slice(Math.max(0, i), j > i ? j : undefined); };
-const SECTION = {
-  matches: () => '',
-  match: () => cut('', '\nWatch('),                          // header, veto/simulation, "Best of"
-  'team-maps': () => cut('Map overview', 'TEAM CONTEXT')
-    .replace(/\n(Biggest win|Biggest defeat|Total rounds)\n[^\n]*/g, ''),
-  'team-map': () => cut(/[^\n]* raw stats\n/, 'Side breakdown'),
-  'map-side': () => cut('Counter-Terrorist stats', 'MR12'),
-};
-const unixEl = document.querySelector('.timeAndEvent [data-unix]');
-const LINKS = { matches: /^\/matches\/\d+\//, match: /^\/(team|events)\//, 'team-maps': /^\/stats\/teams\/map\/\d+\// };
-const byHref = new Map(); // first non-empty text per href (logo-only anchors have no text)
-for (const a of root.querySelectorAll('a[href]')) {
-  const href = (a.getAttribute('href') || '').split('?')[0];
-  if (LINKS[KIND] && LINKS[KIND].test(href) && !byHref.get(href)) byHref.set(href, a.innerText.trim());
-}
-const links = [...byHref].map(([href, text]) => ({ text, href }));
-window.__cap = JSON.stringify({ kind: KIND, url: location.pathname, capturedAt: new Date().toISOString(),
-  meta: KIND === 'match' && unixEl ? { unix: Number(unixEl.getAttribute('data-unix')) } : undefined,
-  text: SECTION[KIND](), links });
-window.__cap.length
+```
+navigate <url>  →  javascript_tool eval(sessionStorage.__cap)('<kind>')  →  computer wait 4   (repeat)
 ```
 
-Then read it back in slices — `window.__cap.slice(0, 900)`, `window.__cap.slice(900, 1800)`, … until
-empty — join the slices exactly and save with the Write tool as `$D/<kind>-<id>.json` (`id` = match id,
-team id, `<mapId>-<teamId>` or map id). For `matches`, skip the file: read
-`JSON.parse(window.__cap).links.map(l => l.href.slice(9)).join(' ')` (`<id>/<slug>` pairs, in slices) and
-open the match pages from it — only `match-*.json` files feed the targets and ingest steps.
+Each capture returns `<n> <kind> <id> <textLen>`. `!!CHALLENGE …` → see Rules. `!!NOSECTION …` → the page
+layout changed or the page is empty: screenshot and check before going on. End the block with:
 
-`url` is the pathname only (the parser reads ids from it). Real sizes: match ≈0.5 KB, team-maps ≈1.5 KB,
-team-map ≈0.5 KB, map-side ≈0.5 KB.
+```
+javascript_tool eval(sessionStorage.__pk)          → "<len:hash> slices=<k>"
+javascript_tool window.__p.slice(0,950)            … one call per slice, same batch
+```
+
+Join the slices exactly into one scratch file (Write tool, e.g. `<scratch>/b1.json`), then
+`node scripts/cs-hltv-unpack.js <scratch>/b1.json $D <len:hash>`. A checksum mismatch means a slice was
+transcribed wrong: re-read the slices, never hand-fix the file. Then reset with
+`sessionStorage.__caps='[]'` as the first action of the next batch.
 
 ## Order
 
-1. `https://www.hltv.org/matches` → capture `matches` (no file, see above) → `<id>/<slug>` list.
-   Pre-filter BEFORE opening any match page (keeps HLTV volume low):
-   `node scripts/cs-hltv-targets.js --prefilter "<id>/<slug> <id>/<slug> ..."` → prints only the slugs whose
-   two teams are on Pinnacle or auge right now.
-2. Each pre-filtered match page `/matches/<id>/<slug>` → capture `match` (`$D/match-<id>.json`).
-   Skip TBD/TBA matches (no two team links) — they are not collectable yet.
-3. `node scripts/cs-hltv-targets.js $D` → `keep` (next 7 days, Pinnacle or auge odds) and `teams`.
-   Dropped matches are moved to `$D/dropped/` so ingest never lists them.
-4. For each team in `teams`:
-   - `/stats/teams/maps/<teamId>/<slug>?startDate=<S>&endDate=<E>` → `team-maps` (`$D/team-maps-<teamId>.json`)
-   - for each map in that page's pool (map links `/stats/teams/map/<mapId>/<teamId>/<slug>`), open it with the
-     same `?startDate&endDate` → `team-map` (`$D/team-map-<mapId>-<teamId>.json`)
-5. For each active-duty map (ids: Ancient 47, Anubis 48, Dust2 31, Inferno 33, Mirage 32, Nuke 34,
-   Overpass 40, Train 35, Vertigo 46, Cache 29 — use the current pool):
-   `/stats/maps/map/<mapId>/<Name>?startDate=<S>&endDate=<E>` → `map-side` (`$D/map-side-<mapId>.json`)
-6. `node scripts/cs-hltv-ingest.js $D` → must print `"errors": []`. Fix/recapture any file listed.
-7. Open `/edge` → CS Lab and check the week list. Report pages captured, minutes, kept/dropped matches.
+1. On `/matches`: `eval(sessionStorage.__cap)('matches')` → `window.__ids` (only `-vs-` slugs; TBD/TBA
+   placeholders are dropped, they are not collectable). Read it in 950-char slices and run
+   `node scripts/cs-hltv-targets.js --prefilter "<slugs>"` → only matches whose teams are on Pinnacle or auge.
+2. Batch the pre-filtered `/matches/<id>/<slug>` pages with kind `match` → unpack.
+3. `node scripts/cs-hltv-targets.js $D` → `keep` (next 7 days with odds) and `teams`. Dropped matches move to
+   `$D/dropped/`.
+4. Batch `/stats/teams/maps/<teamId>/<slug>?startDate=S&endDate=E` (kind `team-maps`) for every team. Each
+   capture prints `maps=<ids>`: that is the team's pool. A team with no maps in the window prints `maps=` (fine).
+5. Batch `/stats/teams/map/<mapId>/<teamId>/<slug>?startDate=S&endDate=E` (kind `team-map`) for each team × pool
+   map — 2 teams per batch.
+6. Batch `/stats/maps/map/<mapId>/<Name>?startDate=S&endDate=E` (kind `map-side`) for the active pool seen in
+   step 4 (ids: Ancient 47, Anubis 48, Cache 29, Dust2 31, Inferno 33, Mirage 32, Nuke 34, Overpass 40,
+   Train 35, Vertigo 46).
+7. `node scripts/cs-hltv-ingest.js $D` → must print `"errors": []`. Recapture any file listed.
+8. Close the tab. Check `GET /api/cs-week-matches` lists the kept matches. Report pages, minutes, kept/dropped.
+
+Reference run (2026-12-11): 13 matches kept, 15 teams, 82 team-map + 7 map-side pages, ~115 pages, ~30 min,
+ingest `errors: []`.
 
 ## After the veto (one match)
 
-Recapture only `/matches/<id>/<slug>` as `$D/match-<id>.json` (overwrite; `$D` = the original collection
-folder so the stats window stays the same) and run step 6. The CS Lab then shows the real veto and
-pre-selects the played maps.
+In a tab with the snippet installed: `/matches/<id>/<slug>` → kind `match` → pack → unpack into the **original**
+collection folder `$D` (overwrites `match-<id>.json`; the stats window stays the same) → step 7. The CS Lab then
+shows the real veto and pre-selects the played maps.
+
+## Notes
+
+- Packing: whole lines equal to a `DICT` label become `~N`, map links lose their `/stats/teams/map/` prefix
+  (~60% of raw size), and every non-ASCII char is sent as `\uXXXX` (match pages carry NBSP and `·`, which
+  get swapped silently when transcribed — the checksum caught it on the first live test). `DICT` lives only in `scripts/cs-hltv-unpack.js` and the snippet is generated from it —
+  append new labels at the end, never reorder.
+- `match` captures keep only the first 2 `/team/` links + first `/events/` link (the sidebar adds 100+ teams the
+  parser ignores) and cut at `\nWatch(` or `\nWatch\n` (BO1/TBA pages).
