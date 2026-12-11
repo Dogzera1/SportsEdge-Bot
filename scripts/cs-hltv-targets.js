@@ -7,6 +7,8 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const Database = require('better-sqlite3');
+const { migrations } = require('../migrations');
 const { parseMatchPage } = require('../lib/hltv-parse');
 const { findPinnacle } = require('../lib/cs-odds-pairing');
 const { findMatchOdds, listUpcomingPairs } = require('../lib/betby-odds');
@@ -36,6 +38,21 @@ function prefilterSlugs(slugs, pairs) {
 }
 
 // Dropped matches must not reach ingest: the week list shows every hltv_matches row.
+/**
+ * Where each team's "Matches" page (kind team-matches) starts: the day before its own page was last read
+ * (hltv_teams.history_until, the day was partial), or 6 months back for a team never collected.
+ */
+function historyStarts(db, teams, today) {
+  const get = db.prepare('SELECT history_until FROM hltv_teams WHERE team_id = ?');
+  const shift = (iso, f) => { const d = new Date(`${iso}T00:00:00Z`); f(d); return d.toISOString().slice(0, 10); };
+  return teams.map((t) => {
+    const until = get.get(t.id)?.history_until;
+    const historyStart = until ? shift(until, d => d.setUTCDate(d.getUTCDate() - 1))
+      : shift(today, d => d.setUTCMonth(d.getUTCMonth() - 6));
+    return { ...t, historyStart };
+  });
+}
+
 function moveDropped(dir, drop) {
   const dest = path.join(dir, 'dropped');
   for (const { matchId } of drop) {
@@ -102,6 +119,10 @@ async function main(dir) {
   }
   const r = selectTargets(caps, Array.isArray(pinMatches) ? pinMatches : [], augeHits, Date.now());
   moveDropped(dir, r.drop);
+  const db = new Database(process.env.DB_PATH || path.join(__dirname, '..', 'sportsedge.db'));
+  for (const id of ['136_hltv_cs_tables', '137_hltv_map_results']) migrations.find(m => m.id === id).up(db);
+  r.teams = historyStarts(db, r.teams, new Date().toISOString().slice(0, 10));
+  db.close();
   console.log(JSON.stringify(r, null, 1));
 }
 
@@ -132,4 +153,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { selectTargets, prefilterSlugs, moveDropped };
+module.exports = { selectTargets, prefilterSlugs, moveDropped, historyStarts };

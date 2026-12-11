@@ -1,6 +1,6 @@
 'use strict';
 
-// Migration 136 + ingestCaptureDir: captures on disk → hltv_* tables, idempotent upsert.
+// Migrations 136+137 + ingestCaptureDir: captures on disk → hltv_* tables, idempotent upsert.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -13,7 +13,7 @@ const WINDOW = { windowStart: '2026-09-10', windowEnd: '2026-12-10' };
 
 function freshDb() {
   const db = new Database(':memory:');
-  migrations.find(m => m.id === '136_hltv_cs_tables').up(db);
+  for (const id of ['136_hltv_cs_tables', '137_hltv_map_results']) migrations.find(m => m.id === id).up(db);
   return db;
 }
 

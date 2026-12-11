@@ -3675,6 +3675,23 @@ const migrations = [
       `);
     },
   },
+  {
+    id: '137_hltv_map_results',
+    up(db) {
+      // CS Lab history (display-only): one row per map played, from each team's HLTV "Matches" page. The same
+      // map shows on both teams' pages: mapstats_id dedups it. history_until = up to which day the team's OWN
+      // page was read (a team also appears as opponent on other pages, so the rows alone don't tell coverage).
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS hltv_map_results (
+          mapstats_id INTEGER PRIMARY KEY, played_on TEXT, team_a_id INTEGER, team_a_name TEXT,
+          team_b_id INTEGER, team_b_name TEXT, map TEXT, rounds_a INTEGER, rounds_b INTEGER, event TEXT,
+          collected_at TEXT);
+        CREATE INDEX IF NOT EXISTS idx_hltv_map_results_a ON hltv_map_results(team_a_id, played_on);
+        CREATE INDEX IF NOT EXISTS idx_hltv_map_results_b ON hltv_map_results(team_b_id, played_on);
+      `);
+      addColumnIfMissing(db, 'hltv_teams', 'history_until', 'history_until TEXT');
+    },
+  },
 ];
 
 function applyMigrations(db) {
