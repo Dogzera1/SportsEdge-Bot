@@ -139,7 +139,7 @@ function teamMatches(root) {
     const score = cells.map(c => /^(\d+) - (\d+)$/.exec(c.innerText.trim())).find(Boolean);
     const msid = /\/mapstatsid\/(\d+)\//.exec(tr.querySelector('td.time a')?.getAttribute('href') || '');
     lines.push(['M', clean(tr.querySelector('td.time')?.innerText), msid ? msid[1] : '', opp ? opp[1] : '',
-      opp ? opp[2] : '', clean(tr.querySelector('.teamCol')?.innerText.split(/\n| \(/)[0]),
+      clean(tr.querySelector('.teamCol')?.innerText.split(/\n| \(/)[0]),
       clean(tr.querySelector('.statsMapPlayed')?.innerText), score ? score[1] : '', score ? score[2] : '',
       clean(cells[cells.length - 1].innerText), events.indexOf(ev)].join('|'));
   }

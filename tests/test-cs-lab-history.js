@@ -65,11 +65,20 @@ module.exports = function (t) {
     t.assert(msg.startsWith('malformed row'), msg);
   });
 
+  t.test('parseTeamMatches: current wire has no oppSlug field; saved old-format files still parse the same', () => {
+    const old = furia();
+    const cur = { ...old, text: old.text.split('\n')
+      .map(l => (l.startsWith('M|') ? l.split('|').filter((x, i) => i !== 4).join('|') : l)).join('\n') };
+    const strip = r => r.rows.map(({ oppSlug, ...x }) => x);
+    t.assert(JSON.stringify(strip(parseTeamMatches(cur))) === JSON.stringify(strip(parseTeamMatches(old))),
+      JSON.stringify(parseTeamMatches(cur).rows[0]));
+  });
+
   t.test('parseTeamMatches: row without opponent link keeps oppId null', () => {
     const cap = furia();
     cap.text = cap.text.replace('|245700|10621|1win|1win|', '|245700|||Old Team|');
     const row = parseTeamMatches(cap).rows.find(x => x.mapstatsId === 245700);
-    t.assert(row.oppId === null && row.oppSlug === null && row.oppName === 'Old Team', JSON.stringify(row));
+    t.assert(row.oppId === null && row.oppName === 'Old Team', JSON.stringify(row));
   });
 
   t.test('ingest: same mapstatsid from both pages → one row; re-ingest keeps one, no errors', () => {
