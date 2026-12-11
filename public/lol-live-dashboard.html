@@ -2948,12 +2948,13 @@ async function csLoadWeek() {
   } catch (e) { note.textContent = 'Falha ao carregar partidas da semana: ' + e.message; }
 }
 
-async function csOpenMatch(id) {
+async function csOpenMatch(id, months) {
   const root = document.getElementById('csMatchView');
   document.querySelectorAll('#csWeekList .csw-item').forEach(n => n.classList.toggle('active', n.dataset.id == id));
   root.textContent = 'carregando…';
   try {
-    const d = await (await fetch('/api/cs-match-maps?match_id=' + encodeURIComponent(id))).json();
+    const d = await (await fetch('/api/cs-match-maps?match_id=' + encodeURIComponent(id)
+      + (months ? '&months=' + months : ''))).json();
     if (!d.ok) { root.textContent = 'Partida não encontrada.'; return; }
     document.getElementById('csTeam1').value = d.match.team1 || '';
     document.getElementById('csTeam2').value = d.match.team2 || '';
@@ -3016,6 +3017,64 @@ function csPoolTable(d) {
   return table;
 }
 
+const csDay = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '—');
+const csWL = (won) => el('span', { class: won ? 'csw-good' : 'csw-bad' }, won ? 'W' : 'L');
+
+function csSeriesRow(s) {
+  const res = s.won == null ? 'dl-gp-note' : s.won ? 'csw-good' : 'csw-bad';
+  return el('div', {}, `${csDay(s.end)} `, el('span', { class: res }, `${s.mapsWon}-${s.mapsLost}`),
+    ` ${s.oppName || '?'} · `, el('span', { class: 'dl-gp-note' }, s.event || ''),
+    el('div', { class: 'dl-gp-note' }, '   ' + s.maps.map(m => `${m.map} ${m.rf}-${m.ra}`).join(' · ')));
+}
+
+function csFormCard(name, f, until) {
+  const card = el('div', { class: 'csw-card' }, el('h4', {}, `Forma · ${name}`));
+  card.appendChild(el('div', { class: 'dl-gp-note' }, until ? `histórico até ${csDay(until)}` : 'sem histórico coletado'));
+  if (!f.series.length) return card;
+  card.appendChild(el('div', {}, el('b', {}, `${f.w}-${f.l}`), `  ·  Bo1 ${f.bo1.w}-${f.bo1.l} · Bo3+ ${f.bo3.w}-${f.bo3.l}`,
+    el('span', { class: 'dl-gp-note' }, `  (últimas ${f.series.length} séries)`)));
+  f.series.forEach(s => card.appendChild(csSeriesRow(s)));
+  return card;
+}
+
+function csHistorySection(d) {
+  const h = d.history;
+  const { team1: t1, team2: t2 } = d.match;
+  const wrap = el('div', {});
+  const chips = el('div', { class: 'csw-chips' }, el('span', { class: 'dl-gp-note' }, 'Histórico HLTV: '));
+  [1, 3, 6].forEach((m) => {
+    const b = el('button', { class: 'csw-chip' + (h.months === m ? ' on' : '') }, `${m}m`);
+    b.onclick = () => csOpenMatch(d.match.matchId, m);
+    chips.appendChild(b);
+  });
+  wrap.appendChild(chips);
+  const cards = el('div', { class: 'csw-cards' });
+  cards.appendChild(csFormCard(t1, h.form.t1, h.coverage.t1));
+  cards.appendChild(csFormCard(t2, h.form.t2, h.coverage.t2));
+  const h2h = el('div', { class: 'csw-card' }, el('h4', {}, 'Confronto direto'));
+  if (!h.h2h.length) h2h.appendChild(el('div', { class: 'dl-gp-note' }, 'sem confronto na janela'));
+  else {
+    h2h.appendChild(el('div', { class: 'dl-gp-note' }, `placar de mapas do ponto de vista de ${t1}`));
+    h.h2h.forEach(s => h2h.appendChild(csSeriesRow(s)));
+  }
+  cards.appendChild(h2h);
+  wrap.appendChild(cards);
+  return wrap;
+}
+
+function csMapHistory(name, r) {
+  if (!r || !r.n) return el('div', { class: 'dl-gp-note' }, `${name}: sem mapas no histórico`);
+  const last = el('span', {});
+  r.last5.forEach((x) => {
+    const s = csWL(x.won);
+    s.title = `${csDay(x.playedOn)} vs ${x.oppName}: ${x.rf}-${x.ra}`;
+    last.appendChild(s);
+  });
+  const margin = r.avgMargin == null ? '—' : `${r.avgMargin > 0 ? '+' : ''}${r.avgMargin}`;
+  return el('div', {}, `${name}${r.small_sample ? ' ⚠' : ''}: `, last,
+    ` · ${r.n} mapas · rounds médios ${r.avgTotal} · OT ${csPct(r.otPct)} · saldo ${margin}`);
+}
+
 function csMapCard(d, p) {
   const { team1: t1, team2: t2 } = d.match;
   const line = (name, r) => (r
@@ -3029,6 +3088,16 @@ function csMapCard(d, p) {
   }
   card.appendChild(el('div', {}, line(t1, p.t1)));
   card.appendChild(el('div', {}, line(t2, p.t2)));
+  const hm = d.history && d.history.maps[p.map];
+  if (hm) {
+    card.appendChild(el('div', { class: 'dl-gp-note' }, `Histórico (${d.history.months}m), últimos 5:`));
+    card.appendChild(csMapHistory(t1, hm.t1));
+    card.appendChild(csMapHistory(t2, hm.t2));
+    if (hm.h2h.length) {
+      card.appendChild(el('div', {}, 'H2H no mapa: ',
+        hm.h2h.map(x => `${csDay(x.playedOn)} ${x.won ? 'W' : 'L'} ${x.rf}-${x.ra}`).join(' · ')));
+    }
+  }
   return card;
 }
 
@@ -3042,6 +3111,7 @@ function csRenderMatch(root, d) {
     root.appendChild(el('div', { class: 'dl-gp-note' }, 'Simulação de veto (HLTV): '
       + d.vetoSim.map(s => `${s.step}. ${s.text}${s.pct != null ? ` ${s.pct}%` : ''}`).join(' · ')));
   }
+  if (d.history) root.appendChild(csHistorySection(d));
   if (!d.pool.length) {
     root.appendChild(el('div', { class: 'dl-gp-warn' }, 'Sem estatísticas de mapa coletadas para estes times.'));
     return;
@@ -3067,6 +3137,7 @@ function csRenderMatch(root, d) {
   root.appendChild(cards);
   root.appendChild(csPoolTable(d));
   root.appendChild(el('div', { class: 'dl-gp-note' }, 'HLTV, últimos 3 meses · ⚠ = menos de 5 mapas jogados · display-only, não é sinal de aposta'));
+  root.appendChild(el('div', { class: 'dl-gp-note' }, 'Histórico: séries agrupadas por adversário+evento (≤1 dia entre mapas) — duas séries seguidas no mesmo evento podem aparecer juntas · OT = mais de 24 rounds · saldo = rounds a favor − contra, média'));
   drawCards();
 }
 

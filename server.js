@@ -5558,7 +5558,7 @@ const server = http.createServer(async (req, res) => {
   // CS Lab — one match: map pool, side bias, veto + Pinnacle/auge odds and Elo (display-only)
   if (p === '/api/cs-match-maps' && req.method === 'GET') {
     const { matchView } = require('./lib/cs-analysis');
-    const view = matchView(db, parseInt(parsed.query.match_id, 10));
+    const view = matchView(db, parseInt(parsed.query.match_id, 10), { months: parseInt(parsed.query.months, 10) });
     if (!view) { sendJson(res, { ok: false, error: 'match_not_found' }, 404); return; }
     const { oddsBlock } = require('./lib/cs-odds-pairing');
     const { predictMatch } = require('./lib/cs-match-predict');
