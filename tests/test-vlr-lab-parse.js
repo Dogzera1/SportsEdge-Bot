@@ -132,4 +132,81 @@ module.exports = function (t) {
       team1: 'FNATIC', team2: 'G2 Esports', startAt: null, event: 'Red Bull Home Ground 2026' });
     assert.strictEqual(list[1].team2, null);
   });
+
+  t.test('parseTeamStats → map aggregate row', () => {
+    const { maps } = P.parseTeamStats(fx('team-stats.html'));
+    assert.strictEqual(maps.length, 2);
+    assert.deepStrictEqual(maps[0], { map: 'Bind', played: 88, wins: 63, losses: 25, atkFirst: 56, defFirst: 32,
+      atkRw: 586, atkRl: 396, defRw: 473, defRl: 413 });
+    assert.strictEqual(maps[1].map, 'Ascent');
+  });
+
+  t.test('parseTeamStats → comps with 5 lowercase agents and numeric times', () => {
+    const { comps } = P.parseTeamStats(fx('team-stats.html'));
+    assert.strictEqual(comps.length, 3);
+    for (const c of comps) {
+      assert.strictEqual(c.agents.length, 5);
+      assert.strictEqual(typeof c.times, 'number');
+    }
+    assert.deepStrictEqual(comps[1], { map: 'Bind', agents: ['brimstone', 'neon', 'skye', 'viper', 'kay-o'],
+      times: 4 });
+    assert.strictEqual(comps[2].map, 'Ascent');
+  });
+
+  t.test('parseTeamStats → game row without OT, atk first', () => {
+    const g = P.parseTeamStats(fx('team-stats.html')).games[0];
+    assert.deepStrictEqual(g, { map: 'Bind', playedOn: '2026-12-10', oppName: 'YFP', roundsFor: 13, roundsAgainst: 9,
+      atkW: 5, atkL: 7, defW: 8, defL: 2, otW: 0, otL: 0, startSide: 'atk', event: 'Main Event', stage: 'Day 1' });
+  });
+
+  t.test('parseTeamStats → OT row: halves + OT add up to the score, date zero-padded', () => {
+    const g = P.parseTeamStats(fx('team-stats.html')).games[1];
+    assert.strictEqual(g.playedOn, '2026-04-01');
+    assert.deepStrictEqual([g.roundsFor, g.roundsAgainst, g.otW, g.otL], [15, 17, 3, 5]);
+    assert.strictEqual(g.atkW + g.defW + g.otW, 15);
+    assert.strictEqual(g.atkL + g.defL + g.otL, 17);
+  });
+
+  t.test('parseTeamStats → def listed first means startSide def', () => {
+    const g = P.parseTeamStats(fx('team-stats.html')).games[2];
+    assert.deepStrictEqual([g.map, g.startSide, g.defW, g.defL, g.atkW, g.atkL], ['Ascent', 'def', 5, 7, 7, 5]);
+  });
+
+  t.test('parseTeamStats → row without halves (forfeit-like) is dropped', () => {
+    const { games } = P.parseTeamStats(fx('team-stats.html'));
+    assert.strictEqual(games.length, 3);
+    assert.ok(!games.some(g => g.oppName === 'Forfeit Team'));
+  });
+
+  t.test('parseTeamStats output is accepted by replaceTeamStats (Task 1 contract)', () => {
+    const Database = require('better-sqlite3');
+    const { migrations } = require('../migrations');
+    const S = require('../lib/vlr-lab-store');
+    const db = new Database(':memory:');
+    migrations.find(x => x.id === '139_vlr_lab_tables').up(db);
+    S.replaceTeamStats(db, 2593, P.parseTeamStats(fx('team-stats.html')), 'now');
+    const count = tbl => db.prepare(`SELECT COUNT(*) n FROM ${tbl} WHERE team_id = 2593`).get().n;
+    assert.deepStrictEqual([count('vlr_team_map_stats'), count('vlr_team_map_comps'), count('vlr_team_map_games')],
+      [2, 3, 3]);
+  });
+
+  t.test('parseTeamStats empty html → empty arrays', () => {
+    assert.deepStrictEqual(P.parseTeamStats('<html></html>'), { maps: [], comps: [], games: [] });
+  });
+
+  t.test('parseRoster → 5 players and staff kept apart', () => {
+    const r = P.parseRoster(fx('team.html'));
+    assert.strictEqual(r.players.length, 5);
+    assert.deepStrictEqual(r.players[0], { playerId: 3885, alias: 'valyn', name: 'Jacob Batio' });
+    assert.strictEqual(r.players[4].name, null);
+    assert.deepStrictEqual(r.staff, [{ alias: 'CoJo', role: 'manager' }, { alias: 'ANGE1', role: 'head coach' }]);
+  });
+
+  t.test('decode handles hex entities (&#x27;)', () => {
+    assert.strictEqual(P.parseRoster(fx('team.html')).players[1].name, "Martin Pátek O'Neil");
+  });
+
+  t.test('parseRoster empty html → empty lists', () => {
+    assert.deepStrictEqual(P.parseRoster('<html></html>'), { players: [], staff: [] });
+  });
 };
