@@ -1,0 +1,13 @@
+{
+  "kind": "match",
+  "url": "/matches/2400791/vitality-vs-1win-pgl-major-singapore-2026",
+  "capturedAt": "2026-12-10T12:00:00Z",
+  "meta": { "unix": 1796979600000 },
+  "text": "Vitality\n1win\nPGL Major Singapore 2026\nTBA\nTBA\nTBA\nVeto simulation\nstarts · 21%\nstarts · 79%\nConfidence?\n1. 1win removes Nuke\n84%\n2. Vitality removes Ancient\n93%\n3. 1win picks Cache\n46%\n7. Mirage is left over\n39%\nCache, Dust2 and Mirage played in 37% of simulations\nBest of 3 (LAN)\n* Quarter-final",
+  "links": [
+    { "text": "Vitality", "href": "/team/9565/vitality" },
+    { "text": "1win", "href": "/team/10621/1win" },
+    { "text": "Vitality", "href": "/team/9565/vitality" },
+    { "text": "PGL Major Singapore 2026", "href": "/events/8000/pgl-major-singapore-2026" }
+  ]
+}

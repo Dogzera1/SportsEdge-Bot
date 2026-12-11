@@ -1,0 +1,11 @@
+{
+  "kind": "team-maps",
+  "url": "/stats/teams/maps/9565/vitality",
+  "capturedAt": "2026-12-10T12:00:00Z",
+  "text": "Map breakdown\nMap highlight\nDust2 - 73.3%\nMap overview\nDust2\nWins / draws / losses\n11 / 0 / 4\nWin rate\n73.3%\nTotal rounds\n323\nRound win-% after getting first kill\n77.5%\nRound win-% after receiving first death\n31.9%\nPick %\n68.4%\nBan %\n0.0%\nBiggest win\n13:1 vs 1win\nBiggest defeat\n7:13 vs G2\nNuke\nWins / draws / losses\n1 / 0 / 3\nWin rate\n25,0%\nTotal rounds\n77\nRound win-% after getting first kill\n67.5%\nRound win-% after receiving first death\n16.2%\nPick %\n4.3%\nBan %\n25.6%\nBiggest win\n13:5 vs Ninjas in Pyjamas\nBiggest defeat\n5:13 vs Natus Vincere\nTEAM CONTEXT",
+  "links": [
+    { "text": "Dust2", "href": "/stats/teams/map/31/9565/vitality" },
+    { "text": "Nuke", "href": "/stats/teams/map/34/9565/vitality" },
+    { "text": "Dust2", "href": "/stats/teams/maps/9565/vitality" }
+  ]
+}

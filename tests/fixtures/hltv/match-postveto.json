@@ -1,0 +1,12 @@
+{
+  "kind": "match",
+  "url": "/matches/2400791/vitality-vs-1win-pgl-major-singapore-2026",
+  "capturedAt": "2026-12-11T08:50:00Z",
+  "meta": { "unix": 1796979600000 },
+  "text": "Vitality\n1win\nPGL Major Singapore 2026\nBest of 3 (LAN)\n* Quarter-final\n1. 1win removed Nuke\n2. Vitality removed Ancient\n3. 1win picked Cache\n4. Vitality picked Dust2\n5. Vitality removed Anubis\n6. 1win removed Inferno\n7. Mirage was left over\nCache\nDust2\nMirage",
+  "links": [
+    { "text": "Vitality", "href": "/team/9565/vitality" },
+    { "text": "1win", "href": "/team/10621/1win" },
+    { "text": "PGL Major Singapore 2026", "href": "/events/8000/pgl-major-singapore-2026" }
+  ]
+}
