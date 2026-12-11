@@ -3692,6 +3692,22 @@ const migrations = [
       addColumnIfMissing(db, 'hltv_teams', 'history_until', 'history_until TEXT');
     },
   },
+  {
+    id: '138_mrs_unique_after_rebuild',
+    up(db) {
+      // Mig 131 rebuilt match_result_sources without mig 114's UNIQUE index, so every
+      // INSERT OR IGNORE (lib/database.js) appended again each sync cycle: 290k rows for
+      // 2.9k distinct (match_id, game, source) locally on 2026-12-11. Keep the latest row
+      // per key (the winner the quorum check reads) and restore the index.
+      db.exec(`
+        DELETE FROM match_result_sources WHERE id NOT IN (
+          SELECT MAX(id) FROM match_result_sources GROUP BY match_id, game, source
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_mrs_unique_match_source
+          ON match_result_sources(match_id, game, source);
+      `);
+    },
+  },
 ];
 
 function applyMigrations(db) {
@@ -3745,17 +3761,22 @@ function applyMigrations(db) {
   // revertia 1..N-1 mas marcava nada → próximo boot retentava tudo, sempre
   // batendo o mesmo erro. Agora migrations bem-sucedidas ficam persistidas;
   // quem falhou loga + interrompe pra correção manual.
+  // bot.js and server.js boot together and both migrate: take the write lock first
+  // (IMMEDIATE) and re-check, so the loser skips instead of failing on schema_migrations.id.
+  const isApplied = db.prepare('SELECT 1 FROM schema_migrations WHERE id = ?');
   let appliedCount = 0;
   for (const m of pending) {
     try {
       const tx = db.transaction(() => {
+        if (isApplied.get(m.id)) return false;
         m.up(db);
         db.prepare('INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)').run(
           m.id,
           nowIso()
         );
+        return true;
       });
-      tx();
+      if (!tx.immediate()) continue;
       appliedCount++;
     } catch (e) {
       const err = new Error(`Migration ${m.id} failed: ${e.message}`);
