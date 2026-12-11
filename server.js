@@ -1511,6 +1511,24 @@ async function csMatchPayload(matchId, months) {
   const odds = await oddsBlock({ pinMatches: _csMatchesResp.data || [], team1, team2, startAt });
   return { ...view, odds, elo: predictMatch(db, { team1, team2 }).components.elo };
 }
+
+// Per-(IP, day) caps for the lab AI buttons. The slot is taken before the call, so failed or timed-out
+// readings still count. Keys are bounded by distinct (ip, day) pairs: negligible for user-triggered calls.
+const _aiDayUse = { analysis: new Map(), vision: new Map() };
+function takeAiDailySlot(req, res, kind) {
+  const cap = kind === 'vision' ? parseInt(process.env.ANTHROPIC_VISION_DAILY_CAP || '50', 10)
+    : parseInt(process.env.AI_ANALYSIS_DAILY_CAP || '30', 10);
+  const dayKey = `${getClientIp(req)}|${new Date().toISOString().slice(0, 10)}`;
+  const used = _aiDayUse[kind].get(dayKey) || 0;
+  if (used >= cap) { sendJson(res, { ok: false, error: 'daily_cap_reached', cap }, 429); return false; }
+  _aiDayUse[kind].set(dayKey, used + 1);
+  return true;
+}
+
+function sendAiCliError(res, tag, ai) {
+  log('WARN', tag, `ai cli ${ai.error}: ${ai.detail || ''}`);
+  sendJson(res, { ok: false, error: ai.error }, 502);
+}
 let _valorantMatchesResp = { data: null, ts: 0, inflight: null };
 let _tennisMatchesResp = { data: null, ts: 0 };
 let _mmaMatchesResp = { data: null, ts: 0 };
@@ -5603,12 +5621,6 @@ const server = http.createServer(async (req, res) => {
           sendJson(res, { ok: false, error: 'empty_match' }, 400);
           return;
         }
-        const ip = getClientIp(req);
-        const cap = parseInt(process.env.AI_ANALYSIS_DAILY_CAP || '30', 10);
-        const _amap = (global._aiAnalysisDayMap = global._aiAnalysisDayMap || new Map());
-        const dayKey = `${ip}|${new Date().toISOString().slice(0, 10)}`;
-        const usedN = _amap.get(dayKey) || 0;
-        if (usedN >= cap) { sendJson(res, { ok: false, error: 'daily_cap_reached', cap }, 429); return; }
         const { buildCsExplainPrompt, explainCs } = require('./lib/cs-match-explain');
         // A collected match gets the full screen data; typed team names fall back to market-free Elo only.
         let d;
@@ -5619,16 +5631,12 @@ const server = http.createServer(async (req, res) => {
             elo: predictMatch(db, { team1: json.team1, team2: json.team2 }).components.elo };
         }
         if (!d) { sendJson(res, { ok: false, error: 'match_not_found' }, 404); return; }
-        _amap.set(dayKey, usedN + 1);
+        if (!takeAiDailySlot(req, res, 'analysis')) return;
         const bookOdds = (typeof json?.bookOdds === 'number' && json.bookOdds > 1) ? json.bookOdds : null;
         const selectedMaps = Array.isArray(json?.maps) ? json.maps.filter(x => typeof x === 'string') : [];
         // Local Claude Code CLI on the user's Claude plan login (no API key); ~10-60 s per reading.
         const out = await explainCs(buildCsExplainPrompt(d, { selectedMaps, bookOdds }));
-        if (out.error) {
-          log('WARN', 'CS-LAB', `explain cli ${out.error}: ${out.detail || ''}`);
-          sendJson(res, { ok: false, error: out.error }, 502);
-          return;
-        }
+        if (out.error) { sendAiCliError(res, 'CS-LAB', out); return; }
         sendJson(res, { ok: true, analysis: out.analysis, model: out.model });
       } catch (e) { log('WARN', 'CS-LAB', `explain err: ${e.message}`); sendJson(res, { ok: false, error: 'ai_failed' }, 500); }
     });
@@ -5734,13 +5742,7 @@ const server = http.createServer(async (req, res) => {
       try {
         const json = safeParse(body, null);
         if (!json?.player1 || !json?.player2) { sendJson(res, { ok: false, error: 'empty_match' }, 400); return; }
-        const ip = getClientIp(req);
-        const cap = parseInt(process.env.AI_ANALYSIS_DAILY_CAP || '30', 10);
-        const _amap = (global._aiAnalysisDayMap = global._aiAnalysisDayMap || new Map());
-        const dayKey = `${ip}|${new Date().toISOString().slice(0, 10)}`;
-        const usedN = _amap.get(dayKey) || 0;
-        if (usedN >= cap) { sendJson(res, { ok: false, error: 'daily_cap_reached', cap }, 429); return; }
-        _amap.set(dayKey, usedN + 1);
+        if (!takeAiDailySlot(req, res, 'analysis')) return;
         const { analyzeTennisMatch } = require('./lib/tennis-match-lab');
         const { buildTennisExplainPrompt, parseTennisExplain } = require('./lib/tennis-match-explain');
         const bestOf = json?.bestOf === 5 ? 5 : 3;
@@ -5751,11 +5753,7 @@ const server = http.createServer(async (req, res) => {
         });
         const prompt = buildTennisExplainPrompt({ pred, players: { player1: json.player1, player2: json.player2 }, surface: pred.headline.surface, bestOf });
         const ai = await runClaudeCli({ prompt });
-        if (ai.error) {
-          log('WARN', 'TENNIS-LAB', `ai cli ${ai.error}: ${ai.detail}`);
-          sendJson(res, { ok: false, error: ai.error }, 502);
-          return;
-        }
+        if (ai.error) { sendAiCliError(res, 'TENNIS-LAB', ai); return; }
         const text = ai.text;
         const analysis = parseTennisExplain(text);
         if (analysis) sendJson(res, { ok: true, analysis });
@@ -5810,13 +5808,7 @@ const server = http.createServer(async (req, res) => {
         const draft = (Array.isArray(json?.blue) && Array.isArray(json?.red) && json.blue.length && json.red.length)
           ? { blue: json.blue.slice(0, 5), red: json.red.slice(0, 5) } : null;
         if (!json?.team1 && !json?.team2 && !draft) { sendJson(res, { ok: false, error: 'empty_match' }, 400); return; }
-        const ip = getClientIp(req);
-        const cap = parseInt(process.env.AI_ANALYSIS_DAILY_CAP || '30', 10);
-        const _amap = (global._aiAnalysisDayMap = global._aiAnalysisDayMap || new Map());
-        const dayKey = `${ip}|${new Date().toISOString().slice(0, 10)}`;
-        const usedN = _amap.get(dayKey) || 0;
-        if (usedN >= cap) { sendJson(res, { ok: false, error: 'daily_cap_reached', cap }, 429); return; }
-        _amap.set(dayKey, usedN + 1);
+        if (!takeAiDailySlot(req, res, 'analysis')) return;
         const { predictMatch } = require('./lib/dota-match-predict');
         const { buildDotaExplainPrompt, parseDotaExplain } = require('./lib/dota-match-explain');
         const side = json?.side === 'red' ? 'red' : 'blue';
@@ -5828,11 +5820,7 @@ const server = http.createServer(async (req, res) => {
         const teams = { blue: side === 'blue' ? (json?.team1 || null) : (json?.team2 || null), red: side === 'blue' ? (json?.team2 || null) : (json?.team1 || null) };
         const prompt = buildDotaExplainPrompt({ pred: out, draft, teams, fairOdds, edge });
         const ai = await runClaudeCli({ prompt });
-        if (ai.error) {
-          log('WARN', 'DOTA-LAB', `ai cli ${ai.error}: ${ai.detail}`);
-          sendJson(res, { ok: false, error: ai.error }, 502);
-          return;
-        }
+        if (ai.error) { sendAiCliError(res, 'DOTA-LAB', ai); return; }
         const text = ai.text;
         const analysis = parseDotaExplain(text);
         if (analysis) sendJson(res, { ok: true, analysis });
@@ -5846,7 +5834,7 @@ const server = http.createServer(async (req, res) => {
   // Dota Lab — parse a draft/scoreboard screenshot into heroes via Claude vision.
   // Runs on the local Claude Code CLI. Result is for USER CONFIRMATION before analyze.
   // Display-only: feeds only the Dota Lab inputs, never stake/EV. Shares the vision daily cap
-  // (_draftVisionDayMap + ANTHROPIC_VISION_DAILY_CAP) with /api/lol-draft-parse-print.
+  // (takeAiDailySlot 'vision' + ANTHROPIC_VISION_DAILY_CAP) with /api/lol-draft-parse-print.
   if (p === '/api/dota-draft-parse-print' && req.method === 'POST') {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
@@ -5858,22 +5846,11 @@ const server = http.createServer(async (req, res) => {
         const mediaType = m[1], b64 = m[3];
         if (b64.length > 7000000) { sendJson(res, { ok: false, error: 'image_too_large', max_b64: 7000000 }, 413); return; }
 
-        const ip = getClientIp(req);
-        const cap = parseInt(process.env.ANTHROPIC_VISION_DAILY_CAP || '50', 10);
-        const _vmap = (global._draftVisionDayMap = global._draftVisionDayMap || new Map());
-        const dayKey = `${ip}|${new Date().toISOString().slice(0, 10)}`;
-        const used = _vmap.get(dayKey) || 0;
-        if (used >= cap) { sendJson(res, { ok: false, error: 'daily_cap_reached', cap }, 429); return; }
-        // Reserve the slot BEFORE the call so failures still count toward the cap.
-        _vmap.set(dayKey, used + 1);
+        if (!takeAiDailySlot(req, res, 'vision')) return;
 
         const { buildDotaPrintPrompt, normalizeHeroName } = require('./lib/dota-draft-parse');
         const ai = await runClaudeCli({ prompt: buildDotaPrintPrompt(), image: { mediaType, b64 }, effort: 'low' });
-        if (ai.error) {
-          log('WARN', 'DOTA-LAB', `ai cli ${ai.error}: ${ai.detail}`);
-          sendJson(res, { ok: false, error: ai.error }, 502);
-          return;
-        }
+        if (ai.error) { sendAiCliError(res, 'DOTA-LAB', ai); return; }
         const text = ai.text;
         const parsed = safeParse((text.match(/\{[\s\S]*\}/) || [null])[0], null);
         if (!parsed) { sendJson(res, { ok: false, error: 'parse_failed', raw: text.slice(0, 300) }, 502); return; }
@@ -5918,24 +5895,14 @@ const server = http.createServer(async (req, res) => {
         const red = Array.isArray(json?.red) ? json.red.slice(0, 5) : [];
         if (!blue.length && !red.length) { sendJson(res, { ok: false, error: 'empty_draft' }, 400); return; }
         const players = (json && typeof json.players === 'object' && json.players) ? json.players : {};
-        const ip = getClientIp(req);
-        const cap = parseInt(process.env.AI_ANALYSIS_DAILY_CAP || '30', 10);
-        const _amap = (global._aiAnalysisDayMap = global._aiAnalysisDayMap || new Map());
-        const dayKey = `${ip}|${new Date().toISOString().slice(0, 10)}`;
-        const usedN = _amap.get(dayKey) || 0;
-        if (usedN >= cap) { sendJson(res, { ok: false, error: 'daily_cap_reached', cap }, 429); return; }
-        _amap.set(dayKey, usedN + 1);
+        if (!takeAiDailySlot(req, res, 'analysis')) return;
         const { computeDotaDraftAnalysis } = require('./lib/dota-draft-analysis');
         const { buildDotaDraftPrompt, parseDotaDraftExplain } = require('./lib/dota-draft-explain');
         const data = await computeDotaDraftAnalysis(db, { blue, red, players });
         const teams = { blue: json?.team1 || null, red: json?.team2 || null };
         const prompt = buildDotaDraftPrompt({ teams, draft: { blue, red }, matchupEdge: data.matchupEdge, playerHeroes: data.playerHeroes, composition: data.composition });
         const ai = await runClaudeCli({ prompt });
-        if (ai.error) {
-          log('WARN', 'DOTA-LAB', `ai cli ${ai.error}: ${ai.detail}`);
-          sendJson(res, { ok: false, error: ai.error }, 502);
-          return;
-        }
+        if (ai.error) { sendAiCliError(res, 'DOTA-LAB', ai); return; }
         const text = ai.text;
         const analysis = parseDotaDraftExplain(text);
         if (analysis) sendJson(res, { ok: true, analysis });
@@ -5963,14 +5930,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (!json?.team1 && !json?.team2 && !draft) { sendJson(res, { ok: false, error: 'empty_match' }, 400); return; }
 
-        // Daily cap per (IP, day). Reserve BEFORE the call so failures count (anti-abuse).
-        const ip = getClientIp(req);
-        const cap = parseInt(process.env.AI_ANALYSIS_DAILY_CAP || '30', 10);
-        const _amap = (global._aiAnalysisDayMap = global._aiAnalysisDayMap || new Map());
-        const dayKey = `${ip}|${new Date().toISOString().slice(0, 10)}`;
-        const usedN = _amap.get(dayKey) || 0;
-        if (usedN >= cap) { sendJson(res, { ok: false, error: 'daily_cap_reached', cap }, 429); return; }
-        _amap.set(dayKey, usedN + 1);
+        if (!takeAiDailySlot(req, res, 'analysis')) return;
 
         const { predictMatch } = require('./lib/lol-match-predict');
         const { computeGameProfile } = require('./lib/lol-game-profile');
@@ -5990,11 +5950,7 @@ const server = http.createServer(async (req, res) => {
                         red:  side === 'blue' ? (json?.team2 || null) : (json?.team1 || null) };
         const prompt = buildExplainPrompt({ gameProfile, draft, teams, probPct: Math.round(out.probBlue * 100), label: out.label });
         const ai = await runClaudeCli({ prompt });
-        if (ai.error) {
-          log('WARN', 'MATCH-LAB', `ai cli ${ai.error}: ${ai.detail}`);
-          sendJson(res, { ok: false, error: ai.error }, 502);
-          return;
-        }
+        if (ai.error) { sendAiCliError(res, 'MATCH-LAB', ai); return; }
         const text = ai.text;
         const analysis = parseExplainResponse(text);
         if (analysis) sendJson(res, { ok: true, analysis });
@@ -6021,16 +5977,7 @@ const server = http.createServer(async (req, res) => {
         const mediaType = m[1], b64 = m[3];
         if (b64.length > 7000000) { sendJson(res, { ok: false, error: 'image_too_large', max_b64: 7000000 }, 413); return; }
 
-        const ip = getClientIp(req);
-        const cap = parseInt(process.env.ANTHROPIC_VISION_DAILY_CAP || '50', 10);
-        const _vmap = (global._draftVisionDayMap = global._draftVisionDayMap || new Map());
-        const dayKey = `${ip}|${new Date().toISOString().slice(0, 10)}`;
-        const used = _vmap.get(dayKey) || 0;
-        if (used >= cap) { sendJson(res, { ok: false, error: 'daily_cap_reached', cap }, 429); return; }
-        // Reserve the slot BEFORE the call so failed/timed-out attempts still count toward the
-        // cap (prevents quota exhaustion via repeated failures). Map is bounded by distinct (ip, day)
-        // keys — negligible for this low-traffic, user-triggered endpoint.
-        _vmap.set(dayKey, used + 1);
+        if (!takeAiDailySlot(req, res, 'vision')) return;
 
         const prompt = 'This image is a League of Legends champ-select (draft) OR a live in-game scoreboard. '
           + 'Return ONLY compact JSON, no prose: '
@@ -6042,11 +5989,7 @@ const server = http.createServer(async (req, res) => {
           + 'CRITICAL: read all text exactly as shown — never guess, translate, or invent a team, player, or champion name. '
           + 'If any single value is not clearly legible, use null for that value instead of guessing.';
         const ai = await runClaudeCli({ prompt, image: { mediaType, b64 }, effort: 'low' });
-        if (ai.error) {
-          log('WARN', 'DRAFT-LAB', `ai cli ${ai.error}: ${ai.detail}`);
-          sendJson(res, { ok: false, error: ai.error }, 502);
-          return;
-        }
+        if (ai.error) { sendAiCliError(res, 'DRAFT-LAB', ai); return; }
         const text = ai.text;
         const parsed = safeParse((text.match(/\{[\s\S]*\}/) || [null])[0], null);
         if (!parsed) { sendJson(res, { ok: false, error: 'parse_failed', raw: text.slice(0, 300) }, 502); return; }
