@@ -1,7 +1,6 @@
 'use strict';
 module.exports = function (t) {
-  const { buildCsExplainPrompt, parseCsExplain, explainRequest } = require('../lib/cs-match-explain');
-  const { anthropicKey } = require('../lib/utils');
+  const { buildCsExplainPrompt, parseCsExplain, claudeCliArgs, readCliResult } = require('../lib/cs-match-explain');
 
   // Shape of /api/cs-match-maps (matchView + odds + elo), trimmed to one map and one series.
   const payload = () => ({
@@ -68,25 +67,21 @@ module.exports = function (t) {
     t.assert(parseCsExplain('sem json aqui') === null, 'deveria ser null');
   });
 
-  t.test('cs-explain request: Opus 5.5, JSON schema output, server-side fallback, no sampling params', () => {
-    const { body, headers } = explainRequest('prompt');
-    t.assert(body.model === 'claude-opus-5-5' && body.fallbacks === 'default'
-      && headers['anthropic-beta'] === 'server-side-fallback-2026-07-01', JSON.stringify({ body, headers }));
-    t.assert(body.output_config.format.type === 'json_schema'
-      && body.output_config.format.schema.required.includes('maps'), JSON.stringify(body.output_config));
-    t.assert(body.temperature === undefined && body.thinking === undefined, 'sampling/thinking must be omitted');
+  t.test('cs-explain cli: print mode, Opus 5.5, no tools, JSON schema, no saved session', () => {
+    const a = claudeCliArgs();
+    const at = flag => a[a.indexOf(flag) + 1];
+    t.assert(a.includes('-p') && at('--model') === 'claude-opus-5-5' && at('--tools') === ''
+      && at('--output-format') === 'json' && a.includes('--no-session-persistence'), a.join(' '));
+    t.assert(JSON.parse(at('--json-schema')).required.includes('maps'), at('--json-schema'));
   });
 
-  t.test('anthropicKey: ANTHROPIC_API_KEY wins, CLAUDE_API_KEY is the fallback', () => {
-    const keep = { a: process.env.ANTHROPIC_API_KEY, c: process.env.CLAUDE_API_KEY };
-    delete process.env.ANTHROPIC_API_KEY;
-    process.env.CLAUDE_API_KEY = 'sk-ant-c';
-    const fallback = anthropicKey();
-    process.env.ANTHROPIC_API_KEY = 'sk-ant-a';
-    const primary = anthropicKey();
-    for (const [k, v] of [['ANTHROPIC_API_KEY', keep.a], ['CLAUDE_API_KEY', keep.c]]) {
-      if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    }
-    t.assert(fallback === 'sk-ant-c' && primary === 'sk-ant-a', `${fallback} ${primary}`);
+  t.test('cs-explain cli result: structured_output → analysis; is_error / not logged in → error code', () => {
+    const ok = readCliResult(JSON.stringify({ is_error: false, structured_output: { overview: 'a', series: 's',
+      maps: [{ map: 'Dust2', read: 'r' }], market: 'm', gaps: 'g', verdict: 'v' },
+      modelUsage: { 'claude-opus-5-5': {} } }));
+    t.assert(ok.analysis && ok.analysis.maps[0].map === 'Dust2' && ok.model === 'claude-opus-5-5', JSON.stringify(ok));
+    const auth = readCliResult(JSON.stringify({ is_error: true, result: 'Not logged in · Please run /login' }));
+    t.assert(auth.error === 'ai_auth', JSON.stringify(auth));
+    t.assert(readCliResult('not json').error === 'ai_failed', 'garbage');
   });
 };

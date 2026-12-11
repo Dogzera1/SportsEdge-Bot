@@ -2525,7 +2525,8 @@ async function dlExplainMatch(btn, outEl) {
   const draft = dlCollectDraft();
   const oddRaw = parseFloat((document.querySelector('.dl-gp-bookodds')?.value) || '');
   if (!team1 && !team2 && !draft) { outEl.textContent = 'Informe os times e/ou o draft.'; return; }
-  const old = btn.textContent; btn.disabled = true; btn.textContent = 'analisando…'; outEl.innerHTML = '';
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = 'analisando… (até 1 min)'; outEl.innerHTML = '';
   try {
     const reqBody = { team1, team2, side: 'blue', blue: draft?.blue, red: draft?.red };
     if (oddRaw > 1) reqBody.bookOdds = oddRaw;
@@ -3213,10 +3214,9 @@ async function csExplain(btn, outEl, c) {
     const r = await fetch('/api/cs-match-explain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c) });
     const d = await r.json();
     if (!d.ok) {
-      outEl.textContent = d.error === 'vision_disabled' ? 'IA indisponível (sem chave da API).'
-        : d.error === 'daily_cap_reached' ? 'Limite diário atingido.'
-          : d.error === 'ai_refused' ? 'A IA recusou este pedido.'
-            : d.error === 'ai_auth' ? 'Chave da API da Anthropic inválida ou expirada.' : 'Falha.';
+      outEl.textContent = d.error === 'daily_cap_reached' ? 'Limite diário atingido.'
+        : d.error === 'ai_auth' ? 'Claude Code não está logado nesta máquina (rode: claude, depois /login).'
+          : d.error === 'ai_unavailable' ? 'Claude Code não encontrado no PATH do servidor.' : 'Falha.';
       return;
     }
     if (d.analysis) {
