@@ -1512,6 +1512,29 @@ async function csMatchPayload(matchId, months) {
   return { ...view, odds, elo: predictMatch(db, { team1, team2 }).components.elo };
 }
 
+// Valorant Lab: exactly one VLR fetcher per process, so its "1 request in flight" holds across every route.
+let _valLabFetcher = null;
+function valLabFetcher() {
+  if (!_valLabFetcher) _valLabFetcher = require('./lib/vlr-lab-fetch').createLabFetcher({ db });
+  return _valLabFetcher;
+}
+
+function valLabError(res, what, e) {
+  log('WARN', 'VAL-LAB', `${what} err: ${e.message}`);
+  sendJson(res, { ok: false, error: `${what}_failed` }, 500);
+}
+
+// Valorant Lab match screen (display-only), shared by the screen and its AI reading. days: 30 | 90 | 180.
+function valLabPayload(matchId, days, selectedMaps = []) {
+  const { buildValMatchPayload } = require('./lib/val-lab-payload');
+  const { valMarkets } = require('./lib/val-odds');
+  const marketsFn = ({ matchupId, swap, bestOf }) => valMarkets({ matchupId, swap, bestOf,
+    getHandicaps: (id, period) => pinnacle.getMatchupHandicaps(id, period),
+    getTotals: (id, period) => pinnacle.getMatchupTotals(id, period) });
+  return buildValMatchPayload({ db, matchId, windowDays: [30, 90, 180].includes(days) ? days : 90,
+    pinMatches: _valorantMatchesResp.data || [], fetcher: valLabFetcher(), marketsFn, selectedMaps });
+}
+
 // Per-(IP, day) caps for the lab AI buttons. The slot is taken before the call, so failed or timed-out
 // readings still count. Keys are bounded by distinct (ip, day) pairs: negligible for user-triggered calls.
 const _aiDayUse = { analysis: new Map(), vision: new Map() };
@@ -5657,6 +5680,81 @@ const server = http.createServer(async (req, res) => {
         if (out.error) { sendAiCliError(res, 'CS-LAB', out); return; }
         sendJson(res, { ok: true, analysis: out.analysis, model: out.model });
       } catch (e) { log('WARN', 'CS-LAB', `explain err: ${e.message}`); sendJson(res, { ok: false, error: 'ai_failed' }, 500); }
+    });
+    return;
+  }
+  // ── Valorant Lab (display-only, VLR.gg on demand + Pinnacle + Elo — no money-path) ──
+  if (p === '/api/val-week-matches' && req.method === 'GET') {
+    try {
+      const { buildValWeek } = require('./lib/val-lab-payload');
+      const matches = await buildValWeek({ db, fetcher: valLabFetcher(), pinMatches: _valorantMatchesResp.data || [] });
+      sendJson(res, { ok: true, matches });
+    } catch (e) { valLabError(res, 'week', e); }
+    return;
+  }
+  // Answers at once with what the DB has; `pending` lists what VLR is still fetching (the screen polls until it
+  // is empty or progress.breakerOpen). An unknown match answers 404 with `pending` while its first fetch runs.
+  if (p === '/api/val-match' && req.method === 'GET') {
+    try {
+      const matchId = parseInt(parsed.query.match_id, 10);
+      const maps = String(parsed.query.maps || '').split(',').map(s => s.trim()).filter(Boolean);
+      const d = matchId ? await valLabPayload(matchId, parseInt(parsed.query.days, 10), maps) : null;
+      if (!d) {
+        const f = valLabFetcher();
+        sendJson(res, { ok: false, error: 'match_not_found', pending: matchId ? f.pending(matchId) : [],
+          progress: f.progress() }, 404);
+        return;
+      }
+      sendJson(res, { ok: true, ...d });
+    } catch (e) { valLabError(res, 'match', e); }
+    return;
+  }
+  // "Atualizar veto": re-reads only the match page (a finished match is never refetched)
+  if (p === '/api/val-match-refresh' && req.method === 'POST') {
+    _readPostBody(req, res, (body) => {
+      if (body == null) return;
+      const matchId = parseInt(safeParse(body, null)?.match_id, 10);
+      if (!matchId) { sendJson(res, { ok: false, error: 'empty_match' }, 400); return; }
+      valLabFetcher().refreshMatch(matchId).catch(e => log('WARN', 'VAL-LAB', `refresh ${matchId}: ${e.message}`));
+      sendJson(res, { ok: true });
+    });
+    return;
+  }
+  if (p === '/api/val-prefetch-week' && req.method === 'POST') {
+    try {
+      const { buildValWeek } = require('./lib/val-lab-payload');
+      const f = valLabFetcher();
+      const ids = (await buildValWeek({ db, fetcher: f, pinMatches: _valorantMatchesResp.data || [] }))
+        .map(m => m.matchId);
+      f.prefetchWeek(ids);
+      sendJson(res, { ok: true, queued: ids.length });
+    } catch (e) { valLabError(res, 'prefetch', e); }
+    return;
+  }
+  if (p === '/api/val-prefetch-progress' && req.method === 'GET') {
+    sendJson(res, { ok: true, ...valLabFetcher().progress() });
+    return;
+  }
+  // Valorant Lab — AI reading of the whole match screen (local Claude Code CLI, capped, display-only)
+  if (p === '/api/val-match-explain' && req.method === 'POST') {
+    _readPostBody(req, res, async (body) => {
+      if (body == null) return;
+      try {
+        const json = safeParse(body, null);
+        const matchId = parseInt(json?.match_id, 10);
+        if (!matchId) { sendJson(res, { ok: false, error: 'empty_match' }, 400); return; }
+        const selectedMaps = Array.isArray(json?.maps) ? json.maps.filter(x => typeof x === 'string') : [];
+        const d = await valLabPayload(matchId, parseInt(json.days, 10), selectedMaps);
+        if (!d) { sendJson(res, { ok: false, error: 'match_not_found' }, 404); return; }
+        if (!takeAiDailySlot(req, res, 'analysis')) return;
+        const { buildValExplainPrompt, explainVal } = require('./lib/val-match-explain');
+        const out = await explainVal(buildValExplainPrompt(d, { selectedMaps }));
+        if (out.error) { sendAiCliError(res, 'VAL-LAB', out); return; }
+        sendJson(res, { ok: true, analysis: out.analysis, model: out.model });
+      } catch (e) {
+        log('WARN', 'VAL-LAB', `explain err: ${e.message}`);
+        sendJson(res, { ok: false, error: 'ai_failed' }, 500);
+      }
     });
     return;
   }
@@ -36964,6 +37062,15 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
     } catch(_) {
       res.writeHead(404); res.end('lol-live-dashboard.html not found');
     }
+    return;
+  }
+  // Valorant Lab screen script, loaded by /edge
+  if (p === '/val-lab.js') {
+    fs.readFile(path.join(__dirname, 'public', 'val-lab.js'), 'utf8', (err, js) => {
+      if (err) { res.writeHead(404); res.end('val-lab.js not found'); return; }
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(js);
+    });
     return;
   }
 
