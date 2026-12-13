@@ -42,25 +42,29 @@ module.exports = function (t) {
     const up = tr.observe('m|series', 'm', 0.56);
     assert.strictEqual(up.side, 1);
     near(up.deltaPp, 6, 'deltaPp');
-    assert.strictEqual(tr.observe('m|series', 'm', 0.50).side, 2);
+    assert.strictEqual(tr.observe('k|series', 'k', 0.50), null);
+    assert.strictEqual(tr.observe('k|series', 'k', 0.44).side, 2);
   });
 
-  t.test('tracker: at most 6 alerts per match on an oscillating line', () => {
+  t.test('tracker: one alert per market, even when the line swings back', () => {
     const tr = L.createMoveTracker();
     tr.observe('m|series', 'm', 0.50);
     let alerts = 0;
     for (let i = 0; i < 10; i++) if (tr.observe('m|series', 'm', i % 2 ? 0.50 : 0.60)) alerts++;
-    assert.strictEqual(alerts, L.MAX_ALERTS_PER_MATCH);
-    assert.strictEqual(L.MAX_ALERTS_PER_MATCH, 6);
+    assert.strictEqual(alerts, 1);
   });
 
-  t.test('tracker: a move toward a side with no bettable min odd uses no alert slot', () => {
+  t.test('tracker: each market of a match alerts on its own', () => {
+    const tr = L.createMoveTracker();
+    for (const key of ['m|series', 'm|map1', 'm|map2']) tr.observe(key, 'm', 0.50);
+    for (const key of ['m|series', 'm|map1', 'm|map2']) assert.ok(tr.observe(key, 'm', 0.60));
+  });
+
+  t.test('tracker: a move toward a side with no bettable min odd does not spend the alert', () => {
     const tr = L.createMoveTracker();
     tr.observe('m|series', 'm', 0.50);
     for (let i = 0; i < 8; i++) assert.strictEqual(tr.observe('m|series', 'm', 0.90, () => false), null);
-    let alerts = 0;
-    for (let i = 0; i < 10; i++) if (tr.observe('m|series', 'm', i % 2 ? 0.50 : 0.60)) alerts++;
-    assert.strictEqual(alerts, L.MAX_ALERTS_PER_MATCH);
+    assert.ok(tr.observe('m|series', 'm', 0.60));
   });
 
   t.test('tracker: retain() forgets matches gone past the grace window (baseline restarts)', () => {
@@ -73,16 +77,14 @@ module.exports = function (t) {
     assert.ok(tr.observe('k|series', 'k', 0.70));
   });
 
-  t.test('tracker: a match missing briefly (feed error, suspended line) keeps its alert cap', () => {
+  t.test('tracker: a match missing briefly (feed error, suspended line) stays alerted', () => {
     const tr = L.createMoveTracker();
-    let p = 0.30;
-    tr.observe('m|series', 'm', p);
+    tr.observe('m|series', 'm', 0.30);
     tr.retain(new Set(['m']), 0);
-    for (let i = 0; i < L.MAX_ALERTS_PER_MATCH; i++) assert.ok(tr.observe('m|series', 'm', (p += 0.06)));
+    assert.ok(tr.observe('m|series', 'm', 0.36));
     tr.retain(new Set(), 2 * 60000);
     tr.retain(new Set(['m']), 4 * 60000);
-    tr.observe('m|series', 'm', (p -= 0.20));
-    assert.strictEqual(tr.observe('m|series', 'm', (p += 0.10)), null);
+    assert.strictEqual(tr.observe('m|series', 'm', 0.60), null);
   });
 
   t.test('seriesAlertAllowed: only while the same map stays in play', () => {
@@ -92,13 +94,20 @@ module.exports = function (t) {
     assert.strictEqual(L.seriesAlertAllowed(undefined, 1), false); // first sight of this match
   });
 
-  t.test('tracker.rebase: moves the baseline without alerting nor using an alert slot', () => {
+  t.test('tracker.rebase: moves the baseline without alerting nor spending the alert', () => {
     const tr = L.createMoveTracker();
     tr.observe('m|series', 'm', 0.30);
     tr.rebase('m|series', 'm', 0.60);
     assert.strictEqual(tr.observe('m|series', 'm', 0.62), null);
-    let p = 0.62;
-    for (let i = 0; i < L.MAX_ALERTS_PER_MATCH; i++) assert.ok(tr.observe('m|series', 'm', (p += 0.06) % 1));
+    assert.ok(tr.observe('m|series', 'm', 0.68));
+  });
+
+  t.test('tracker.rebase: an alerted series stays closed after the map changes', () => {
+    const tr = L.createMoveTracker();
+    tr.observe('m|series', 'm', 0.50);
+    assert.ok(tr.observe('m|series', 'm', 0.60));
+    tr.rebase('m|series', 'm', 0.70);
+    assert.strictEqual(tr.observe('m|series', 'm', 0.40), null);
   });
 
   t.test('selectLiveEntries: stale live entries are skipped but still count as live', () => {
