@@ -60,6 +60,24 @@ module.exports = function (t) {
       const vb = clvOf(id2);
       t.assert(Math.abs(vb - 2.500) < 1e-9, `Player B clv_odds não deveria mudar, ficou ${vb}`);
     });
+
+    // clv_pct follows the same convention as /admin/capture-clv: (odds / clv_odds - 1) * 100.
+    const pctOf = (rowId) => db.prepare('SELECT clv_pct FROM tips WHERE id = ?').get(rowId).clv_pct;
+    t.test('updateTipCLVNear also writes clv_pct', () => {
+      stmts.updateTipCLVNear.run(1.645, 'm-clv-1', 'tennis', 'Player A');
+      const p = pctOf(id);
+      t.assert(p != null && Math.abs(p - (1.50 / 1.645 - 1) * 100) < 0.01, `clv_pct ${p}`);
+    });
+    t.test('updateTipCLV and updateTipCLVById write clv_pct on first capture', () => {
+      const a = db.prepare(`INSERT INTO tips (sport, match_id, tip_participant, odds)
+        VALUES ('tennis', 'm-clv-2', 'Player C', 2.00)`).run().lastInsertRowid;
+      const b = db.prepare(`INSERT INTO tips (sport, match_id, tip_participant, odds)
+        VALUES ('tennis', 'm-clv-3', 'Player D', 1.80)`).run().lastInsertRowid;
+      stmts.updateTipCLV.run(1.90, 'm-clv-2', 'tennis', 'Player C');
+      stmts.updateTipCLVById.run(2.00, b);
+      t.assert(Math.abs(pctOf(a) - (2.00 / 1.90 - 1) * 100) < 0.01, `updateTipCLV clv_pct ${pctOf(a)}`);
+      t.assert(Math.abs(pctOf(b) - (1.80 / 2.00 - 1) * 100) < 0.01, `updateTipCLVById clv_pct ${pctOf(b)}`);
+    });
   } finally {
     cleanup();
   }
