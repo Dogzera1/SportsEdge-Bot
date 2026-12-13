@@ -26337,6 +26337,8 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         const { syncHltvResults } = require('./lib/hltv-results-sync');
         const maxPages = parseInt(process.env.HLTV_RESULTS_SYNC_PAGES || '5', 10) || 5;
         const r = await syncHltvResults(db, { maxPages, delayMs: 2500 });
+        // Without HLTV_PROXY_BASE/HLTV_DIRECT the lib returns { ok:false, error } and no counters.
+        if (!r.ok) { log('INFO', 'HLTV-RESULTS-SYNC', `skipped: ${r.error}`); return; }
         log('INFO', 'HLTV-RESULTS-SYNC', `daily: fetched=${r.fetched} inserted=${r.inserted} pages=${r.pages} blocked=${r.blocked} errors=${r.errors.length}`);
       } catch (e) { log('WARN', 'HLTV-RESULTS-SYNC', `${e.message}`); }
     };
