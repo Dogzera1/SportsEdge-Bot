@@ -25849,6 +25849,9 @@ async function runAutoBasket() {
       } catch (e) { log('WARN', 'BASKET-MT-SCAN', `${match.team1} vs ${match.team2}: ${e.message}`); }
 
       if (!isLiveBasket && _prematchMlOff('basket')) continue;
+      // Pre-game Elo/trained priced against in-play odds ignores the score: EV 40-98% by
+      // construction (2026-12-10). No live basket ML until a score-aware model exists.
+      if (isLiveBasket) continue;
 
       // Elo prediction via server (acessa basket_elo table)
       const elo = await serverGet(`/basket-elo?home=${encodeURIComponent(match.team1)}&away=${encodeURIComponent(match.team2)}`)
@@ -31507,6 +31510,9 @@ async function checkCLV(caches = {}) {
       const currentSportMatches = caches[sport] || await serverGet(`/${sport}-matches`).catch(() => []);
       
       for (const tip of unsettled) {
+        // live-fair alerts are taken in-play: there is no closing price to compare against, and
+        // /odds is the series line — the wrong market for their per-map rows.
+        if (String(tip.match_id).includes('::livefair::')) continue;
         // Regimes (near / far / out / live / unknown): see clvRegime in lib/clv-capture.
         const tipKey = norm(tip.participant1 || '') + '_' + norm(tip.participant2 || '');
         const strippedMid = tip.match_id ? stripTheOddsMatchId(tip.match_id) : '';

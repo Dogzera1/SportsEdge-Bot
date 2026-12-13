@@ -10790,6 +10790,11 @@ setInterval(load, 10000);
           try {
             const matchId = `espn_basket_${m.eventId}`;
             const league = String(m.tournament || 'NBA').slice(0, 120);
+            // Elo is incremental: re-applying a game already in match_results inflated
+            // ratings (Nets 238 games by Dec, 2026-12-10). Only a new result moves Elo.
+            const alreadyKnown = !!db.prepare(
+              `SELECT winner FROM match_results WHERE match_id = ? AND game = 'basket'`
+            ).get(matchId)?.winner;
             stmts.upsertMatchResultWithDate.run(
               matchId, 'basket',
               m.home, m.away, m.winner, m.score, league, m.startIso
@@ -10797,7 +10802,7 @@ setInterval(load, 10000);
             if (m.periods) stmts.mergeMatchResultPeriods.run(JSON.stringify(m.periods), matchId, 'basket');
             try { stmts.insertMatchResultSource.run(matchId, 'basket', 'espn', m.home, m.away, m.winner, m.score); } catch (_) {}
             inserted++;
-            if (updateElo) {
+            if (updateElo && !alreadyKnown) {
               elo.updateMatch(db, m.home, m.away, m.winner, m.startIso);
               eloUpdated++;
             }
