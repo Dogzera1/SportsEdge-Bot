@@ -3752,6 +3752,25 @@ const migrations = [
       `);
     },
   },
+  {
+    id: '140_betby_snapshot',
+    up(db) {
+      // auge.bet (Betby) pre-match prices, every market, as a change log: one row per outcome
+      // only when its odd differs from the last stored one (lib/betby-snapshot-store).
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS betby_events (
+          brand TEXT, event_id TEXT, sport_id TEXT, sport TEXT, category TEXT, tournament TEXT, type TEXT,
+          scheduled_at TEXT, home TEXT, away TEXT, first_seen_at TEXT, last_seen_at TEXT,
+          PRIMARY KEY (brand, event_id));
+        CREATE TABLE IF NOT EXISTS betby_odds (
+          brand TEXT, event_id TEXT, market_id TEXT, specifier TEXT, outcome_id TEXT, odd REAL,
+          captured_at TEXT);
+        CREATE INDEX IF NOT EXISTS idx_betby_odds_key
+          ON betby_odds(brand, event_id, market_id, specifier, outcome_id, captured_at);
+        CREATE INDEX IF NOT EXISTS idx_betby_events_sched ON betby_events(scheduled_at);
+      `);
+    },
+  },
 ];
 
 function applyMigrations(db) {

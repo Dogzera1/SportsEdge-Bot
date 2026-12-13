@@ -1,0 +1,75 @@
+'use strict';
+// lib/betby-snapshot-store: auge (Betby) full pre-match snapshot stored as an odds change log.
+const Database = require('better-sqlite3');
+const { migrations } = require('../migrations');
+
+const NOW = Date.parse('2026-12-13T12:00:00Z');
+const FUTURE = Math.floor(NOW / 1000) + 3600;
+const PAST = Math.floor(NOW / 1000) - 3600;
+
+function freshDb() {
+  const db = new Database(':memory:');
+  migrations.find((m) => m.id === '140_betby_snapshot').up(db);
+  return db;
+}
+function freshStore() {
+  delete require.cache[require.resolve('../lib/betby-snapshot-store')];
+  return require('../lib/betby-snapshot-store');
+}
+function chunk({ odd = '2.10', scheduled = FUTURE, extra = {} } = {}) {
+  return {
+    sports: { 1: { name: 'Futebol' } },
+    categories: { c1: { name: 'Camboja' } },
+    tournaments: { t1: { name: 'Liga C' } },
+    events: {
+      e1: {
+        desc: { sport: '1', type: 'match', scheduled, category: 'c1', tournament: 't1',
+          competitors: [{ name: 'Home FC' }, { name: 'Away FC' }] },
+        markets: {
+          1: { '': { 1: { k: odd }, 2: { k: '3.40' }, 3: { k: '3.20' } } },
+          18: { 'total=2.5': { 12: { k: '1.90' }, 13: { k: '1.85' } } },
+        },
+      },
+      ...extra,
+    },
+  };
+}
+const count = (db) => db.prepare('SELECT COUNT(*) n FROM betby_odds').get().n;
+
+module.exports = function (t) {
+  t.test('betby-store: first snapshot stores every outcome and the event names', () => {
+    const db = freshDb();
+    const r = freshStore().recordSnapshot(db, 'auge', [chunk()], NOW);
+    t.assert(r.inserted === 5 && r.events === 1, JSON.stringify(r));
+    const ev = db.prepare('SELECT * FROM betby_events').get();
+    t.assert(ev.sport === 'Futebol' && ev.category === 'Camboja' && ev.tournament === 'Liga C'
+      && ev.home === 'Home FC' && ev.away === 'Away FC', JSON.stringify(ev));
+    const o = db.prepare(`SELECT * FROM betby_odds WHERE market_id = '18' AND outcome_id = '12'`).get();
+    t.assert(o.specifier === 'total=2.5' && o.odd === 1.9, JSON.stringify(o));
+  });
+  t.test('betby-store: unchanged snapshot inserts nothing', () => {
+    const db = freshDb();
+    const s = freshStore();
+    s.recordSnapshot(db, 'auge', [chunk()], NOW);
+    const r = s.recordSnapshot(db, 'auge', [chunk()], NOW + 300000);
+    t.assert(r.inserted === 0 && count(db) === 5, `inserted ${r.inserted} total ${count(db)}`);
+  });
+  t.test('betby-store: changed odd inserts one row', () => {
+    const db = freshDb();
+    const s = freshStore();
+    s.recordSnapshot(db, 'auge', [chunk()], NOW);
+    const r = s.recordSnapshot(db, 'auge', [chunk({ odd: '2.25' })], NOW + 300000);
+    t.assert(r.inserted === 1 && count(db) === 6, `inserted ${r.inserted}`);
+  });
+  t.test('betby-store: events already started are skipped', () => {
+    const db = freshDb();
+    const r = freshStore().recordSnapshot(db, 'auge', [chunk({ scheduled: PAST })], NOW);
+    t.assert(r.inserted === 0 && r.events === 0, JSON.stringify(r));
+  });
+  t.test('betby-store: restart does not re-store unchanged odds', () => {
+    const db = freshDb();
+    freshStore().recordSnapshot(db, 'auge', [chunk()], NOW);
+    const r = freshStore().recordSnapshot(db, 'auge', [chunk()], NOW + 300000);
+    t.assert(r.inserted === 0, `inserted ${r.inserted}`);
+  });
+};

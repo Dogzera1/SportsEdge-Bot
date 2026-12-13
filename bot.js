@@ -613,6 +613,14 @@ Máximo 150 palavras.`;
 
 const DB_PATH = (process.env.DB_PATH || 'sportsedge.db').trim().replace(/^=+/, '');
 const { db, stmts } = initDatabase(DB_PATH);
+// auge (Betby) research log: store the full pre-match snapshot soft-vs-sharp already downloads.
+require('./lib/betby-odds').onSnapshot((brand, chunks, atMs) => {
+  try {
+    require('./lib/betby-snapshot-store').recordSnapshot(db, brand, chunks, atMs);
+  } catch (e) {
+    log('WARN', 'BETBY-STORE', `${brand} snapshot not stored: ${e.message}`);
+  }
+});
 
 // DB integrity check — DEFERRED background (era 6.3s blocking, atrasava boot).
 // 2026-05-01: log audit identificou 36 boots/24h; Railway pode estar com
