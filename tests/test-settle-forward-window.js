@@ -39,6 +39,10 @@ module.exports = function (t) {
     const db = seed([{ id: 'w', t1: 'Chelsea', t2: 'Wolverhampton Wanderers', w: 'Chelsea', at: at(2) }]);
     t.assert(findFootballFixtureRow(db, 'Wolves', 'Chelsea', SENT)?.match_id === 'w', 'no match');
   });
+  t.test('football: Pinnacle "Celta Vigo II" fits ESPN "RC Celta Fortuna"', () => {
+    const db = seed([{ id: 'cf', t1: 'Las Palmas', t2: 'RC Celta Fortuna', w: 'Draw', at: at(2) }]);
+    t.assert(findFootballFixtureRow(db, 'Las Palmas', 'Celta Vigo II', SENT)?.match_id === 'cf', 'no match');
+  });
   t.test('football live tip: kickoff 90min before sent_at settles', () => {
     const db = seed([{ id: 'live', t1: 'Santos', t2: 'Coritiba', w: 'Santos', at: at(-1.5) }]);
     t.assert(findFootballFixtureRow(db, 'Santos', 'Coritiba', SENT)?.match_id === 'live', 'live game missed');
