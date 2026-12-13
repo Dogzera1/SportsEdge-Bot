@@ -1043,8 +1043,8 @@ button { cursor: pointer; }
   .col-detail { padding: 16px 20px; }
 }
 
-/* ── Draft Lab ───────────────────────────────────────────────────────── */
-#draftLab {
+/* ── Lab overlays (Draft / Dota / CS / Valorant / Tennis) ─────────────── */
+#draftLab, #dotaLab, #csLab, #valLab, #tennisLab {
   position: fixed; top: 56px; left: 0; right: 0; bottom: 0;
   z-index: 40;
   overflow-y: auto;
@@ -1052,50 +1052,107 @@ button { cursor: pointer; }
   padding: var(--pad-5) var(--pad-6);
   display: none;
 }
-#draftLab.open { display: block; }
-
-/* ── Dota Lab ────────────────────────────────────────────────────────── */
-#dotaLab {
-  position: fixed; top: 56px; left: 0; right: 0; bottom: 0;
-  z-index: 40;
-  overflow-y: auto;
-  background: var(--bg-deep);
-  padding: var(--pad-5) var(--pad-6);
-  display: none;
-}
-#dotaLab.open { display: block; }
+#draftLab.open, #dotaLab.open, #csLab.open, #valLab.open, #tennisLab.open { display: block; }
 .dota-hero { width: 100%; margin-bottom: 4px; }
-#csLab {
-  position: fixed; top: 56px; left: 0; right: 0; bottom: 0;
-  z-index: 40;
-  overflow-y: auto;
-  background: var(--bg-deep);
-  padding: var(--pad-5) var(--pad-6);
-  display: none;
-}
-#csLab.open { display: block; }
-#valLab {
-  position: fixed; top: 56px; left: 0; right: 0; bottom: 0;
-  z-index: 40;
-  overflow-y: auto;
-  background: var(--bg-deep);
-  padding: var(--pad-5) var(--pad-6);
-  display: none;
-}
-#valLab.open { display: block; }
 .val-badge { margin-left: 6px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 8px;
   font-size: 10px; color: var(--ink-mute); }
-.val-ab { display: flex; gap: var(--pad-3); flex-wrap: wrap; margin: 4px 0; }
-.val-ab > div { flex: 1; min-width: 200px; border-left: 2px solid var(--border-strong); padding-left: 8px; }
 .val-old { color: var(--ink-faint); }
-.csw-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: var(--pad-4); }
-.csw-item { display: flex; gap: 10px; align-items: center; padding: 6px 10px; background: var(--surface);
-  border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--ink-soft); }
+.csw-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px;
+  margin-bottom: var(--pad-4); }
+.csw-item { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; font-size: 13px; color: var(--ink-soft); }
 .csw-item:hover, .csw-item.active { border-color: var(--gold-deep); color: var(--ink); }
-.csw-when { font-family: monospace; color: var(--ink-mute); min-width: 92px; }
-.csw-event { margin-left: auto; color: var(--ink-faint); font-size: 11px; }
-.csw-head { font-family: monospace; font-size: 13px; line-height: 1.7; margin-bottom: var(--pad-3); }
-.csw-good { color: var(--aqua); } .csw-bad { color: var(--side-red); }
+.csw-item.active { background: var(--surface-elev); }
+.csw-when { font-family: var(--font-mono); color: var(--ink-mute); font-size: 11px; }
+.csw-event { color: var(--ink-faint); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lab-wi-top { display: flex; gap: 6px; align-items: center; }
+.lab-wi-teams { display: flex; gap: 6px; align-items: baseline; font-size: 14px; }
+.lab-wi-teams b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+.lab-wi-odds { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 11px;
+  color: var(--ink-mute); }
+.lab-t1 { color: var(--side-blue); } .lab-t2 { color: var(--side-red); }
+.lab-vs-s { color: var(--ink-faint); font-size: 11px; }
+.lab-live { color: var(--side-red); font-weight: 600; }
+.lab-pill { display: inline-block; padding: 1px 8px; border: 1px solid var(--border-strong); border-radius: 10px;
+  font-size: 11px; color: var(--ink-mute); white-space: nowrap; }
+.lab-pill.warn { border-color: var(--side-red); color: var(--side-red); }
+.lab-pill.good { border-color: var(--aqua-soft); color: var(--aqua); }
+.lab-pill a { color: inherit; }
+/* scoreboard */
+.lab-board { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 14px 18px; margin-bottom: var(--pad-3); max-width: 980px; }
+.lab-board-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.lab-board-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; }
+.lab-team .lab-team-name { font-family: var(--font-display); font-size: 22px; line-height: 1.2; }
+.lab-team.t1 .lab-team-name { color: var(--side-blue); }
+.lab-team.t2 { text-align: right; } .lab-team.t2 .lab-team-name { color: var(--side-red); }
+.lab-odd { font-family: var(--font-mono); font-size: 20px; color: var(--ink); }
+.lab-fair { font-family: var(--font-mono); font-size: 11px; color: var(--ink-mute); }
+.lab-vs { color: var(--ink-faint); font-size: 12px; }
+.lab-board-legend { font-size: 11px; color: var(--ink-mute); margin-top: 4px; display: flex;
+  justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+/* probability bar: team1 share in blue from the left, marker = a second estimate */
+.lab-pbar { position: relative; display: flex; height: 10px; border-radius: 5px; overflow: visible; margin-top: 10px;
+  background: var(--side-red); }
+.lab-pbar.thin { height: 5px; margin-top: 2px; }
+.lab-pbar-t1 { background: var(--side-blue); border-radius: 5px 0 0 5px; }
+.lab-pbar-t2 { flex: 1; }
+.lab-pbar-mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--gold-glow);
+  transform: translateX(-1px); }
+/* W/L dots */
+.lab-dots { display: inline-flex; gap: 3px; vertical-align: middle; }
+.lab-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.lab-dot.w { background: var(--aqua); } .lab-dot.l { background: var(--side-red); }
+.lab-dot.nd { background: var(--ink-faint); }
+/* mirrored comparison rows: team1 grows left, team2 grows right */
+.lab-mirror { display: grid; grid-template-columns: 1fr 112px 1fr; align-items: center; gap: 8px;
+  font-family: var(--font-mono); font-size: 12px; padding: 2px 0; }
+.lab-mside { display: flex; align-items: center; gap: 6px; }
+.lab-mtrack { flex: 1; height: 8px; background: var(--line-grid); border-radius: 4px; display: flex; overflow: hidden; }
+.lab-mside.l .lab-mtrack { justify-content: flex-end; }
+.lab-mfill.t1 { background: var(--side-blue); } .lab-mfill.t2 { background: var(--side-red); }
+.lab-mfill.lead { filter: brightness(1.25); }
+.lab-mval { min-width: 44px; color: var(--ink-soft); } .lab-mside.l .lab-mval { text-align: right; }
+.lab-mval.lead { color: var(--ink); font-weight: 600; }
+.lab-mlabel { text-align: center; color: var(--ink); font-family: var(--font-ui); }
+.lab-msub { font-size: 10px; color: var(--ink-faint); font-family: var(--font-mono); }
+.lab-pool { max-width: 980px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 14px; }
+.lab-pool-head { display: grid; grid-template-columns: 1fr 112px 1fr; gap: 8px; font-size: 12px; margin-bottom: 4px; }
+.lab-pool-head .r { text-align: right; } .lab-pool-head .c { text-align: center; }
+.lab-row .lab-section { margin: 0; }
+.csw-chips.tight { margin: 0; } .csw-cards.flush { margin-top: 0; }
+.lab-gap-top { margin-top: 6px; }
+.tn-mkt .lab-mirror, .tn-mkt .lab-card-teams, #dotaResult .lab-mirror,
+.dl-gp-phases .lab-mirror, .dl-gp-phases .lab-card-teams { max-width: 620px; }
+.dl-gp-phases .lab-mirror { grid-template-columns: 1fr 150px 1fr; } .lab-mr { margin-right: 6px; }
+.lab-pool .lab-mirror { cursor: pointer; border-radius: 4px; }
+.lab-pool .lab-mirror:hover { background: var(--surface-elev); }
+.lab-pool .lab-mirror.on { background: var(--surface-high); outline: 1px solid var(--gold-deep); }
+.lab-section { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-mute);
+  margin: var(--pad-4) 0 6px; }
+/* veto steps */
+.lab-veto { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.lab-vstep { padding: 2px 8px; border-radius: 4px; font-size: 12px; border: 1px solid var(--border-strong); }
+.lab-vstep.pick { border-color: var(--aqua-soft); color: var(--aqua); }
+.lab-vstep.ban { border-color: var(--side-red); color: var(--side-red); text-decoration: line-through;
+  text-decoration-color: rgba(217, 122, 92, .5); }
+.lab-vstep.remains { color: var(--gold-glow); border-color: var(--gold-deep); }
+.lab-vstep small { color: var(--ink-mute); margin-left: 4px; }
+/* cards */
+.lab-card-teams { display: flex; justify-content: space-between; font-size: 11px; margin: 4px 0; }
+.lab-big { font-size: 20px; font-family: var(--font-mono); color: var(--ink); }
+.lab-agents { display: flex; gap: 4px; flex-wrap: wrap; margin: 2px 0; }
+.lab-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: var(--pad-3) 0; }
+details.lab-more { margin-top: 6px; }
+details.lab-more > summary { cursor: pointer; color: var(--ink-mute); font-size: 11px; font-family: var(--font-ui); }
+details.lab-more[open] > summary { margin-bottom: 4px; }
+details.lab-notes { margin-top: var(--pad-4); font-size: 11px; color: var(--ink-mute); }
+details.lab-notes > summary { cursor: pointer; }
+.lab-mini { border-collapse: collapse; font-family: var(--font-mono); font-size: 12px; }
+.lab-mini td, .lab-mini th { padding: 2px 10px 2px 0; text-align: left; }
+.lab-mini th { color: var(--ink-mute); font-weight: normal; }
+.lab-good { color: var(--aqua); } .lab-bad { color: var(--side-red); }
 .csw-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: var(--pad-3) 0; }
 .csw-chip { padding: 3px 10px; border: 1px solid var(--border-strong); border-radius: 12px; cursor: pointer;
   font-size: 12px; color: var(--ink-mute); background: none; }
@@ -1109,21 +1166,18 @@ button { cursor: pointer; }
 .csw-table td.na { color: var(--ink-faint); text-align: center; }
 .csw-cards { display: flex; gap: var(--pad-3); flex-wrap: wrap; margin-top: var(--pad-3); }
 .csw-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px;
-  min-width: 260px; font-family: monospace; font-size: 12px; line-height: 1.7; }
+  min-width: 300px; flex: 1; max-width: 480px; font-size: 12px; line-height: 1.6; }
 .csw-card h4 { margin: 0 0 4px; color: var(--gold-glow); font-size: 14px; }
-#tennisLab {
-  position: fixed; top: 56px; left: 0; right: 0; bottom: 0;
-  z-index: 40;
-  overflow-y: auto;
-  background: var(--bg-deep);
-  padding: var(--pad-5) var(--pad-6);
-  display: none;
-}
-#tennisLab.open { display: block; }
 .tn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; max-width: 620px; }
 .tn-mkt { margin-top: 12px; }
 .tn-mkt h4 { margin: 6px 0; font-size: 13px; opacity: .8; }
 .tn-row { display: flex; gap: 10px; align-items: center; padding: 2px 0; font-size: 13px; flex-wrap: wrap; }
+.tn-line { display: grid; grid-template-columns: 140px 110px 52px auto; gap: 10px; align-items: center;
+  padding: 2px 0; font-size: 13px; }
+.tn-line .tn-lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tn-pbar { height: 6px; background: var(--line-grid); border-radius: 3px; overflow: hidden; display: flex; }
+.tn-pbar > span { background: var(--aqua-soft); }
+.tn-pct { font-family: var(--font-mono); text-align: right; }
 .tn-odd { display: inline-flex; gap: 6px; align-items: center; }
 .tn-fair { opacity: .8; }
 .tn-book { width: 64px; }
@@ -1354,7 +1408,6 @@ button { cursor: pointer; }
 .dl-gp-odds,.dl-gp-phases,.dl-gp-wc{margin-top:10px;padding-top:8px;border-top:1px solid #1a2a3a}
 .dl-gp-h{color:#5a7a9a;font-size:11px;letter-spacing:1px;margin-bottom:4px}
 .dl-gp-row{font-family:monospace;font-size:13px;line-height:1.6}
-.dl-gp-measured{color:#cfe}.dl-gp-est{color:#9ab}.dl-gp-badge{color:#789;font-style:italic}
 .dl-gp-note{color:#678;font-size:11px}
 .dl-gp-edgewrap{margin-top:4px}.dl-gp-bookodds{width:90px;background:#0a1520;border:1px solid #1a2a3a;color:#cfe;padding:2px 6px}
 .dl-gp-edge{margin-left:8px;color:#7c9}
@@ -1448,10 +1501,12 @@ button { cursor: pointer; }
     <button class="btn" onclick="toggleCsLab(false)" style="margin-left:auto;">✕ fechar</button>
   </div>
   <datalist id="csTeamList"></datalist>
-  <div class="dl-gp-note" style="margin-bottom:4px;">Partidas da semana (HLTV · só com odd na Pinnacle ou auge)</div>
+  <div class="lab-section" style="margin-top:0">Partidas da semana · HLTV, só com odd na Pinnacle ou auge</div>
   <div id="csWeekNote" class="dl-gp-warn"></div>
   <div id="csWeekList" class="csw-list"></div>
   <div id="csMatchView"></div>
+  <details class="lab-more" style="margin-top: var(--pad-5);">
+  <summary>Análise manual (digitar times e odds) · jogos ao vivo</summary>
   <div class="dl-body">
     <div class="dl-team">
       <div class="dl-team-label blue">Time 1</div>
@@ -1471,6 +1526,7 @@ button { cursor: pointer; }
   </div>
   <div id="csLiveList" style="margin-top: var(--pad-3); display:none;"></div>
   <div id="csResult" style="margin-top: var(--pad-4);"></div>
+  </details>
 </div>
 
 <!-- ── Valorant Lab (UI in /val-lab.js) ───────────────────────── -->
@@ -1480,7 +1536,7 @@ button { cursor: pointer; }
     <span class="dl-subtitle">VLR.gg sob demanda + Pinnacle + Elo · <span style="opacity:.6">display-only</span></span>
     <button class="btn" onclick="toggleValLab(false)" style="margin-left:auto;">✕ fechar</button>
   </div>
-  <div class="dl-gp-note" style="margin-bottom:4px;">Partidas da semana (VLR · só com odd na Pinnacle)
+  <div class="lab-section" style="margin-top:0">Partidas da semana · VLR, só com odd na Pinnacle
     <button class="dl-ai-btn" id="valPrefetchBtn" style="margin-left:8px;">Pré-carregar semana</button>
     <span id="valPrefetchNote"></span>
   </div>
@@ -2492,7 +2548,6 @@ function dlRenderGameProfile(root, data, team1, team2) {
   const gp = data.gameProfile;
   if (!gp) return;
   const sideName = (w) => (w === 'blue' ? (team1 || 'Azul') : (team2 || 'Vermelho'));
-  const bar = (n) => '▰'.repeat(Math.max(0, n)) + '▱'.repeat(Math.max(0, 5 - n));
 
   // Fair odds + edge input
   const fmtOdd = (o) => (o > 99 ? '99+' : o);
@@ -2512,16 +2567,22 @@ function dlRenderGameProfile(root, data, team1, team2) {
 
   // Phases
   if (gp.phases) {
-    const ph = el('div', { class: 'dl-gp-phases' }, el('div', { class: 'dl-gp-h' }, 'QUEM DOMINA CADA FASE'));
-    const earlyAnchor = gp.phases.early.anchor;
-    ph.appendChild(el('div', { class: 'dl-gp-row dl-gp-measured' },
-      `EARLY  ${bar(gp.phases.early.bars)}  ${gp.phases.early.winner === 'even' ? '—' : sideName(gp.phases.early.winner)}`,
-      el('span', { class: 'dl-gp-note' }, ` medido · ${earlyAnchor.golddiff15 >= 0 ? '+' : ''}${earlyAnchor.golddiff15}g, ${earlyAnchor.xpdiff15 >= 0 ? '+' : ''}${earlyAnchor.xpdiff15}xp, ${earlyAnchor.csdiff15 >= 0 ? '+' : ''}${earlyAnchor.csdiff15}cs @15`)));
-    ph.appendChild(el('div', { class: 'dl-gp-row dl-gp-est' },
-      `MID    ${bar(gp.phases.mid.bars)}  ${gp.phases.mid.winner === 'even' ? '—' : sideName(gp.phases.mid.winner)}`,
-      el('span', { class: 'dl-gp-note' }, ' estimativa')));
-    ph.appendChild(el('div', { class: 'dl-gp-row dl-gp-badge' },
-      el('span', { class: 'dl-gp-note' }, `LATE · ${gp.phases.late.winner === 'even' ? 'equilibrado' : 'leve vantagem ' + sideName(gp.phases.late.winner)} ~ (scaling, sinal fraco)`)));
+    const ph = el('div', { class: 'dl-gp-phases' }, el('div', { class: 'dl-gp-h' }, 'QUEM DOMINA CADA FASE'),
+      labCardTeams(sideName('blue'), sideName('red')));
+    const sg = (x) => `${x >= 0 ? '+' : ''}${x}`;
+    // A phase's strength (0-5 bars) fills only the winner's side; late has no strength, so one notch marks the lean.
+    const phase = (label, p, strength, sub) => {
+      const v = (side) => (p.winner === side ? strength * 20 : 0);
+      const t = (side) => (p.winner === side ? '◆' : p.winner === 'even' ? '=' : '');
+      return labMirror(label, v('blue'), v('red'), t('blue'), t('red'), sub);
+    };
+    const ea = gp.phases.early.anchor;
+    ph.appendChild(phase('Early', gp.phases.early, gp.phases.early.bars,
+      `@15 ${sg(ea.golddiff15)}g ${sg(ea.xpdiff15)}xp ${sg(ea.csdiff15)}cs`));
+    ph.appendChild(phase('Mid', gp.phases.mid, gp.phases.mid.bars, 'estimativa'));
+    ph.appendChild(phase('Late', gp.phases.late, 1, 'sinal fraco'));
+    ph.appendChild(el('div', { class: 'dl-gp-note' }, 'early = medido (diferenças @15) · mid = estimativa'
+      + ' · late = só o lado com scaling melhor'));
     root.appendChild(ph);
   }
 
@@ -2769,6 +2830,15 @@ function tennisOddCell(prob) {
   return wrap;
 }
 
+// One market line: label, a thin bar of the probability, the % and `cell` (fair odd, plus the book-odd input on
+// calibrated markets).
+function tennisMktRow(label, prob, cell, digits = 1) {
+  return el('div', { class: 'tn-line' }, el('span', { class: 'tn-lbl' }, label),
+    el('span', { class: 'tn-pbar' }, el('span', { style: `width:${(prob * 100).toFixed(1)}%` })),
+    el('span', { class: 'tn-pct' }, `${(prob * 100).toFixed(digits)}%`), cell);
+}
+const tennisFair = (txt) => el('span', { class: 'tn-fair' }, txt);
+
 async function tennisAnalyze() {
   const p1 = document.getElementById('tn_p1').value.trim();
   const p2 = document.getElementById('tn_p2').value.trim();
@@ -2790,51 +2860,49 @@ function tennisRender(root, d, who) {
   root.innerHTML = '';
   const h = d.headline, m = d.markets;
   const p1 = who.p1, p2 = who.p2;
-  root.appendChild(el('div', { class: 'dl-gp-row' }, `P(${p1} vence): ${(h.probP1 * 100).toFixed(1)}%  ·  ${h.label}  ·  conf ${h.confidence}  ·  ${h.surface} ${h.bestOf === 5 ? 'Bo5' : 'Bo3'}`));
+  root.appendChild(labResultHead(p1, p2, h.probP1, null,
+    `${h.label}  ·  conf ${h.confidence}  ·  ${h.surface} ${h.bestOf === 5 ? 'Bo5' : 'Bo3'}`));
   root.appendChild(el('div', { class: 'dl-gp-note' }, `Markov de saque: P(${p1}) ${(h.markovProbP1 * 100).toFixed(1)}% (${d.serve.source === 'solved' ? 'estimado do headline' : 'perfis de saque'})`));
   if (h.divergenceFlag) root.appendChild(el('div', { class: 'tn-flag' }, `⚠ modelo e Markov de saque divergem ${(h.divergence * 100).toFixed(1)}pp — favorece quem saca melhor`));
 
   if (d.factors && d.factors.length) {
     const fb = el('div', { class: 'tn-mkt' }, el('h4', {}, 'Fatores do modelo'));
-    for (const f of d.factors) fb.appendChild(el('div', { class: 'tn-row' }, `${f.name}: ${p1} ${f.p1}% vs ${p2} ${f.p2}% (peso ${f.weight})`));
+    fb.appendChild(labCardTeams(p1, p2));
+    for (const f of d.factors) fb.appendChild(labMirror(f.name, f.p1, f.p2, `${f.p1}%`, `${f.p2}%`, `peso ${f.weight}`));
     root.appendChild(fb);
   }
 
   const mlb = el('div', { class: 'tn-mkt' }, el('h4', {}, 'Moneyline'));
-  mlb.appendChild(el('div', { class: 'tn-row' }, `${p1}: ${(m.ml.probP1 * 100).toFixed(1)}%`, tennisOddCell(m.ml.probP1)));
-  mlb.appendChild(el('div', { class: 'tn-row' }, `${p2}: ${(m.ml.probP2 * 100).toFixed(1)}%`, tennisOddCell(m.ml.probP2)));
+  mlb.appendChild(tennisMktRow(p1, m.ml.probP1, tennisOddCell(m.ml.probP1)));
+  mlb.appendChild(tennisMktRow(p2, m.ml.probP2, tennisOddCell(m.ml.probP2)));
   root.appendChild(mlb);
 
   const hgb = el('div', { class: 'tn-mkt' }, el('h4', {}, `Handicap de games (${p1})`));
-  for (const r of m.handicapGames) hgb.appendChild(el('div', { class: 'tn-row' }, `${r.line > 0 ? '+' : ''}${r.line}: ${(r.prob * 100).toFixed(1)}%`, tennisOddCell(r.prob)));
+  for (const r of m.handicapGames) hgb.appendChild(tennisMktRow(`${r.line > 0 ? '+' : ''}${r.line}`, r.prob, tennisOddCell(r.prob)));
   root.appendChild(hgb);
 
   const tgb = el('div', { class: 'tn-mkt' }, el('h4', {}, 'Total de games'));
   for (const r of m.totalGames) {
-    tgb.appendChild(el('div', { class: 'tn-row' }, `Over ${r.line}: ${(r.pOver * 100).toFixed(1)}%`, tennisOddCell(r.pOver)));
-    tgb.appendChild(el('div', { class: 'tn-row' }, `Under ${r.line}: ${(r.pUnder * 100).toFixed(1)}%`, tennisOddCell(r.pUnder)));
+    tgb.appendChild(tennisMktRow(`Over ${r.line}`, r.pOver, tennisOddCell(r.pOver)));
+    tgb.appendChild(tennisMktRow(`Under ${r.line}`, r.pUnder, tennisOddCell(r.pUnder)));
   }
   root.appendChild(tgb);
 
-  const sbb = el('div', { class: 'tn-mkt' }, el('h4', {}, 'Placar de sets (não calibrado)'));
-  for (const r of m.setBetting) sbb.appendChild(el('div', { class: 'tn-row' }, `${r.score}: ${(r.prob * 100).toFixed(1)}%  ·  justa ${r.fairOdd}`));
-  root.appendChild(sbb);
-
-  const tbb = el('div', { class: 'tn-mkt' }, el('h4', {}, 'Tiebreak / sets diretos (não calibrado)'));
-  tbb.appendChild(el('div', { class: 'tn-row' }, `Haver tiebreak na partida: ${(m.tiebreak.pMatchHasTiebreak * 100).toFixed(0)}%  ·  justa sim ${m.tiebreak.fairOddYes} / não ${m.tiebreak.fairOddNo}`));
-  tbb.appendChild(el('div', { class: 'tn-row' }, `Vitória em sets diretos: ${(m.straightSets.prob * 100).toFixed(0)}%  ·  justa ${m.straightSets.fairOdd}`));
-  root.appendChild(tbb);
-
-  if (m.aces) {
-    const ab = el('div', { class: 'tn-mkt' }, el('h4', {}, `Aces (total ~${m.aces.totalAvg}, não calibrado)`));
-    for (const r of m.aces.lines) ab.appendChild(el('div', { class: 'tn-row' }, `Over ${r.line}: ${(r.pOver * 100).toFixed(0)}%  ·  justa ${r.fairOddOver}`));
-    root.appendChild(ab);
-  }
-  if (m.doubleFaults) {
-    const db2 = el('div', { class: 'tn-mkt' }, el('h4', {}, `Double faults (total ~${m.doubleFaults.totalAvg}, não calibrado)`));
-    for (const r of m.doubleFaults.lines) db2.appendChild(el('div', { class: 'tn-row' }, `Over ${r.line}: ${(r.pOver * 100).toFixed(0)}%  ·  justa ${r.fairOddOver}`));
-    root.appendChild(db2);
-  }
+  // Uncalibrated markets: raw estimates, kept one click away.
+  const raw = [];
+  const sbb = el('div', { class: 'tn-mkt' }, el('h4', {}, 'Placar de sets'));
+  for (const r of m.setBetting) sbb.appendChild(tennisMktRow(r.score, r.prob, tennisFair(`justa ${r.fairOdd}`)));
+  raw.push(sbb);
+  raw.push(el('div', { class: 'tn-mkt' }, el('h4', {}, 'Tiebreak / sets diretos'),
+    tennisMktRow('Tiebreak', m.tiebreak.pMatchHasTiebreak,
+      tennisFair(`justa sim ${m.tiebreak.fairOddYes} / não ${m.tiebreak.fairOddNo}`), 0),
+    tennisMktRow('Sets diretos', m.straightSets.prob, tennisFair(`justa ${m.straightSets.fairOdd}`), 0)));
+  [['Aces', m.aces], ['Double faults', m.doubleFaults]].forEach(([name, mk]) => {
+    if (!mk) return;
+    raw.push(el('div', { class: 'tn-mkt' }, el('h4', {}, `${name} (total ~${mk.totalAvg})`),
+      ...mk.lines.map(r => tennisMktRow(`Over ${r.line}`, r.pOver, tennisFair(`justa ${r.fairOddOver}`), 0))));
+  });
+  root.appendChild(labMore('Mercados não calibrados (placar de sets, tiebreak, aces, double faults)', ...raw));
 
   if (d.quality && d.quality.notes && d.quality.notes.length) {
     root.appendChild(el('div', { class: 'dl-gp-note' }, 'Qualidade: ' + d.quality.notes.join(' · ')));
@@ -2915,11 +2983,12 @@ async function dotaAnalyze() {
 
 function dotaRender(root, d, c) {
   root.innerHTML = '';
-  const pct = (d.prob * 100).toFixed(1);
-  root.appendChild(el('div', { class: 'dl-gp-row' }, `P(${c.team1 || 'Azul'} vence): ${pct}%  ·  ${d.label}`));
-  root.appendChild(el('div', { class: 'dl-gp-row' }, `Odd justa: ${c.team1 || 'Azul'} ${d.fairOdds.team1} · ${c.team2 || 'Vermelho'} ${d.fairOdds.team2}${d.edge != null ? '  ·  edge: ' + (d.edge * 100).toFixed(1) + '%' : ''}`));
-  if (d.components.elo) root.appendChild(el('div', { class: 'dl-gp-note' }, `Elo: ${d.components.elo.ratingBlue} vs ${d.components.elo.ratingRed}`));
-  if (d.components.draft) root.appendChild(el('div', { class: 'dl-gp-note' }, `Força de draft (WR): azul ${(d.components.draft.blueWR * 100).toFixed(1)}% vs vermelho ${(d.components.draft.redWR * 100).toFixed(1)}%`));
+  const { elo, draft } = d.components;
+  root.appendChild(labResultHead(c.team1 || 'Azul', c.team2 || 'Vermelho', d.prob, [d.fairOdds.team1, d.fairOdds.team2],
+    [d.label, d.edge != null ? `edge ${(d.edge * 100).toFixed(1)}%` : '',
+      elo ? `Elo ${elo.ratingBlue} vs ${elo.ratingRed}` : ''].filter(Boolean).join('  ·  ')));
+  if (draft) root.appendChild(labMirror('Força de draft (WR)', draft.blueWR * 100, draft.redWR * 100,
+    `${(draft.blueWR * 100).toFixed(1)}%`, `${(draft.redWR * 100).toFixed(1)}%`));
   const aiOut = el('div', { class: 'dl-ai-out' });
   const aiBtn = el('button', { class: 'dl-ai-btn' }, '🤖 Análise da IA');
   aiBtn.addEventListener('click', () => dotaExplain(aiBtn, aiOut, c));
@@ -2977,10 +3046,10 @@ async function csLoadWeek() {
     if (ms.some(m => m.stale)) note.textContent = '⚠ coleta com mais de 7 dias — dados podem estar desatualizados; rode a coleta de novo.';
     for (const m of ms) {
       const item = el('div', { class: 'csw-item', 'data-id': m.matchId },
-        el('span', { class: 'csw-when' }, csWhen(m.startAt)),
-        el('b', {}, m.team1 || '?'), ' vs ', el('b', {}, m.team2 || '?'),
-        el('span', { class: 'dl-gp-note' }, m.bestOf ? `Bo${m.bestOf}${m.isLan ? ' LAN' : ''}` : ''),
-        el('span', { class: 'csw-event' }, m.event || ''));
+        el('div', { class: 'lab-wi-top' }, el('span', { class: 'csw-when' }, csWhen(m.startAt)),
+          m.bestOf ? labPill(`Bo${m.bestOf}`) : null, m.isLan ? labPill('LAN') : null),
+        labTeamsLine(m.team1, m.team2),
+        el('div', { class: 'csw-event' }, m.event || ''));
       item.onclick = () => csOpenMatch(m.matchId);
       list.appendChild(item);
     }
@@ -3009,44 +3078,126 @@ async function csOpenMatch(id, months, keepInputs) {
   } catch (e) { root.textContent = 'Falha: ' + e.message; }
 }
 
-// Pinnacle ML + no-vig fair price lines, shared by the CS and Valorant Labs; [] when there is no Pinnacle line.
-function oddsFairLines(o, t1, t2) {
-  if (!o.pinnacle) return [];
-  const ageMin = o.pinnacle.fetchedAt ? Math.round((Date.now() - o.pinnacle.fetchedAt) / 60000) : null;
-  return [
-    el('div', {}, `Pinnacle: ${t1} ${o.pinnacle.t1} · ${t2} ${o.pinnacle.t2}`,
-      el('span', { class: ageMin != null && ageMin > 30 ? 'csw-bad' : 'dl-gp-note' },
-        ageMin == null ? '  (horário desconhecido)' : `  (há ${ageMin} min)`)),
-    el('div', {}, `Justo (sem margem): ${t1} ${(o.fair.p1 * 100).toFixed(1)}% (${(1 / o.fair.p1).toFixed(2)})`
-      + ` · ${t2} ${(o.fair.p2 * 100).toFixed(1)}% (${(1 / o.fair.p2).toFixed(2)})`),
-  ];
+// ── Lab visual helpers, shared by the CS and Valorant Labs (val-lab.js) ──
+const labPill = (text, cls) => el('span', { class: 'lab-pill' + (cls ? ' ' + cls : '') }, text);
+const labPct0 = (p) => `${Math.round(p * 100)}%`;
+
+function labTeamsLine(t1, t2) {
+  return el('div', { class: 'lab-wi-teams' }, el('b', { class: 'lab-t1' }, t1 || '?'),
+    el('span', { class: 'lab-vs-s' }, 'vs'), el('b', { class: 'lab-t2' }, t2 || '?'));
+}
+
+// p = team1 share (0-1) filled blue from the left; mark = a second estimate drawn as a gold tick.
+function labProbBar(p, mark, markTitle, thin) {
+  const bar = el('div', { class: 'lab-pbar' + (thin ? ' thin' : '') },
+    el('div', { class: 'lab-pbar-t1', style: `width:${(Math.max(0, Math.min(1, p)) * 100).toFixed(1)}%` }),
+    el('div', { class: 'lab-pbar-t2' }));
+  if (mark != null) bar.appendChild(el('div', { class: 'lab-pbar-mark', title: markTitle || '',
+    style: `left:${(Math.max(0, Math.min(1, mark)) * 100).toFixed(1)}%` }));
+  return bar;
+}
+
+// items: [{ won: true|false|null, title }] in the order given (newest first).
+function labDots(items) {
+  return el('span', { class: 'lab-dots' }, ...items.map(x => el('span', {
+    class: 'lab-dot ' + (x.won == null ? 'nd' : x.won ? 'w' : 'l'), title: x.title || '' })));
+}
+
+// One comparison row: team1's bar grows left, team2's grows right; values on a 0-100 scale, null = no data.
+function labMirror(label, v1, v2, txt1, txt2, sub, attrs) {
+  const w = (v) => (v == null ? 0 : Math.max(0, Math.min(100, v)));
+  const lead1 = v1 != null && v2 != null && v1 > v2;
+  const lead2 = v1 != null && v2 != null && v2 > v1;
+  const txt = (t, v) => (t != null ? t : v == null ? '—' : `${Math.round(v)}%`);
+  return el('div', Object.assign({ class: 'lab-mirror' }, attrs || {}),
+    el('div', { class: 'lab-mside l' }, el('span', { class: 'lab-mval' + (lead1 ? ' lead' : '') }, txt(txt1, v1)),
+      el('div', { class: 'lab-mtrack' }, el('div', { class: 'lab-mfill t1' + (lead1 ? ' lead' : ''),
+        style: `width:${w(v1)}%` }))),
+    el('div', { class: 'lab-mlabel' }, label, sub ? el('div', { class: 'lab-msub' }, sub) : null),
+    el('div', { class: 'lab-mside r' }, el('div', { class: 'lab-mtrack' }, el('div', {
+      class: 'lab-mfill t2' + (lead2 ? ' lead' : ''), style: `width:${w(v2)}%` })),
+    el('span', { class: 'lab-mval' + (lead2 ? ' lead' : '') }, txt(txt2, v2))));
+}
+
+const labCardTeams = (t1, t2) => el('div', { class: 'lab-card-teams' }, el('span', { class: 'lab-t1' }, t1),
+  el('span', { class: 'lab-t2' }, t2));
+const labMore = (title, ...children) => el('details', { class: 'lab-more' }, el('summary', {}, title), ...children);
+const labNotes = (lines) => el('details', { class: 'lab-notes' }, el('summary', {}, 'ℹ notas e fontes'),
+  ...lines.filter(Boolean).map(t => el('div', {}, t)));
+
+// Scoreboard: names, Pinnacle odds, a bar with the no-vig price (and the Elo as a tick), pills on top.
+const labBoardSide = (n, name, big, small) => el('div', { class: `lab-team t${n}` },
+  el('div', { class: 'lab-team-name' }, name), el('div', { class: 'lab-odd' }, big),
+  small ? el('div', { class: 'lab-fair' }, small) : null);
+const labBoardRow = (s1, s2) => el('div', { class: 'lab-board-row' }, s1, el('div', { class: 'lab-vs' }, 'vs'), s2);
+
+function labScoreboard(t1, t2, o, eloP, eloLabel, pills) {
+  const pin = o && o.pinnacle;
+  const side = (n, name) => labBoardSide(n, name, pin ? String(pin[`t${n}`]) : '—',
+    pin ? `justo ${labPct0(o.fair[`p${n}`])} · ${(1 / o.fair[`p${n}`]).toFixed(2)}` : null);
+  const board = el('div', { class: 'lab-board' }, el('div', { class: 'lab-board-pills' }, ...pills),
+    labBoardRow(side(1, t1), side(2, t2)));
+  const p = pin ? o.fair.p1 : eloP;
+  if (p != null) {
+    board.appendChild(labProbBar(p, pin ? eloP : null, eloLabel));
+    board.appendChild(el('div', { class: 'lab-board-legend' },
+      el('span', {}, pin ? 'barra = chance justa Pinnacle (sem margem)' : 'barra = Elo (sem linha Pinnacle)'),
+      pin && eloP != null ? el('span', {}, `▮ dourado = ${eloLabel}`) : null));
+  } else {
+    board.appendChild(el('div', { class: 'lab-board-legend' }, 'Pinnacle sem linha agora e sem Elo.'));
+  }
+  return board;
+}
+
+// Manual-analysis result (CS / Dota / Tennis Labs): the model's win % per side, fair odds under it, a bar,
+// and an optional legend line (label, edge, confidence…).
+function labResultHead(t1, t2, p, fair, legend) {
+  return el('div', { class: 'lab-board' },
+    labBoardRow(labBoardSide(1, t1, `${(p * 100).toFixed(1)}%`, fair ? `odd justa ${fair[0]}` : null),
+      labBoardSide(2, t2, `${((1 - p) * 100).toFixed(1)}%`, fair ? `odd justa ${fair[1]}` : null)),
+    labProbBar(p), legend ? el('div', { class: 'lab-board-legend' }, legend) : null);
+}
+
+// Pool-of-maps box (CS + Valorant): team names over the mirrored win-rate rows.
+const labPoolBox = (t1, t2) => el('div', { class: 'lab-pool' }, el('div', { class: 'lab-pool-head' },
+  el('span', { class: 'lab-t1' }, t1), el('span', { class: 'dl-gp-note c' }, '% vitória'), el('span', { class: 'lab-t2 r' }, t2)));
+
+// Pinnacle pill: how old the line is (red past 30 min).
+function labPinPill(o) {
+  if (!o || !o.pinnacle) return labPill('Pinnacle: sem linha', 'warn');
+  const age = o.pinnacle.fetchedAt ? Math.round((Date.now() - o.pinnacle.fetchedAt) / 60000) : null;
+  return labPill(age == null ? 'Pinnacle: horário ?' : `Pinnacle há ${age} min`, age != null && age > 30 ? 'warn' : '');
+}
+
+// steps: [{ kind: 'pick'|'ban'|'remains', text, pct }]
+function labVetoChips(label, steps, sep) {
+  const row = el('div', { class: 'lab-veto' }, el('span', { class: 'dl-gp-note' }, label));
+  steps.forEach((s, i) => {
+    if (i && sep) row.appendChild(el('span', { class: 'lab-vs-s' }, sep));
+    row.appendChild(el('span', { class: `lab-vstep ${s.kind}` }, s.text, s.pct ? el('small', {}, s.pct) : null));
+  });
+  return row;
 }
 
 function csOddsHeader(d) {
   const { team1: t1, team2: t2 } = d.match;
   const o = d.odds;
-  const head = el('div', { class: 'csw-head' });
-  head.appendChild(el('div', {}, el('b', {}, `${t1} vs ${t2}`), `  ·  ${d.match.event || ''}  ·  ${csWhen(d.match.startAt)}`,
-    d.match.bestOf ? `  ·  Bo${d.match.bestOf}${d.match.isLan ? ' LAN' : ' online'}` : ''));
-  const pinLines = oddsFairLines(o, t1, t2);
-  if (pinLines.length) {
-    head.append(...pinLines);
-  } else {
-    head.appendChild(el('div', { class: 'dl-gp-note' }, 'Pinnacle: sem linha agora — informe as odds nos campos abaixo se tiver.'));
-  }
-  if (d.elo) {
-    head.appendChild(el('div', { class: 'dl-gp-note' }, `Elo cs2: ${t1} ${(d.elo.pTeam1 * 100).toFixed(1)}%`
-      + ` (${d.elo.gamesTeam1}g vs ${d.elo.gamesTeam2}g, confiança ${d.elo.confidence})`));
-  }
+  const pills = [labPill(csWhen(d.match.startAt)), d.match.event ? labPill(d.match.event) : null,
+    d.match.bestOf ? labPill(`Bo${d.match.bestOf}${d.match.isLan ? ' LAN' : ' online'}`) : null, labPinPill(o),
+    d.elo ? labPill(`Elo: ${d.elo.gamesTeam1} / ${d.elo.gamesTeam2} jogos · confiança ${d.elo.confidence}`) : null,
+    d.stale ? labPill(`coleta de ${csWhen(d.collectedAt)} (>7d)`, 'warn') : null];
+  const board = labScoreboard(t1, t2, o, d.elo ? d.elo.pTeam1 : null,
+    d.elo ? `Elo cs2 ${t1} ${labPct0(d.elo.pTeam1)}` : '', pills);
   if (o.auge) {
-    const cls = (v) => (v == null ? '' : v > 0 ? 'csw-good' : 'csw-bad');
-    const vs = (v) => (v == null ? '' : ` (${v > 0 ? '+' : ''}${v}% vs justo)`);
-    head.appendChild(el('div', {}, 'auge: ', `${t1} ${o.auge.t1}`, el('span', { class: cls(o.auge.vsFairPct1) }, vs(o.auge.vsFairPct1)),
-      ` · ${t2} ${o.auge.t2}`, el('span', { class: cls(o.auge.vsFairPct2) }, vs(o.auge.vsFairPct2))));
-    head.appendChild(el('div', { class: 'dl-gp-warn' },
-      '⚠ auge acima da Pinnacle foi sinal adverso no football (n=15) — não é edge garantido.'));
+    const vs = (v) => (v == null ? '' : ` ${v > 0 ? '+' : ''}${v}%`);
+    const cls = (v) => (v == null ? '' : v > 0 ? 'lab-good' : 'lab-bad');
+    board.appendChild(el('div', { class: 'lab-board-legend' }, el('span', {}, 'auge: ', `${o.auge.t1}`,
+      el('span', { class: cls(o.auge.vsFairPct1) }, vs(o.auge.vsFairPct1)), ' · ', `${o.auge.t2}`,
+      el('span', { class: cls(o.auge.vsFairPct2) }, vs(o.auge.vsFairPct2)), ' vs justo'),
+    o.auge.vsFairPct1 > 0 || o.auge.vsFairPct2 > 0
+      ? el('span', { class: 'lab-bad' }, '⚠ auge acima da Pinnacle foi sinal adverso no football (n=15)') : null));
   }
-  return head;
+  return board;
 }
 
 function csPoolTable(d) {
@@ -3072,26 +3223,27 @@ function csPoolTable(d) {
 }
 
 const csDay = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '—');
-const csWL = (won) => el('span', { class: won ? 'csw-good' : 'csw-bad' }, won ? 'W' : 'L');
+const csSeriesDot = (s) => ({ won: s.won, title: `${csDay(s.end)} ${s.mapsWon}-${s.mapsLost} ${s.oppName || '?'}` });
 
 function csSeriesRow(s) {
-  const res = s.won == null ? 'dl-gp-note' : s.won ? 'csw-good' : 'csw-bad';
+  const res = s.won == null ? 'dl-gp-note' : s.won ? 'lab-good' : 'lab-bad';
   return el('div', {}, `${csDay(s.end)} `, el('span', { class: res }, `${s.mapsWon}-${s.mapsLost}`),
     ` ${s.oppName || '?'} · `, el('span', { class: 'dl-gp-note' }, s.event || ''),
     el('div', { class: 'dl-gp-note' }, '   ' + s.maps.map(m => `${m.map} ${m.rf}-${m.ra}`).join(' · ')));
 }
 
 function csFormCard(name, f, until) {
-  const card = el('div', { class: 'csw-card' }, el('h4', {}, `Forma · ${name}`));
+  const card = el('div', { class: 'csw-card' }, el('h4', {}, name));
   // Without its own page, the only rows are where it was another collected team's opponent: a biased subset.
-  const note = until ? `histórico até ${csDay(until)}`
-    : f.series.length ? 'parcial: só jogos contra times coletados' : 'sem histórico coletado';
-  card.appendChild(el('div', { class: until ? 'dl-gp-note' : 'csw-bad' }, note));
+  if (!until) {
+    card.appendChild(el('div', { class: 'lab-bad' },
+      f.series.length ? '⚠ parcial: só jogos contra times coletados' : 'sem histórico coletado'));
+  }
   if (!f.series.length) return card;
-  card.appendChild(el('div', {}, el('b', {}, `${f.w}-${f.l}`),
-    `  ·  Bo1 ${f.bo1.w}-${f.bo1.l} · Bo3+ ${f.bo3.w}-${f.bo3.l}`,
-    el('span', { class: 'dl-gp-note' }, `  (últimas ${f.series.length} séries)`)));
-  f.series.forEach(s => card.appendChild(csSeriesRow(s)));
+  card.appendChild(el('div', {}, el('span', { class: 'lab-big' }, `${f.w}-${f.l}`), '  ', labDots(f.series.map(csSeriesDot))));
+  card.appendChild(el('div', { class: 'dl-gp-note' }, `Bo1 ${f.bo1.w}-${f.bo1.l} · Bo3+ ${f.bo3.w}-${f.bo3.l}`
+    + ` · últimas ${f.series.length} séries${until ? ' · até ' + csDay(until) : ''}`));
+  card.appendChild(labMore('ver séries', ...f.series.map(csSeriesRow)));
   return card;
 }
 
@@ -3099,75 +3251,95 @@ function csHistorySection(d) {
   const h = d.history;
   const { team1: t1, team2: t2 } = d.match;
   const wrap = el('div', {});
-  const chips = el('div', { class: 'csw-chips' }, el('span', { class: 'dl-gp-note' }, 'Histórico HLTV: '));
+  const chips = el('div', { class: 'csw-chips tight' });
   [1, 3, 6].forEach((m) => {
     const b = el('button', { class: 'csw-chip' + (h.months === m ? ' on' : '') }, `${m}m`);
     b.onclick = () => csOpenMatch(d.match.matchId, m, true);
     chips.appendChild(b);
   });
-  wrap.appendChild(chips);
-  const cards = el('div', { class: 'csw-cards' });
+  wrap.appendChild(el('div', { class: 'lab-row' }, el('span', { class: 'lab-section' }, 'Forma recente'), chips));
+  const cards = el('div', { class: 'csw-cards flush' });
   cards.appendChild(csFormCard(t1, h.form.t1, h.coverage.t1));
   cards.appendChild(csFormCard(t2, h.form.t2, h.coverage.t2));
   const h2h = el('div', { class: 'csw-card' }, el('h4', {}, 'Confronto direto'));
   if (!h.h2h.length) h2h.appendChild(el('div', { class: 'dl-gp-note' }, 'sem confronto na janela'));
   else {
-    h2h.appendChild(el('div', { class: 'dl-gp-note' }, `placar de mapas do ponto de vista de ${t1}`));
-    h.h2h.forEach(s => h2h.appendChild(csSeriesRow(s)));
+    const w = h.h2h.filter(s => s.won).length;
+    h2h.appendChild(el('div', {}, el('span', { class: 'lab-big lab-t1' }, String(w)), el('span', { class: 'lab-big' }, '-'),
+      el('span', { class: 'lab-big lab-t2' }, String(h.h2h.filter(s => s.won === false).length)), '  ',
+      labDots(h.h2h.map(csSeriesDot))));
+    h2h.appendChild(el('div', { class: 'dl-gp-note' }, `bolinhas do ponto de vista de ${t1}`));
+    h2h.appendChild(labMore('ver séries', ...h.h2h.map(csSeriesRow)));
   }
   cards.appendChild(h2h);
   wrap.appendChild(cards);
   return wrap;
 }
 
-function csMapHistory(name, r) {
+function csMapHistory(name, r, cls) {
   if (!r || !r.n) return el('div', { class: 'dl-gp-note' }, `${name}: sem mapas no histórico`);
-  const last = el('span', {});
-  r.last5.forEach((x) => {
-    const s = csWL(x.won);
-    s.title = `${csDay(x.playedOn)} vs ${x.oppName}: ${x.rf}-${x.ra}`;
-    last.appendChild(s);
-  });
   const margin = r.avgMargin == null ? '—' : `${r.avgMargin > 0 ? '+' : ''}${r.avgMargin}`;
-  return el('div', {}, `${name}${r.small_sample ? ' ⚠' : ''}: `, last,
-    ` · ${r.n} mapas · rounds médios ${r.avgTotal} · OT ${csPct(r.otPct)} · saldo ${margin}`);
+  return el('div', {}, el('span', { class: cls }, `${name}${r.small_sample ? ' ⚠' : ''} `),
+    labDots(r.last5.map(x => ({ won: x.won, title: `${csDay(x.playedOn)} vs ${x.oppName}: ${x.rf}-${x.ra}` }))),
+    el('span', { class: 'dl-gp-note' }, `  ${r.n} mapas · saldo ${margin} · ${r.avgTotal} rds · OT ${csPct(r.otPct)}`));
 }
+
+const CS_MAP_ROWS = [['Vitória', 'winPct'], ['CT', 'ctRoundPct'], ['TR', 'tRoundPct'], ['Pistol', 'pistolPct']];
 
 function csMapCard(d, p) {
   const { team1: t1, team2: t2 } = d.match;
-  const line = (name, r) => (r
-    ? `${name}${r.small_sample ? ' ⚠' : ''}: ${r.played}J ${r.wins}-${r.losses} · WR ${csPct(r.winPct)} · CT ${csPct(r.ctRoundPct)} · TR ${csPct(r.tRoundPct)} · pistol ${csPct(r.pistolPct)}`
-    : `${name}: sem dados HLTV`);
-  const card = el('div', { class: 'csw-card' }, el('h4', {}, p.map));
-  if (p.side) {
-    const ctFav = p.side.ctRoundPct != null && p.side.tRoundPct != null && p.side.ctRoundPct >= p.side.tRoundPct;
-    card.appendChild(el('div', {}, `Lado do mapa: CT ${csPct(p.side.ctRoundPct)} · TR ${csPct(p.side.tRoundPct)} → ${ctFav ? 'CT' : 'TR'} favorecido`));
-    card.appendChild(el('div', { class: 'dl-gp-note' }, `Pistol CT ${csPct(p.side.ctPistolPct)} · TR ${csPct(p.side.tPistolPct)}`));
+  const card = el('div', { class: 'csw-card' });
+  const title = el('h4', {}, p.map);
+  if (p.side && p.side.ctRoundPct != null && p.side.tRoundPct != null) {
+    const ct = p.side.ctRoundPct >= p.side.tRoundPct;
+    title.append(' ', labPill(`${ct ? 'CT' : 'TR'} favorecido ${csPct(ct ? p.side.ctRoundPct : p.side.tRoundPct)}`));
   }
-  card.appendChild(el('div', {}, line(t1, p.t1)));
-  card.appendChild(el('div', {}, line(t2, p.t2)));
+  card.appendChild(title);
+  card.appendChild(labCardTeams(`${t1}${p.t1 ? ` · ${p.t1.played}J` : ''}${p.t1 && p.t1.small_sample ? ' ⚠' : ''}`,
+    `${p.t2 ? `${p.t2.played}J · ` : ''}${t2}${p.t2 && p.t2.small_sample ? ' ⚠' : ''}`));
+  CS_MAP_ROWS.forEach(([label, k]) => card.appendChild(labMirror(label, p.t1 ? p.t1[k] : null, p.t2 ? p.t2[k] : null)));
   const hm = d.history && d.history.maps[p.map];
   if (hm) {
-    card.appendChild(el('div', { class: 'dl-gp-note' }, `Histórico (${d.history.months}m), últimos 5:`));
-    card.appendChild(csMapHistory(t1, hm.t1));
-    card.appendChild(csMapHistory(t2, hm.t2));
+    card.appendChild(el('div', { class: 'dl-gp-note lab-gap-top' }, `Últimos 5 no mapa (${d.history.months}m)`));
+    card.appendChild(csMapHistory(t1, hm.t1, 'lab-t1'));
+    card.appendChild(csMapHistory(t2, hm.t2, 'lab-t2'));
     if (hm.h2h.length) {
-      card.appendChild(el('div', {}, 'H2H no mapa: ',
-        hm.h2h.map(x => `${csDay(x.playedOn)} ${x.won ? 'W' : 'L'} ${x.rf}-${x.ra}`).join(' · ')));
+      card.appendChild(el('div', {}, 'H2H aqui ', labDots(hm.h2h.map(x => ({ won: x.won,
+        title: `${csDay(x.playedOn)} ${x.rf}-${x.ra}` })))));
     }
   }
   return card;
 }
 
+// HLTV veto lines ("1. Team removed Nuke", "… picked …", "… was left over") → coloured steps.
+function csVetoStep(text, pct) {
+  const kind = /remove|ban/i.test(text) ? 'ban' : /pick/i.test(text) ? 'pick' : 'remains';
+  return { kind, text: text.replace(/^\d+\.\s*/, ''), pct: pct != null ? `${pct}%` : '' };
+}
+
+function csPoolMirror(d, selected, onToggle) {
+  const { team1: t1, team2: t2 } = d.match;
+  const box = labPoolBox(t1, t2);
+  for (const p of d.pool) {
+    const flag = (r) => (r ? `${csPct(r.winPct)} ${r.played}J${r.small_sample ? '⚠' : ''}` : '—');
+    const pick = (r) => (r && r.pickPct != null ? `${Math.round(r.pickPct)}%` : '—');
+    const sub = (p.t1 && p.t1.pickPct) || (p.t2 && p.t2.pickPct) ? `pick ${pick(p.t1)}/${pick(p.t2)}` : '';
+    const row = labMirror(p.map, p.t1 ? p.t1.winPct : null, p.t2 ? p.t2.winPct : null, flag(p.t1), flag(p.t2), sub);
+    row.classList.toggle('on', selected.has(p.map));
+    row.title = 'clique para abrir/fechar o card do mapa';
+    row.onclick = () => { onToggle(p.map); row.classList.toggle('on', selected.has(p.map)); };
+    box.appendChild(row);
+  }
+  return box;
+}
+
 function csRenderMatch(root, d) {
   root.innerHTML = '';
   root.appendChild(csOddsHeader(d));
-  if (d.stale) root.appendChild(el('div', { class: 'dl-gp-warn' }, `⚠ coletado em ${csWhen(d.collectedAt)} — mais de 7 dias.`));
   if (d.veto && d.veto.length) {
-    root.appendChild(el('div', { class: 'dl-gp-note' }, 'Veto: ' + d.veto.join(' · ')));
+    root.appendChild(labVetoChips('Veto', d.veto.map(t => csVetoStep(t))));
   } else if (d.vetoSim && d.vetoSim.length) {
-    root.appendChild(el('div', { class: 'dl-gp-note' }, 'Simulação de veto (HLTV): '
-      + d.vetoSim.map(s => `${s.step}. ${s.text}${s.pct != null ? ` ${s.pct}%` : ''}`).join(' · ')));
+    root.appendChild(labVetoChips('Veto previsto (HLTV)', d.vetoSim.map(s => csVetoStep(s.text, s.pct)), '→'));
   }
   // Sends the screen's own match id, window and chosen maps; the server rebuilds the data it shows here.
   const aiBtn = el('button', { class: 'dl-ai-btn' }, '🤖 Análise da IA (série e mapas)');
@@ -3183,29 +3355,23 @@ function csRenderMatch(root, d) {
   }
   const selected = csSel && csSel.id === d.match.matchId ? csSel.maps : new Set(d.maps || []);
   csSel = { id: d.match.matchId, maps: selected };
-  const chips = el('div', { class: 'csw-chips' });
   const cards = el('div', { class: 'csw-cards' });
   const drawCards = () => {
     cards.innerHTML = '';
     d.pool.filter(p => selected.has(p.map)).forEach(p => cards.appendChild(csMapCard(d, p)));
   };
-  for (const p of d.pool) {
-    const chip = el('button', { class: 'csw-chip' + (selected.has(p.map) ? ' on' : '') }, p.map);
-    chip.onclick = () => {
-      if (selected.has(p.map)) selected.delete(p.map); else selected.add(p.map);
-      chip.classList.toggle('on', selected.has(p.map));
-      drawCards();
-    };
-    chips.appendChild(chip);
-  }
-  root.appendChild(el('div', { class: 'dl-gp-note' }, 'Mapas jogados (clique para comparar; o veto real já marca):'));
-  root.appendChild(chips);
+  root.appendChild(el('div', { class: 'lab-section' }, 'Pool de mapas · clique num mapa para abrir o card'));
+  root.appendChild(csPoolMirror(d, selected, (map) => {
+    if (selected.has(map)) selected.delete(map); else selected.add(map);
+    drawCards();
+  }));
   root.appendChild(cards);
-  root.appendChild(csPoolTable(d));
-  root.appendChild(el('div', { class: 'dl-gp-note' }, 'HLTV, últimos 3 meses · ⚠ = menos de 5 mapas jogados · display-only, não é sinal de aposta'));
-  root.appendChild(el('div', { class: 'dl-gp-note' }, 'Histórico: séries agrupadas por adversário+evento'
-    + ' (≤1 dia entre mapas) — duas séries seguidas no mesmo evento podem aparecer juntas'
-    + ' · OT = mais de 24 rounds · saldo = rounds a favor − contra, média'));
+  root.appendChild(labMore('tabela completa (pick/ban/CT/TR/pistol)', csPoolTable(d)));
+  root.appendChild(labNotes(['HLTV, últimos 3 meses · ⚠ = menos de 5 mapas jogados',
+    'Barras: quem tem o número maior fica destacado; pick = % das vezes que o time escolhe o mapa.',
+    'Histórico: séries agrupadas por adversário+evento (≤1 dia entre mapas) — duas séries seguidas no mesmo'
+      + ' evento podem aparecer juntas · OT = mais de 24 rounds · saldo = rounds a favor − contra, média',
+    'display-only — não é sinal de aposta.']));
   drawCards();
 }
 
@@ -3238,17 +3404,12 @@ function csRender(root, d, c) {
   root.innerHTML = '';
   const t1 = c.team1 || 'Time 1';
   const t2 = c.team2 || 'Time 2';
-  const pct = (d.probTeam1 * 100).toFixed(1);
-  root.appendChild(el('div', { class: 'dl-gp-row' }, `P(${t1} vence): ${pct}%  ·  ${d.label}`));
   const elo = d.components && d.components.elo;
-  if (elo) {
-    root.appendChild(el('div', { class: 'dl-gp-note' }, `Elo: ${t1} ${elo.ratingTeam1} (${elo.gamesTeam1}g) vs ${t2} ${elo.ratingTeam2} (${elo.gamesTeam2}g)  ·  confiança: ${elo.confidence}`));
-  } else {
-    root.appendChild(el('div', { class: 'dl-gp-warn' }, '⚠ time(s) com pouco/nenhum histórico cs2 — sinal fraco'));
-  }
-  let fairLine = `Odd justa: ${t1} ${d.fairOdds.team1} · ${t2} ${d.fairOdds.team2}`;
-  if (d.edge != null) fairLine += `  ·  edge: ${(d.edge * 100).toFixed(1)}%`;
-  root.appendChild(el('div', { class: 'dl-gp-row' }, fairLine));
+  root.appendChild(labResultHead(t1, t2, d.probTeam1, [d.fairOdds.team1, d.fairOdds.team2], [d.label,
+    d.edge != null ? `edge ${(d.edge * 100).toFixed(1)}%` : '',
+    elo ? `Elo ${elo.ratingTeam1} (${elo.gamesTeam1}g) vs ${elo.ratingTeam2} (${elo.gamesTeam2}g) · confiança ${elo.confidence}`
+      : ''].filter(Boolean).join('  ·  ')));
+  if (!elo) root.appendChild(el('div', { class: 'dl-gp-warn' }, '⚠ time(s) com pouco/nenhum histórico cs2 — sinal fraco'));
   const aiOut = el('div', { class: 'dl-ai-out' });
   const aiBtn = el('button', { class: 'dl-ai-btn' }, '🤖 IA explica');
   aiBtn.addEventListener('click', () => csExplain(aiBtn, aiOut, c));
@@ -3409,7 +3570,9 @@ async function dotaAnalyzeDraft() {
 
 function dotaRenderDraft(root, d, c) {
   root.innerHTML = '';
-  if (d.draftStrength) root.appendChild(el('div', { class: 'dl-gp-row' }, `Força de draft (WR meta): azul ${(d.draftStrength.blueWR * 100).toFixed(1)}% vs vermelho ${(d.draftStrength.redWR * 100).toFixed(1)}%`));
+  const ds = d.draftStrength;
+  if (ds) root.appendChild(labMirror('Força de draft (WR meta)', ds.blueWR * 100, ds.redWR * 100,
+    `${(ds.blueWR * 100).toFixed(1)}%`, `${(ds.redWR * 100).toFixed(1)}%`, `${c.team1 || 'azul'} × ${c.team2 || 'vermelho'}`));
   const me = d.matchupEdge || { pairs: [], sampled: 0, blueAdvantagePp: 0 };
   root.appendChild(el('div', { class: 'dl-gp-row' }, `Vantagem de matchup (azul): ${me.blueAdvantagePp >= 0 ? '+' : ''}${me.blueAdvantagePp}pp · ${me.sampled} confrontos com dado`));
   for (const p of (me.pairs || []).slice(0, 5)) root.appendChild(el('div', { class: 'dl-gp-note' }, `${p.blueName} vs ${p.redName}: ${p.advPp >= 0 ? '+' : ''}${p.advPp}pp (n=${p.games})`));

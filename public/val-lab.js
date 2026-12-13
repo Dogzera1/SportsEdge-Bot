@@ -2,7 +2,7 @@
 
 /**
  * val-lab.js — Valorant Lab screen on /edge (display-only reading of /api/val-*: VLR on demand + Pinnacle + Elo).
- * Uses the page globals el, csWhen, csPct, csDay, aiErrMsg (via csExplain), oddsFairLines and csExplain.
+ * Uses the page globals el, csWhen, csPct, csDay, csExplain (→ aiErrMsg) and the lab* visual helpers.
  * VLR strings (team/player names) only ever reach the DOM as text nodes through el().
  */
 
@@ -64,16 +64,24 @@ async function valLoadWeek() {
   }
 }
 
+function valWeekOdds(m) {
+  if (!m.odds) return [el('div', { class: 'lab-wi-odds' }, 'sem odd pré-jogo (já começou)')];
+  const f = m.odds.fair;
+  return [
+    el('div', { class: 'lab-wi-odds' }, el('span', {}, `${m.odds.t1}${f ? ' · ' + labPct0(f.p1) : ''}`),
+      el('span', {}, `${f ? labPct0(f.p2) + ' · ' : ''}${m.odds.t2}`)),
+    f ? labProbBar(f.p1, null, '', true) : null,
+  ];
+}
+
 function valWeekItem(m) {
-  const fair = m.odds && m.odds.fair ? ` · justo ${valP(m.odds.fair.p1)}/${valP(m.odds.fair.p2)}` : '';
-  const price = m.odds ? `Pinnacle ${m.odds.t1}/${m.odds.t2}${fair}` : 'sem odd pré-jogo (já começou)';
   const item = el('div', { class: 'csw-item', 'data-id': m.matchId },
-    el('span', { class: 'csw-when' }, m.live ? '🔴 AO VIVO' : csWhen(m.startAt)),
-    el('b', {}, m.team1), ' vs ', el('b', {}, m.team2),
-    el('span', { class: 'dl-gp-note' }, `${m.bestOf ? 'Bo' + m.bestOf : ''}${m.hasVeto ? ' · veto ✓' : ''}`),
-    el('span', { class: 'dl-gp-note' }, price),
-    el('span', { class: 'csw-event' },
-      `${m.event || ''} · ${m.ageMin == null ? 'não carregado' : 'dados há ' + valAgeMin(m.ageMin)}`));
+    el('div', { class: 'lab-wi-top' },
+      m.live ? el('span', { class: 'lab-live' }, '● AO VIVO') : el('span', { class: 'csw-when' }, csWhen(m.startAt)),
+      m.bestOf ? labPill('Bo' + m.bestOf) : null, m.hasVeto ? labPill('veto ✓', 'good') : null),
+    labTeamsLine(m.team1, m.team2), ...valWeekOdds(m),
+    el('div', { class: 'csw-event', title: m.ageMin == null ? 'não carregado' : 'dados há ' + valAgeMin(m.ageMin) },
+      m.event || ''));
   item.onclick = () => valOpenMatch(m.matchId);
   return item;
 }
@@ -189,65 +197,72 @@ async function valRefreshVeto(btn) {
 
 // ── match: render (sections in the spec's order) ──
 function valRenderMatch(root, d, status) {
-  root.replaceChildren(valHeader(d, status), valPoolSection(d), valVetoSection(d), valMapsSection(d),
-    valEconomySection(d), valPlayersSection(d), valFormSection(d),
-    el('div', { class: 'dl-gp-note' }, 'VLR.gg · ⚠ = menos de 5 mapas/partidas · display-only, não é sinal de aposta'));
+  root.replaceChildren(valHeader(d, status), valVetoSection(d), valPoolSection(d), valMapsSection(d),
+    valFormSection(d), valEconomySection(d), valPlayersSection(d), valNotes(d));
 }
 
 function valHeader(d, status) {
   const m = d.match;
   const t1 = valName(d, 1);
   const t2 = valName(d, 2);
-  const head = el('div', { class: 'csw-head' });
-  head.appendChild(el('div', {}, el('b', {}, `${t1} vs ${t2}`),
-    `  ·  ${m.event || ''}${m.stage ? ' — ' + m.stage : ''}  ·  ${m.startAt ? csWhen(m.startAt) : 'horário ?'}`,
-    `  ·  Bo${m.bestOf}${m.patch ? '  ·  patch ' + m.patch : ''}`,
-    m.status !== 'upcoming' ? `  ·  ${m.status}${m.score ? ' ' + m.score : ''}` : '',
-    '  ', el('a', { href: m.url, target: '_blank', rel: 'noopener' }, 'VLR ↗')));
-  const pin = oddsFairLines(d.odds, t1, t2);
-  if (pin.length) head.append(...pin);
-  else head.appendChild(el('div', { class: 'dl-gp-note' }, 'Pinnacle: sem linha agora.'));
-  head.appendChild(valEloLine(d, t1));
-  head.append(...valSeriesMarkets(d, t1, t2));
+  const e = d.elo;
   const f = d.freshness;
-  head.appendChild(el('div', { class: 'dl-gp-note' },
-    `dados VLR: partida há ${valAge(f.matchAt)} · stats ${t1} há ${valAge(f.t1StatsAt)}`
-    + ` · stats ${t2} há ${valAge(f.t2StatsAt)}`));
-  if (f.stale) {
-    head.appendChild(el('div', { class: 'dl-gp-warn' }, '⚠ dados com mais de 7 dias — podem estar desatualizados.'));
+  const pills = [
+    m.status === 'live' ? el('span', { class: 'lab-live' }, '● AO VIVO') : labPill(m.startAt ? csWhen(m.startAt) : 'horário ?'),
+    m.event ? labPill(`${m.event}${m.stage ? ' — ' + m.stage : ''}`) : null, labPill(`Bo${m.bestOf}`),
+    m.patch ? labPill('patch ' + m.patch) : null,
+    m.status !== 'upcoming' && m.status !== 'live' ? labPill(`${m.status}${m.score ? ' ' + m.score : ''}`) : null,
+    labPinPill(d.odds), f.stale ? labPill('dados VLR >7 dias', 'warn') : null,
+    labPill(el('a', { href: m.url, target: '_blank', rel: 'noopener' }, 'VLR ↗')),
+  ];
+  // R22: (a) is the series Elo with its own weight as confidence; without Elo the map numbers are hidden, not 50%.
+  const eloLabel = e.available ? `Elo ${t1} ${labPct0(e.pTeam1)} (peso ${Math.round(e.eloWeight * 100)}%)` : '';
+  const board = labScoreboard(t1, t2, d.odds, e.available ? e.pTeam1 : null, eloLabel, pills);
+  if (!e.available) {
+    board.appendChild(el('div', { class: 'lab-board-legend' },
+      el('span', { class: 'lab-bad' }, 'Elo indisponível (poucos jogos) — chance por mapa e linhas ocultas.')));
   }
+  const s = d.markets && d.markets.series;
+  if (s && (s.handicaps.length || s.totals.length)) board.appendChild(labMore('mercados da série (Pinnacle)',
+    valLinesTable(s.handicaps.slice(0, 3), s.totals.slice(0, 3), t1, t2, 'mapas')));
+  const head = el('div', {}, board);
   if (status) head.appendChild(el('div', { class: 'dl-gp-warn' }, status));
   head.append(...valRosterAlerts(d));
   head.appendChild(valActions(d));
   return head;
 }
 
-// R22: (a) is the series Elo with its own weight as confidence; without Elo the map numbers are hidden, not 50%.
-function valEloLine(d, t1) {
-  const e = d.elo;
-  if (!e.available) {
-    return el('div', { class: 'dl-gp-warn' }, 'Elo indisponível (poucos jogos) — chance por mapa e linhas ocultas.');
-  }
-  return el('div', {}, `Elo da série: ${t1} ${valP(e.pTeam1)}`, el('span', { class: 'dl-gp-note' },
-    `  (peso Elo ${Math.round(e.eloWeight * 100)}% · ${e.games1} / ${e.games2} jogos no Elo; o resto é 50%)`));
-}
-
-const valHandicapText = (h, t1, t2) => `${t1} ${valSigned(h.line)} @${h.oddsT1} / ${t2} ${valSigned(-h.line)}`
-  + ` @${h.oddsT2} · justo ${t1} ${valP(h.fairT1)}`;
-const valTotalText = (t) => `${t.line}: over @${t.over} / under @${t.under} · justo over ${valP(t.fairOver)}`;
 // R24: lib/val-odds puts the main line first (main:true); any other line shown is an alternate, never "the" line.
 const valAlt = (l) => (l.main ? '' : ' (alt)');
 const valAltClass = (l) => (l.main ? '' : 'val-old');
 
-function valSeriesMarkets(d, t1, t2) {
-  const s = d.markets && d.markets.series;
-  if (!s) return [];
-  return [
-    ...s.handicaps.slice(0, 3).map(h => el('div', { class: 'dl-gp-note' }, `Handicap de mapas${valAlt(h)}: `
-      + valHandicapText(h, t1, t2))),
-    ...s.totals.slice(0, 3).map(t => el('div', { class: 'dl-gp-note' },
-      `Total de mapas${valAlt(t)} ` + valTotalText(t))),
-  ];
+function valLinesTable(handicaps, totals, t1, t2, unit) {
+  const table = el('table', { class: 'lab-mini' },
+    el('tr', {}, el('th', {}, ''), el('th', {}, 'linha'), el('th', {}, 'odds'), el('th', {}, 'justo')));
+  handicaps.forEach(h => table.appendChild(el('tr', { class: valAltClass(h) },
+    el('td', {}, `handicap ${unit}${valAlt(h)}`),
+    el('td', {}, `${t1} ${valSigned(h.line)} / ${t2} ${valSigned(-h.line)}`),
+    el('td', {}, `${h.oddsT1} / ${h.oddsT2}`), el('td', {}, `${t1} ${valP(h.fairT1)}`))));
+  totals.forEach(t => table.appendChild(el('tr', { class: valAltClass(t) },
+    el('td', {}, `total ${unit}${valAlt(t)}`), el('td', {}, String(t.line)),
+    el('td', {}, `over ${t.over} / under ${t.under}`), el('td', {}, `over ${valP(t.fairOver)}`))));
+  return table;
+}
+
+function valNotes(d) {
+  const f = d.freshness;
+  const e = d.elo;
+  const p = d.pool;
+  return labNotes([
+    `dados VLR: partida há ${valAge(f.matchAt)} · stats ${valName(d, 1)} há ${valAge(f.t1StatsAt)}`
+      + ` · stats ${valName(d, 2)} há ${valAge(f.t2StatsAt)}`,
+    e.available ? `Elo da série: peso ${Math.round(e.eloWeight * 100)}% · ${e.games1} / ${e.games2} jogos no Elo;`
+      + ' o resto é 50%' : '',
+    p ? `Pool ${csDay(p.window.from)} → ${csDay(p.window.to)}${p.currentPatch ? ' · patch atual ' + p.currentPatch : ''}`
+      + ` · pick/ban/pistol/economia/jogadores: ${d.meta.depth.label} · histórico = todo o histórico VLR` : '',
+    'VLR.gg · ⚠ = menos de 5 mapas/partidas/vetos · cinza = linha alternativa ou patch antigo',
+    'display-only — não é sinal de aposta.',
+  ]);
 }
 
 function valRosterAlerts(d) {
@@ -263,7 +278,7 @@ function valRosterAlerts(d) {
 function valActions(d) {
   const wrap = el('div', { class: 'dl-gp-ai' });
   if (d.match.status !== 'finished') {
-    const b = el('button', { class: 'dl-ai-btn', style: 'margin-right:6px' }, '🔄 Atualizar veto');
+    const b = el('button', { class: 'dl-ai-btn lab-mr' }, '🔄 Atualizar veto');
     b.onclick = () => valRefreshVeto(b);
     wrap.appendChild(b);
   }
@@ -291,7 +306,7 @@ function valVetoPct(v, r) {
 }
 
 function valDaysChips(d) {
-  const chips = el('div', { class: 'csw-chips' }, el('span', { class: 'dl-gp-note' }, 'Janela: '));
+  const chips = el('div', { class: 'csw-chips tight' });
   VAL_DAYS.forEach(([days, label]) => {
     const b = el('button', { class: 'csw-chip' + (valState.days === days ? ' on' : '') }, label);
     b.onclick = () => valOpenMatch(d.match.matchId, days);
@@ -313,42 +328,52 @@ function valPoolTable(d) {
         el('td', { class: `t${n}` }, valName(d, n) + valSmall(r.n)),
         ...VAL_POOL_COLS.map(([, f]) => el('td', {}, f(r))),
         el('td', {}, hist.played ? `${hist.played}J ${valP(hist.wr)}` : '—'),
-        el('td', { class: old ? 'csw-bad' : '' }, old)));
+        el('td', { class: old ? 'lab-bad' : '' }, old)));
     });
   }
   return table;
 }
 
+// The mirrored WR rows read first; the 13-column table stays one click away.
+function valPoolMirror(d) {
+  const box = labPoolBox(valName(d, 1), valName(d, 2));
+  for (const row of d.pool.rows) {
+    const txt = (r) => (r && r.n ? `${valP(r.wr)} ${r.n}J${valSmall(r.n).trim()}` : '—');
+    const pct = (r) => (r && r.n && r.wr != null ? r.wr * 100 : null);
+    const pick = (r) => (r && r.pickPct ? `${Math.round(r.pickPct)}%` : '');
+    const sub = pick(row.t1) || pick(row.t2) ? `pick ${pick(row.t1) || '—'}/${pick(row.t2) || '—'}` : '';
+    box.appendChild(labMirror(row.map, pct(row.t1), pct(row.t2), txt(row.t1), txt(row.t2), sub));
+  }
+  return box;
+}
+
 function valPoolSection(d) {
   const p = d.pool;
   if (!p) return el('div', { class: 'dl-gp-warn' }, 'Pool de mapas: time ainda indefinido (TBD).');
-  const wrap = el('div', {}, valDaysChips(d), el('div', { class: 'dl-gp-note' },
-    `Pool de mapas ${csDay(p.window.from)} → ${csDay(p.window.to)}`
-    + `${p.currentPatch ? ' · patch atual ' + p.currentPatch : ''}`
-    + ` · pick/ban/pistol: ${d.meta.depth.label} · histórico = todo o histórico VLR`));
+  const head = el('div', { class: 'lab-row' }, el('span', { class: 'lab-section' }, 'Pool de mapas'),
+    valDaysChips(d));
+  const wrap = el('div', {}, head);
   if (!p.rows.length) wrap.appendChild(el('div', { class: 'dl-gp-warn' }, 'Sem mapas no cache ainda.'));
-  else wrap.appendChild(valPoolTable(d));
+  else wrap.append(valPoolMirror(d), labMore('tabela completa (lados, 1º lado, pick/ban, pistol, patch)', valPoolTable(d)));
   return wrap;
 }
 
 // ── veto ──
 // R16: "remains" has no acting team → "sobra"; a team without veto history shows "sem histórico", never 0%.
 function valVetoStep(d, s, predicted) {
-  if (s.action === 'remains') return `${s.map} sobra`;
-  let txt = `${s.team ? valName(d, s.team) : '?'} ${s.action} ${s.map}`;
-  if (predicted) txt += s.noHistory || s.pct == null ? ' (sem histórico)' : ` (${s.pct}%)`;
-  if (s.permanent) txt += ' [permanente]';
-  return txt;
+  const kind = s.action === 'remains' ? 'remains' : s.action === 'pick' ? 'pick' : 'ban';
+  if (s.action === 'remains') return { kind, text: `${s.map} sobra` };
+  let pct = '';
+  if (predicted) pct = s.noHistory || s.pct == null ? 'sem histórico' : `${s.pct}%`;
+  if (s.permanent) pct += (pct ? ' ' : '') + 'permanente';
+  return { kind, text: `${s.team ? valName(d, s.team) : '?'} ${s.action} ${s.map}`, pct };
 }
 
 function valVetoSection(d) {
-  if (d.veto.real.length) {
-    return el('div', { class: 'dl-gp-note' }, 'Veto: ' + d.veto.real.map(s => valVetoStep(d, s, false)).join(' · '));
-  }
+  if (d.veto.real.length) return labVetoChips('Veto', d.veto.real.map(s => valVetoStep(d, s, false)));
   const pred = d.veto.predicted || [];
   if (!pred.length) return el('div', { class: 'dl-gp-note' }, 'Previsão de veto: sem vetos no cache destes times.');
-  return el('div', { class: 'dl-gp-note' },
-    `Previsão de veto (${d.meta.depth.label}): ` + pred.map(s => valVetoStep(d, s, true)).join(' → '));
+  return labVetoChips(`Veto previsto (${d.meta.depth.label})`, pred.map(s => valVetoStep(d, s, true)), '→');
 }
 
 // ── map cards ──
@@ -368,99 +393,100 @@ function valMapChips(d) {
 
 function valSideLines(d, m) {
   const t1 = valName(d, 1);
-  const t2 = valName(d, 2);
-  if (m.t1StartSide) return [el('div', {}, `${t1} começou no ${m.t1StartSide === 'atk' ? 'ATK' : 'DEF'}`)];
-  return (m.sideScenarios || []).map(x => el('div', { class: 'dl-gp-note' }, x.t1Start === 'atk'
-    ? `se ${t1} começa ATK: ${t1} ATK ${csPct(x.t1AtkPct)} vs ${t2} DEF ${csPct(x.t2DefPct)}`
-    : `se ${t1} começa DEF: ${t1} DEF ${csPct(x.t1DefPct)} vs ${t2} ATK ${csPct(x.t2AtkPct)}`));
+  if (m.t1StartSide) return [el('div', { class: 'dl-gp-note' }, `${t1} começou no ${m.t1StartSide === 'atk' ? 'ATK' : 'DEF'}`)];
+  return (m.sideScenarios || []).map(x => (x.t1Start === 'atk'
+    ? labMirror(`se ${t1} abre ATK`, x.t1AtkPct, x.t2DefPct, `ATK ${csPct(x.t1AtkPct)}`, `DEF ${csPct(x.t2DefPct)}`)
+    : labMirror(`se ${t1} abre DEF`, x.t1DefPct, x.t2AtkPct, `DEF ${csPct(x.t1DefPct)}`, `ATK ${csPct(x.t2AtkPct)}`)));
 }
 
-function valLineNodes(t1, l) {
-  return [el('div', {}, `P(${t1}) ${valP(l.pMap)}`), el('div', { class: 'dl-gp-note' },
-    `saldo rounds ${t1} ${valSigned(l.handicap.mu)} (σ ${valNum(l.handicap.sigma, 1)})`
-    + ` · total ${valNum(l.total.mu, 1)}`)];
-}
+const valLineText = (t1, l) => `saldo ${t1} ${valSigned(l.handicap.mu)} (σ ${valNum(l.handicap.sigma, 1)})`
+  + ` · total ${valNum(l.total.mu, 1)}`;
 
 // (b) is never shown alone: it always sits next to (a) with its experimental badge.
 function valAbLines(d, m) {
   const t1 = valName(d, 1);
   if (!m.lines) return el('div', { class: 'dl-gp-note' }, 'Elo indisponível (poucos jogos) — sem chance nem linha.');
-  return el('div', { class: 'val-ab' },
-    el('div', {}, el('b', {}, '(a) Elo da série'), el('span', { class: 'val-badge' }, 'igual em todos os mapas'),
-      ...valLineNodes(t1, m.lines.a)),
-    el('div', {}, el('b', {}, '(b) Elo ajustado pelo mapa'), el('span', { class: 'val-badge' }, VAL_EXPERIMENTAL),
-      ...valLineNodes(t1, m.lines.b),
-      el('div', { class: 'dl-gp-note' }, `peso do mapa ${Math.round(m.lines.b.weight * 100)}%`)));
+  const { a, b } = m.lines;
+  return el('div', {},
+    el('div', { class: 'lab-board-legend' }, el('span', {}, el('b', { class: 'lab-t1' }, `${t1} ${valP(a.pMap)}`),
+      ' Elo da série'), el('span', {}, `▮ ${valP(b.pMap)} ajustado pelo mapa`,
+      el('span', { class: 'val-badge' }, VAL_EXPERIMENTAL))),
+    labProbBar(a.pMap, b.pMap, `(b) ajustado pelo mapa ${valP(b.pMap)} — ${VAL_EXPERIMENTAL}`, true),
+    labMore('linhas de rounds (modelo × Pinnacle)',
+      el('div', { class: 'dl-gp-note' }, `(a) Elo da série — igual em todos os mapas: ${valLineText(t1, a)}`),
+      el('div', { class: 'dl-gp-note' }, `(b) ajustado pelo mapa (peso ${Math.round(b.weight * 100)}%, `
+        + `${VAL_EXPERIMENTAL}): ${valLineText(t1, b)}`),
+      m.pinnacle ? valLinesTable(m.pinnacle.handicaps.slice(0, 2), m.pinnacle.totals.slice(0, 2), t1, valName(d, 2),
+        'rounds') : el('div', { class: 'dl-gp-note' }, 'Pinnacle do mapa: sem linha')));
 }
 
-function valPinMapLines(m, t1, t2) {
-  const pm = m.pinnacle;
-  if (!pm) return [el('div', { class: 'dl-gp-note' }, 'Pinnacle do mapa: sem linha')];
-  return [
-    ...pm.handicaps.slice(0, 2).map(h => el('div', { class: valAltClass(h) },
-      `Pinnacle handicap rounds${valAlt(h)}: ` + valHandicapText(h, t1, t2))),
-    ...pm.totals.slice(0, 2).map(t => el('div', { class: valAltClass(t) },
-      `Pinnacle total rounds${valAlt(t)} ` + valTotalText(t))),
-  ];
-}
+const VAL_MAP_ROWS = [['Vitória', r => (r.wr == null ? null : r.wr * 100), r => valP(r.wr)],
+  ['ATK', r => r.atkPct], ['DEF', r => r.defPct], ['Pistol', r => r.pistolPct]];
 
-function valTeamMapLine(d, map, n) {
+function valTeamMapRows(d, map) {
   const row = d.pool && d.pool.rows.find(r => r.map === map);
-  const r = row && row[`t${n}`];
-  const name = valName(d, n);
-  if (!r || !r.n) return el('div', {}, `${name}: sem mapas na janela`);
-  return el('div', {}, `${name}${valSmall(r.n)}: ${r.n}J ${r.wins}-${r.n - r.wins} · WR ${valP(r.wr)}`
-    + ` · ATK ${csPct(r.atkPct)} · DEF ${csPct(r.defPct)} · pistol ${csPct(r.pistolPct)}`);
+  const r1 = row && row.t1 && row.t1.n ? row.t1 : null;
+  const r2 = row && row.t2 && row.t2.n ? row.t2 : null;
+  if (!r1 && !r2) return [el('div', { class: 'dl-gp-note' }, 'sem mapas na janela para os dois times')];
+  return [labCardTeams(`${valName(d, 1)} · ${r1 ? `${r1.n}J ${r1.wins}-${r1.n - r1.wins}${valSmall(r1.n)}` : '0J'}`,
+    `${r2 ? `${r2.n}J ${r2.wins}-${r2.n - r2.wins}${valSmall(r2.n)}` : '0J'} · ${valName(d, 2)}`),
+  ...VAL_MAP_ROWS.map(([label, f, txt]) => labMirror(label, r1 ? f(r1) : null, r2 ? f(r2) : null,
+    r1 && txt ? txt(r1) : undefined, r2 && txt ? txt(r2) : undefined))];
 }
 
 function valAgentLines(d, map, n) {
   const v = d.agents[`t${n}`] && d.agents[`t${n}`][map];
   if (!v) return [];
   return [
-    el('div', { class: 'dl-gp-note' }, `${valName(d, n)} comp: ${v.topComp.agents.join(', ')} (${v.topComp.times}x)`),
-    ...v.changes.map(c => el('div', { class: 'csw-bad' },
-      `  ↻ ${c.in}${c.out ? ' no lugar de ' + c.out : ''} (${c.inLast3}/3 últimas)`)),
-  ];
+    el('div', { class: 'lab-agents' }, el('span', { class: `lab-t${n}` }, valName(d, n)),
+      ...v.topComp.agents.map(a => labPill(a)), el('span', { class: 'dl-gp-note' }, `${v.topComp.times}x`)),
+    v.changes.length ? labMore(`↻ ${v.changes.length} mudança(s) de comp recente(s)`, ...v.changes.map(c =>
+      el('div', { class: 'lab-bad' }, `${c.in}${c.out ? ' no lugar de ' + c.out : ''} (${c.inLast3}/3 últimas)`)))
+      : null,
+  ].filter(Boolean);
 }
 
 // convPct is 0-1 (R19); every other *Pct is already 0-100.
-const valEconText = (e) => `pistol ${e.pistolW}/${e.pistolP} (${csPct(e.pistolPct)}) · conv. ${valP(e.convPct)}`
-  + ` · eco ${csPct(e.ecoPct)} · half ${csPct(e.halfPct)} · full ${csPct(e.fullPct)}${e.small ? ' ⚠' : ''}`;
+const VAL_ECON_ROWS = [['Pistol', e => e.pistolPct, e => `${csPct(e.pistolPct)} ${e.pistolW}/${e.pistolP}`],
+  ['Conversão', e => (e.convPct == null ? null : e.convPct * 100), e => valP(e.convPct)],
+  ['Eco', e => e.ecoPct], ['Half', e => e.halfPct], ['Full', e => e.fullPct]];
+
+function valEconMirrors(e1, e2) {
+  return VAL_ECON_ROWS.map(([label, f, txt]) => labMirror(label + (e1 && e1.small || e2 && e2.small ? ' ⚠' : ''),
+    e1 ? f(e1) : null, e2 ? f(e2) : null, e1 && txt ? txt(e1) : undefined, e2 && txt ? txt(e2) : undefined));
+}
 
 function valMapCard(d, m) {
-  const t1 = valName(d, 1);
-  const t2 = valName(d, 2);
-  const card = el('div', { class: 'csw-card' }, el('h4', {}, `${m.pos}. ${m.map}`));
+  const title = el('h4', {}, `${m.pos}. ${m.map} `);
+  title.appendChild(m.pickedBy ? labPill(`pick ${valName(d, m.pickedBy)}`) : labPill('decisivo'));
+  const card = el('div', { class: 'csw-card' }, title);
   card.appendChild(el('div', { class: 'dl-gp-note' }, m.pickedBy
-    ? `pick de ${valName(d, m.pickedBy)} · ${valName(d, m.sideChooser)} escolhe o lado`
-    : 'decisivo / sem pick — quem escolhe o lado não informado'));
-  card.append(...valSideLines(d, m), valAbLines(d, m), ...valPinMapLines(m, t1, t2),
-    valTeamMapLine(d, m.map, 1), valTeamMapLine(d, m.map, 2), ...valAgentLines(d, m.map, 1),
-    ...valAgentLines(d, m.map, 2));
-  [1, 2].forEach(n => {
-    const e = d.economy[`t${n}`] && d.economy[`t${n}`].byMap[m.map];
-    if (e) card.appendChild(el('div', { class: 'dl-gp-note' }, `${valName(d, n)} economia: ${valEconText(e)}`));
-  });
+    ? `${valName(d, m.sideChooser)} escolhe o lado` : 'sem pick — quem escolhe o lado não informado'));
+  card.append(valAbLines(d, m), ...valTeamMapRows(d, m.map), ...valSideLines(d, m),
+    ...valAgentLines(d, m.map, 1), ...valAgentLines(d, m.map, 2));
+  const e1 = d.economy.t1 && d.economy.t1.byMap[m.map];
+  const e2 = d.economy.t2 && d.economy.t2.byMap[m.map];
+  if (e1 || e2) card.appendChild(labMore('economia neste mapa', ...valEconMirrors(e1, e2)));
   return card;
 }
 
 function valMapsSection(d) {
   const wrap = el('div', {});
   const fixed = d.veto.real.length > 0 || d.maps.some(m => !valState.maps.includes(m.map));
+  wrap.appendChild(el('div', { class: 'lab-section' }, fixed ? 'Mapas da série (veto real / jogados)'
+    : `Mapas · escolha até ${d.match.bestOf} (sem veto real ainda)`));
   if (!fixed && d.pool && d.pool.rows.length) wrap.appendChild(valMapChips(d));
-  wrap.appendChild(el('div', { class: 'dl-gp-note' }, fixed ? 'Mapas (veto real / jogados):'
-    : `Mapas: clique para escolher até ${d.match.bestOf} (sem veto real ainda)`));
   wrap.appendChild(el('div', { class: 'csw-cards' }, ...d.maps.map(m => valMapCard(d, m))));
   return wrap;
 }
 
 // ── economy, players, form / H2H / map history ──
 function valEconomySection(d) {
-  const card = el('div', { class: 'csw-card' }, el('h4', {}, `Economia (${d.meta.depth.label})`));
-  [1, 2].forEach(n => {
-    const e = d.economy[`t${n}`];
-    card.appendChild(el('div', {}, `${valName(d, n)}: ` + (e && e.all.n ? valEconText(e.all) : 'sem dados')));
-  });
+  const e1 = d.economy.t1 && d.economy.t1.all.n ? d.economy.t1.all : null;
+  const e2 = d.economy.t2 && d.economy.t2.all.n ? d.economy.t2.all : null;
+  const card = el('div', { class: 'csw-card' }, el('h4', {}, `Economia (${d.meta.depth.label})`),
+    labCardTeams(valName(d, 1) + (e1 ? '' : ' · sem dados'), (e2 ? '' : 'sem dados · ') + valName(d, 2)),
+    ...valEconMirrors(e1, e2));
   return el('div', { class: 'csw-cards' }, card);
 }
 
@@ -474,44 +500,47 @@ function valPlayersSection(d) {
   const table = el('table', { class: 'csw-table' });
   table.appendChild(el('tr', {}, el('th', { class: 'map' }, 'Time'), el('th', { class: 'map' }, 'Jogador'),
     ...VAL_PLAYER_COLS.map(([h]) => el('th', {}, h)), el('th', { class: 'map' }, 'agentes')));
+  // rating is the one number worth scanning: green from 1.10, red under 0.90
+  const ratingCls = (r) => (r == null ? '' : r >= 1.1 ? 'lab-good' : r < 0.9 ? 'lab-bad' : '');
   [1, 2].forEach(n => (d.players[`t${n}`] ? d.players[`t${n}`].players : []).forEach(p => {
     table.appendChild(el('tr', {}, el('td', { class: `t${n}` }, valName(d, n)),
-      el('td', { class: 'map' }, p.name + valSmall(p.n)), ...VAL_PLAYER_COLS.map(([, f]) => el('td', {}, f(p))),
+      el('td', { class: 'map' }, p.name + valSmall(p.n)), ...VAL_PLAYER_COLS.map(([h, f]) => el('td', {
+        class: h === 'Rating' ? ratingCls(p.rating) : '' }, f(p))),
       el('td', { class: 'map' }, p.agents.slice(0, 3).map(a => `${a.agent} ${a.n}`).join(', '))));
   }));
-  return el('div', { style: 'margin-top: var(--pad-3)' },
-    el('div', { class: 'dl-gp-note' }, `Jogadores (médias nas ${d.meta.depth.label}):`), table);
+  return labMore(`Jogadores (médias nas ${d.meta.depth.label})`, table);
 }
 
 function valFormCard(d, n) {
   const f = d.form[`t${n}`];
-  const card = el('div', { class: 'csw-card' }, el('h4', {}, `Forma · ${valName(d, n)}`));
+  const card = el('div', { class: 'csw-card' }, el('h4', { class: `lab-t${n}` }, valName(d, n)));
   if (!f || !f.series.length) {
     card.appendChild(el('div', { class: 'dl-gp-note' }, 'sem séries no cache'));
     return card;
   }
-  card.appendChild(el('div', {}, el('b', {}, `${f.wl.w}-${f.wl.l}`),
-    `  ·  margem média ${valSigned(f.avgMargin)} rounds/mapa`,
-    el('span', { class: 'dl-gp-note' }, `  (últimas ${f.series.length} séries)`)));
-  f.series.forEach(s => card.appendChild(el('div', {}, `${csDay(s.date)} `,
-    el('span', { class: s.won ? 'csw-good' : 'csw-bad' }, s.won ? 'W' : 'L'),
-    ` ${s.score || ''} ${s.opp || '?'} · `, el('span', { class: 'dl-gp-note' }, s.event || ''))));
+  card.appendChild(el('div', {}, el('span', { class: 'lab-big' }, `${f.wl.w}-${f.wl.l}`), '  ',
+    labDots(f.series.map(s => ({ won: s.won, title: `${csDay(s.date)} ${s.score || ''} ${s.opp || '?'}` })))));
+  card.appendChild(el('div', { class: 'dl-gp-note' },
+    `margem média ${valSigned(f.avgMargin)} rounds/mapa · últimas ${f.series.length} séries`));
+  card.appendChild(labMore('ver séries', ...f.series.map(s => el('div', {}, `${csDay(s.date)} `,
+    el('span', { class: s.won ? 'lab-good' : 'lab-bad' }, s.won ? 'W' : 'L'),
+    ` ${s.score || ''} ${s.opp || '?'} · `, el('span', { class: 'dl-gp-note' }, s.event || '')))));
   return card;
 }
 
 function valH2hCard(d) {
   const card = el('div', { class: 'csw-card' }, el('h4', {}, 'Confronto direto'));
   if (!d.h2h.length) card.appendChild(el('div', { class: 'dl-gp-note' }, 'sem confronto na página da partida'));
-  d.h2h.forEach(h => card.appendChild(el('div', {}, `${h.date || ''} · vencedor ${h.winner || '?'} ${h.score || ''} · `,
-    el('span', { class: 'dl-gp-note' }, h.event || ''))));
+  d.h2h.forEach(h => card.appendChild(el('div', {}, `${h.date || ''} · `, el('b', {}, h.winner || '?'),
+    ` ${h.score || ''} · `, el('span', { class: 'dl-gp-note' }, h.event || ''))));
   return card;
 }
 
 function valMapHistory(d) {
-  const wrap = el('div', {}, el('div', { class: 'dl-gp-note' },
-    'Histórico por mapa na janela (placar · ATK · DEF · lado inicial; cinza = patch antigo):'));
+  const wrap = el('div', {}, el('div', { class: 'lab-section' }, 'Histórico por mapa'),
+    el('div', { class: 'dl-gp-note' }, 'placar · ATK · DEF · lado inicial; cinza = patch antigo'));
   Object.entries(d.mapHistory || {}).forEach(([map, h]) => {
-    const det = el('details', {}, el('summary', {},
+    const det = el('details', { class: 'lab-more' }, el('summary', {},
       `${map} — ${valName(d, 1)} ${h.t1 ? h.t1.length : 0} · ${valName(d, 2)} ${h.t2 ? h.t2.length : 0} mapas`));
     [[1, h.t1], [2, h.t2]].forEach(([n, rows]) => (rows || []).forEach(g => det.appendChild(
       el('div', { class: g.oldPatch ? 'val-old' : '' }, `${valName(d, n)} ${csDay(g.playedOn)} vs ${g.opp}: ${g.score}`
@@ -523,7 +552,8 @@ function valMapHistory(d) {
 }
 
 function valFormSection(d) {
-  return el('div', {}, el('div', { class: 'csw-cards' }, valFormCard(d, 1), valFormCard(d, 2), valH2hCard(d)),
+  return el('div', {}, el('div', { class: 'lab-section' }, 'Forma recente'),
+    el('div', { class: 'csw-cards flush' }, valFormCard(d, 1), valFormCard(d, 2), valH2hCard(d)),
     valMapHistory(d));
 }
 
