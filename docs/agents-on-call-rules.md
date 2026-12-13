@@ -24,14 +24,17 @@ Todas as condições:
 Exemplos: alias de nome de time/jogador; liquidar tip **shadow** com resultado verificável numa fonte
 que o bot já usa (ESPN, OpenDota, PandaScore, VLR), **sempre pelo caminho do bot**: `POST /settle` com
 `{ matchId, winner, score, mapWinner? }` e `x-admin-key` (ADMIN_KEY do `.env` do REPO), ou gravar o
-resultado em `match_results` e deixar o settle liquidar — nunca escrever `result`/`profit` direto;
-corrigir `is_live` incoerente; arquivar a cópia de uma tip duplicada; config de fonte (slug, alias de
-liga); reiniciar `server.js`/`bot.js`; subir `node start.js` se o launcher caiu (antes confira os 8
-`*_SHADOW=true` no `.env`); bug fora do caminho de dinheiro.
+resultado em `match_results` e deixar o settle liquidar — nunca escrever `result`/`profit` direto.
+**Atenção: `/settle` liquida TODAS as tips daquele `match_id`, reais inclusive.** Antes, confira
+`SELECT COUNT(*) FROM tips WHERE match_id IN (...) AND COALESCE(is_shadow,0)=0` = 0; se houver real, é proposta.
+Também: corrigir `is_live` incoerente; arquivar a cópia de uma tip duplicada; config de fonte (slug, alias
+de liga); bug fora do caminho de dinheiro. Correção de código só chega ao bot via `apply-commit.js` (que
+reinicia server/bot). Launcher caído (`start.js`) → alerta para o usuário subir; o plantão não sobe.
 
 ## Sempre proposta (nunca aplique)
 
-Stake, EV, Kelly, `lib/market-tip-processor.js`, gates e limites (`MAX_KELLY_FRAC`, `KELLY_*`,
+`bot.js` e `server.js` (sempre proposta: misturam emissão, gates e settle), stake, EV, Kelly,
+`lib/market-tip-processor.js`, gates e limites (`MAX_KELLY_FRAC`, `KELLY_*`,
 `MT_MIN_ODD`, `MT_EV_CAP_PCT`, `DAILY_TIP_LIMIT`, permanent disable list), `/record-tip`, liquidação de
 tip real (`is_shadow=0`), lógica de settle que decide dinheiro, `migrations/`, `.env*`, `package.json`,
 crons novos, deletar arquivo, **arquivar tip sem fonte de resultado** (só propor, e só com início há mais
@@ -68,5 +71,6 @@ Você já está na WORKTREE e o PATH já tem o Node 22. Só passam comandos que 
   ou `node -e` longo (comando composto é negado inteiro);
 - para consultar o banco ou gravar o journal, escreva um `.js` em `RUN_DIR` com Write e rode
   `node "<RUN_DIR>/<nome>.js"` (o `better-sqlite3` resolve pelo `node_modules` do REPO);
-- git no REPO: `git -C "<REPO>" ...`; scripts do plantão: `node scripts/agents/<script>.js ...`.
+- git só na WORKTREE (`git status|log|diff|show|add|commit|rev-parse|grep`); nada de `git -C` no REPO;
+- processos: `node scripts/agents/processes.js "<regex>"`; scripts do plantão: `node scripts/agents/<script>.js`.
 Banco para leitura: `new Database(path, { readonly: true })` com `busy_timeout=5000`.

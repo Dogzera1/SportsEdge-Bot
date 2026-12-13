@@ -23,7 +23,19 @@ function Write-Journal([hashtable]$entry) {
 function Send-Summary([string]$runDir, [hashtable]$summary) {
   $file = Join-Path $runDir 'summary.json'
   [IO.File]::WriteAllText($file, ($summary | ConvertTo-Json -Depth 5), $Utf8)
-  & $Node (Join-Path $Worktree 'scripts\agents\notify.js') $file --repo $Repo | Out-Null
+  $sent = & $Node (Join-Path $Worktree 'scripts\agents\notify.js') $file --repo $Repo
+  Write-Journal @{ action = 'notify'; run = $runDir; result = "$sent" }
+}
+
+# Falha do próprio plantão: journal + aviso + exit 1 (nunca passar em silêncio).
+function Stop-Run([string]$why, [string]$runDir) {
+  if (-not $runDir) {
+    $runDir = Join-Path $Agents ('runs\' + (Get-Date -Format 'yyyy-MM-ddTHH-mm-ss') + '-failed')
+    New-Item -ItemType Directory -Force $runDir | Out-Null
+  }
+  Write-Journal @{ action = 'run:failed'; run = $runDir; reason = $why }
+  Send-Summary $runDir @{ fixes = @(); proposals = @(); alerts = @(); failure = $why }
+  exit 1
 }
 
 if (Test-Path (Join-Path $Agents 'DISABLED')) { exit 0 }
@@ -35,7 +47,7 @@ if (-not (Test-Path $Worktree)) {
   git -C $Worktree reset --hard $Ref 2>&1 | Out-Null
   if ($LASTEXITCODE -eq 0) { git -C $Worktree clean -fd 2>&1 | Out-Null }
 }
-if ($LASTEXITCODE -ne 0) { throw "worktree $Worktree não pôde ser preparada a partir de $Ref" }
+if ($LASTEXITCODE -ne 0) { Stop-Run "worktree $Worktree não pôde ser preparada a partir de $Ref" }
 if (-not (Test-Path "$Worktree\node_modules")) {
   cmd /c mklink /J "$Worktree\node_modules" "$Repo\node_modules" | Out-Null
 }
@@ -50,15 +62,11 @@ if (-not (Test-Path $wtDb) -or ((Get-Date) - (Get-Item $wtDb).LastWriteTime).Tot
 $stateCli = Join-Path $Worktree 'scripts\agents\state-cli.js'
 $prev = & $Node $stateCli prev --repo $Repo
 $findingsFile = & $Node (Join-Path $Worktree 'scripts\agents\triage.js') --repo $Repo --prev $prev
-if ($LASTEXITCODE -ne 0 -or -not $findingsFile) {
-  $runDir = Join-Path $Agents ('runs\' + (Get-Date -Format 'yyyy-MM-ddTHH-mm-ss') + '-triage-failed')
-  New-Item -ItemType Directory -Force $runDir | Out-Null
-  Write-Journal @{ action = 'run:triage_failed' }
-  Send-Summary $runDir @{ fixes = @(); proposals = @(); alerts = @(); failure = 'triagem falhou (ver log do plantão)' }
-  exit 1
-}
+if ($LASTEXITCODE -ne 0 -or -not $findingsFile) { Stop-Run 'triagem falhou (ver agents\plantao.log)' }
 $runDir = Split-Path $findingsFile
-$sel = (& $Node $stateCli select --repo $Repo --findings $findingsFile) | ConvertFrom-Json
+$selJson = & $Node $stateCli select --repo $Repo --findings $findingsFile
+if ($LASTEXITCODE -ne 0 -or -not $selJson) { Stop-Run 'state-cli select falhou (state.json corrompido?)' $runDir }
+$sel = $selJson | ConvertFrom-Json
 
 if (@($sel.newKeys).Count -eq 0) { Write-Journal @{ action = 'run:quiet'; run = $runDir }; exit 0 }
 if (-not $sel.canRun) {
@@ -70,6 +78,7 @@ if (-not $sel.canRun) {
 }
 
 & $Node $stateCli begin --repo $Repo --findings $findingsFile
+if ($LASTEXITCODE -ne 0) { Stop-Run 'state-cli begin falhou' $runDir }
 $applyAllowed = if ($sel.applyAllowed) { 'true' } else { 'false' }
 $prompt = @"
 Plantão SportsEdge.
@@ -89,12 +98,12 @@ Write-Journal @{ action = 'run:llm'; run = $runDir; keys = @($sel.newKeys).Count
 $code = $LASTEXITCODE
 $summaryFile = Join-Path $runDir 'summary.json'
 if ($code -eq 0 -and (Test-Path $summaryFile)) {
-  & $Node $stateCli proposals --repo $Repo --summary $summaryFile
-  & $Node (Join-Path $Worktree 'scripts\agents\notify.js') $summaryFile --repo $Repo | Out-Null
-  Write-Journal @{ action = 'run:done'; run = $runDir }
+  & $Node $stateCli finish --repo $Repo --findings $findingsFile --summary $summaryFile
+  if ($LASTEXITCODE -ne 0) { Write-Journal @{ action = 'state:finish_failed'; run = $runDir } }
+  $sent = & $Node (Join-Path $Worktree 'scripts\agents\notify.js') $summaryFile --repo $Repo
+  Write-Journal @{ action = 'run:done'; run = $runDir; notify = "$sent" }
 } else {
   $why = if ($code -eq 124) { 'timeout de 30 min' } elseif ($code -eq 0) { 'plantonista não gerou summary.json' } `
          else { 'erro do Claude CLI: ' + ((Get-Content (Join-Path $runDir 'claude.err') -Raw) -replace '\s+', ' ') }
-  Write-Journal @{ action = 'run:failed'; run = $runDir; reason = $why }
-  Send-Summary $runDir @{ fixes = @(); proposals = @(); alerts = @(); failure = $why }
+  Stop-Run $why $runDir
 }

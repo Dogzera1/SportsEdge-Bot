@@ -11,9 +11,13 @@ const { spawnSync } = require('child_process');
 
 const TIMEOUT_MS = 30 * 60 * 1000;
 const MODEL = 'claude-opus-5-5';
-const ALLOWED = ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Task', 'Bash(node:*)', 'Bash(git:*)', 'Bash(powershell:*)',
-  'Bash(grep:*)', 'Bash(ls:*)', 'Bash(cat:*)', 'Bash(head:*)', 'Bash(tail:*)', 'Bash(sed -n:*)'];
-const DISALLOWED = ['Bash(git push:*)', 'Bash(git remote:*)'];
+// git only in the worktree (cwd) and only read/commit subcommands: no -C into the live repo, no reset/checkout/
+// cherry-pick/push. No powershell: processes via node scripts/agents/processes.js. Code reaches main only via
+// apply-commit.js. node itself is unrestricted, so the rules doc stays the guard for data fixes.
+const ALLOWED = ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Task', 'Bash(node:*)', 'Bash(grep:*)', 'Bash(ls:*)',
+  'Bash(cat:*)', 'Bash(head:*)', 'Bash(tail:*)', 'Bash(sed -n:*)',
+  ...['status', 'log', 'diff', 'show', 'add', 'commit', 'rev-parse', 'grep'].map((c) => `Bash(git ${c}:*)`)];
+const DISALLOWED = ['Bash(git -C:*)', 'Bash(git push:*)', 'Bash(powershell:*)'];
 
 const arg = (k) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : null; };
 const bin = process.env.CLAUDE_BIN

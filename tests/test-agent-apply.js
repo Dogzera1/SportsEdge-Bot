@@ -21,6 +21,39 @@ module.exports = function (t) {
     const d = ap.applyDecision({ ...ok, diffText: '+  const stake = kellyFraction * 2;' });
     t.assert(d.apply === false && /money/.test(d.reason), JSON.stringify(d));
   });
+  t.test('apply: bot.js and server.js are never auto-applied', () => {
+    for (const file of ['bot.js', 'server.js']) {
+      t.assert(ap.applyDecision({ ...ok, commitFiles: [file] }).apply === false, file + ' applied');
+    }
+  });
+  t.test('apply: shadow flags and EV gates count as money lines', () => {
+    for (const l of ['+const minEv = 0.0;', '+const EV_MIN=0', '+  is_shadow: 0,',
+      '+  if (process.env.LOL_SHADOW === "false") isShadow = 0;', '- if (!oddOk) return;']) {
+      t.assert(ap.moneyLines(l).length === 1, 'missed: ' + l);
+    }
+  });
+  t.test('apply: a real tip in the window blocks apply', () => {
+    t.assert(ap.applyDecision({ ...ok, realTip: true }).apply === false, 'applied with a real tip');
+  });
+  t.test('apply: a conflicting cherry-pick is aborted and leaves the repo clean', () => {
+    const os = require('os'); const path = require('path'); const fsx = require('fs');
+    const { execFileSync } = require('child_process');
+    const dir = fsx.mkdtempSync(path.join(os.tmpdir(), 'agent-apply-'));
+    // Inside the pre-commit hook GIT_DIR/GIT_INDEX_FILE point at the real repo: drop them or this test edits it.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+    const git = (...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env });
+    git('init', '-q', '-b', 'main');
+    fsx.writeFileSync(path.join(dir, 'a.txt'), 'base\n'); git('add', '.'); git('commit', '-qm', 'base');
+    git('checkout', '-qb', 'other'); fsx.writeFileSync(path.join(dir, 'a.txt'), 'other\n'); git('commit', '-qam', 'o');
+    const sha = git('rev-parse', 'HEAD').trim();
+    git('checkout', '-q', 'main'); fsx.writeFileSync(path.join(dir, 'a.txt'), 'main\n'); git('commit', '-qam', 'm');
+    const r = ap.cherryPickOrAbort(git, sha);
+    t.assert(r.ok === false, JSON.stringify(r));
+    t.assert(git('status', '--porcelain').trim() === '' && fsx.readFileSync(path.join(dir, 'a.txt'), 'utf8').trim() === 'main',
+      'repo left mid cherry-pick');
+    fsx.rmSync(dir, { recursive: true, force: true });
+  });
   t.test('apply: rehearsal mode never applies', () => {
     t.assert(ap.applyDecision({ ...ok, mode: 'rehearsal' }).apply === false, 'rehearsal applied');
   });

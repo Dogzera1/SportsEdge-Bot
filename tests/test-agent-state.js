@@ -17,11 +17,16 @@ module.exports = function (t) {
     st.markSeen(s, [f('a')], NOW - 25 * H);
     t.assert(st.selectNew(s, [f('a')], NOW).length === 1, 'seen 25h ago stayed hidden');
   });
-  t.test('state: a key with a pending proposal is never new', () => {
+  t.test('state: a key with a proposal younger than 7 days is not new', () => {
     const s = st.emptyState();
     st.markSeen(s, [f('a')], NOW - 100 * H);
-    st.markProposal(s, 'a', 'agents/proposals/x.md');
+    st.markProposal(s, 'a', 'agents/proposals/x.md', NOW - 6 * 24 * H);
     t.assert(st.selectNew(s, [f('a')], NOW).length === 0, 'pending proposal came back');
+  });
+  t.test('state: a proposal older than 7 days lets the key come back', () => {
+    const s = st.emptyState();
+    st.markProposal(s, 'a', 'agents/proposals/x.md', NOW - 8 * 24 * H);
+    t.assert(st.selectNew(s, [f('a')], NOW).length === 1, 'old proposal suppressed the key forever');
   });
   t.test('state: no new findings means no llm run is needed', () => {
     const s = st.emptyState();

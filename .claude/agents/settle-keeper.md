@@ -13,7 +13,8 @@ Para cada achado recebido:
 2. Causa no código (alias faltando, bug de matching): corrija na WORKTREE com teste (veja
    `tests/test-settle-forward-window.js` como padrão), commit `agent(settle): ...`, aplique com
    `apply-commit.js`. Confira o caminho de settle de **todos** os esportes que usam o mesmo código (P5).
-3. Resultado verificável e tip shadow: com APPLY_ALLOWED=true, liquide via `POST /settle` (ou gravando em
+3. Resultado verificável e tip shadow: confira que nenhuma tip REAL tem o mesmo `match_id` (o `/settle`
+   liquida todas); então, com APPLY_ALLOWED=true, liquide via `POST /settle` (ou gravando em
    `match_results`) e confira que `result` mudou; registre a fonte e o placar no journal.
 4. Sem fonte: **proposta** de arquivamento só se o início foi há mais de 7 dias e nenhum caminho de settle
    cobre a liga; senão, só registre no journal como "aguardando fonte".

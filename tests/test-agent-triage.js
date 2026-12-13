@@ -66,6 +66,24 @@ module.exports = async function (t) {
     t.assert(fs.length === 1 && fs[0].key === 'money:real_tip' && fs[0].severity === 'high', JSON.stringify(fs));
   });
 
+  await t.test('triage: a pending real tip older than 14 days still raises money:real_tip', () => {
+    const db = freshDb();
+    addTip(db, { is_shadow: 0, sent_at: iso(NOW - 20 * 24 * H) });
+    t.assert(triage.moneyGuardFindings(db, NOW).length === 1, 'old pending real tip ignored');
+  });
+  await t.test('triage: one failing admin endpoint is not server_down', async () => {
+    const db = freshDb();
+    const fetchJson = async (p) => { if (p.includes('shadow-tier-divergence')) throw new Error('HTTP 500'); return {}; };
+    const { findings } = await triage.collectFindings({ db, fetchJson, readFile: () => null, nowMs: NOW, prev: {} });
+    t.assert(!findings.some((f) => f.key === 'infra:server_down'), JSON.stringify(findings));
+  });
+  await t.test('triage: reads the log file of the local day', async () => {
+    const db = freshDb(); const asked = [];
+    const readFile = (p) => { asked.push(p); return null; };
+    await triage.collectFindings({ db, fetchJson: async () => ({}), readFile,
+      nowMs: Date.parse('2026-12-14T01:00:00Z'), prev: {} });
+    t.assert(asked.includes('logs/sportsedge-2026-12-13.log'), JSON.stringify(asked));
+  });
   await t.test('triage: server down gives infra/server_down high and db checks still run', async () => {
     const db = freshDb();
     db.prepare('INSERT INTO pinnacle_events VALUES (1641396113, ?)').run(iso(NOW - 7 * H));

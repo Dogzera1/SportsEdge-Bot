@@ -3,10 +3,10 @@
 /**
  * On-call state bridge for plantao.ps1 (state in <repo>/agents/state.json):
  *   state-cli.js prev   --repo R                 → writes agents/prev.json for triage.js --prev, prints its path
- *   state-cli.js select --repo R --findings F    → applies what triage observed; prints JSON
- *        { newKeys, canRun, applyAllowed, high: [summary] }
- *   state-cli.js begin  --repo R --findings F    → counts one LLM run and marks the new findings as seen
- *   state-cli.js proposals --repo R --summary S  → records the run's proposals as pending (never resurface)
+ *   state-cli.js select --repo R --findings F    → read-only; prints JSON { newKeys, canRun, applyAllowed, high }
+ *   state-cli.js begin  --repo R --findings F    → counts one LLM run and stores what triage observed
+ *   state-cli.js finish --repo R --findings F --summary S → marks the new findings seen and the run's
+ *        proposals pending (7 days). Only after a successful run: a failed one is retried next time.
  */
 const fs = require('fs');
 const path = require('path');
@@ -31,9 +31,7 @@ if (cmd === 'prev') {
   fs.writeFileSync(out, JSON.stringify(st.prevForTriage(state)));
   process.stdout.write(out);
 } else if (cmd === 'select') {
-  const { findings, observed } = readFindings();
-  st.applyObserved(state, observed, nowMs);
-  st.saveState(stateFile, state);
+  const { findings } = readFindings();
   const fresh = st.selectNew(state, findings, nowMs);
   const modeFile = path.join(dir, 'MODE');
   const mode = fs.existsSync(modeFile) ? fs.readFileSync(modeFile, 'utf8').trim() : 'rehearsal';
@@ -45,15 +43,19 @@ if (cmd === 'prev') {
     high: fresh.filter((f) => f.severity === 'high').map((f) => f.summary),
   }));
 } else if (cmd === 'begin') {
-  const { findings } = readFindings();
+  // Observed signatures/crash count/feed keys are stored only when the LLM actually looks at them: a
+  // capped run must not swallow a one-shot error signature or crash increase.
+  const { observed } = readFindings();
   st.recordLlmRun(state, nowMs);
-  st.markSeen(state, st.selectNew(state, findings, nowMs), nowMs);
+  st.applyObserved(state, observed, nowMs);
   st.saveState(stateFile, state);
-} else if (cmd === 'proposals') {
+} else if (cmd === 'finish') {
+  const { findings } = readFindings();
   const summary = JSON.parse(fs.readFileSync(arg('--summary'), 'utf8'));
-  for (const p of summary.proposals || []) if (p.key) st.markProposal(state, p.key, p.file);
+  st.markSeen(state, st.selectNew(state, findings, nowMs), nowMs);
+  for (const p of summary.proposals || []) if (p.key) st.markProposal(state, p.key, p.file, nowMs);
   st.saveState(stateFile, state);
 } else {
-  process.stderr.write('usage: state-cli.js prev|select|begin|proposals --repo <dir> ...');
+  process.stderr.write('usage: state-cli.js prev|select|begin|finish --repo <dir> ...');
   process.exit(2);
 }
