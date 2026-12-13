@@ -47,6 +47,13 @@ module.exports = function (t) {
     const o = db.prepare(`SELECT * FROM betby_odds WHERE market_id = '18' AND outcome_id = '12'`).get();
     t.assert(o.specifier === 'total=2.5' && o.odd === 1.9, JSON.stringify(o));
   });
+  t.test('betby-store: names come from any chunk', () => {
+    const db = freshDb();
+    const { sports, categories, tournaments, ...rest } = chunk();
+    freshStore().recordSnapshot(db, 'auge', [rest, { sports, categories, tournaments, events: {} }], NOW);
+    const ev = db.prepare('SELECT sport, category, tournament FROM betby_events').get();
+    t.assert(ev.sport === 'Futebol' && ev.category === 'Camboja' && ev.tournament === 'Liga C', JSON.stringify(ev));
+  });
   t.test('betby-store: unchanged snapshot inserts nothing', () => {
     const db = freshDb();
     const s = freshStore();
