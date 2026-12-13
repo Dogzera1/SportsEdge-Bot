@@ -19,6 +19,13 @@ module.exports = async function (t) {
     const text = nt.formatSummary({ ...empty, fixes });
     t.assert(text.length <= 4096 && text.endsWith('…(ver journal)'), `len ${text.length}`);
   });
+  await t.test('notify: truncation never splits an emoji surrogate pair', () => {
+    const lead = 'Plantão SportsEdge\n\nAlertas:\n- '.length;
+    const cut = 4096 - '…(ver journal)'.length;
+    const alerts = ['a'.repeat(cut - lead - 1) + '🚨'.repeat(50)];
+    const text = nt.formatSummary({ ...empty, alerts });
+    t.assert(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(text), 'lone high surrogate left at the cut');
+  });
   await t.test('notify: missing token resolves sent:false without throwing', async () => {
     const r = await nt.sendTelegram('oi', { token: '', chatId: '1', fetchImpl: () => { throw new Error('called'); } });
     t.assert(r.sent === false, JSON.stringify(r));

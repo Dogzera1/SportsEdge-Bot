@@ -71,8 +71,10 @@ $sel = $selJson | ConvertFrom-Json
 if (@($sel.newKeys).Count -eq 0) { Write-Journal @{ action = 'run:quiet'; run = $runDir }; exit 0 }
 if (-not $sel.canRun) {
   Write-Journal @{ action = 'run:capped'; run = $runDir; pending = @($sel.newKeys).Count }
-  if (@($sel.high).Count -gt 0) {
-    Send-Summary $runDir @{ fixes = @(); proposals = @(); alerts = @($sel.high); failure = $null }
+  # Each high finding is alerted at most once per 24h while capped (was: every 2h run).
+  $alerts = @(& $Node $stateCli capped --repo $Repo --findings $findingsFile | ConvertFrom-Json | ForEach-Object { $_ })
+  if ($alerts.Count -gt 0) {
+    Send-Summary $runDir @{ fixes = @(); proposals = @(); alerts = $alerts; failure = $null }
   }
   exit 0
 }

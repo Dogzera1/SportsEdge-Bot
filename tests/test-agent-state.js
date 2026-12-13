@@ -23,6 +23,18 @@ module.exports = function (t) {
     st.markProposal(s, 'a', 'agents/proposals/x.md', NOW - 6 * 24 * H);
     t.assert(st.selectNew(s, [f('a')], NOW).length === 0, 'pending proposal came back');
   });
+  t.test('state: the money guard never starts an LLM run on its own', () => {
+    const s = st.emptyState();
+    const guard = { ...f('money:real_tip'), area: 'money', kind: 'real_tip', severity: 'high' };
+    t.assert(st.selectNew(s, [guard], NOW).length === 0, 'money guard selected as new work');
+  });
+  t.test('state: a capped run alerts a high finding once per 24h', () => {
+    const s = st.emptyState();
+    const hi = { ...f('infra:server_down'), severity: 'high' };
+    t.assert(st.takeUnalerted(s, [hi], NOW - 2 * H).length === 1, 'first alert not sent');
+    t.assert(st.takeUnalerted(s, [hi], NOW).length === 0, 'same alert re-sent 2h later');
+    t.assert(st.takeUnalerted(s, [hi], NOW + 23 * H).length === 1, 'alert never repeated after 24h');
+  });
   t.test('state: a proposal older than 7 days lets the key come back', () => {
     const s = st.emptyState();
     st.markProposal(s, 'a', 'agents/proposals/x.md', NOW - 8 * 24 * H);

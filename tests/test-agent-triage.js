@@ -77,6 +77,12 @@ module.exports = async function (t) {
     const { findings } = await triage.collectFindings({ db, fetchJson, readFile: () => null, nowMs: NOW, prev: {} });
     t.assert(!findings.some((f) => f.key === 'infra:server_down'), JSON.stringify(findings));
   });
+  await t.test('triage: a half-written launcher heartbeat does not abort the run', async () => {
+    const db = freshDb();
+    const readFile = (p) => (p === 'launcher_heartbeat.json' ? '{"ts":"2026-12-13T1' : null);
+    const { findings } = await triage.collectFindings({ db, fetchJson: async () => ({}), readFile, nowMs: NOW, prev: {} });
+    t.assert(Array.isArray(findings), 'no findings array');
+  });
   await t.test('triage: reads the log file of the local day', async () => {
     const db = freshDb(); const asked = [];
     const readFile = (p) => { asked.push(p); return null; };
