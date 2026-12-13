@@ -44,3 +44,11 @@ Cabeçalho de 1 linha com janela + total tips + ROI agregado. Depois 3 blocos: p
 
 - Não escreva no DB. Só queries `SELECT`.
 - Não invente métricas que dependam de colunas ausentes — se faltar coluna, reporte e siga.
+
+## No plantão
+
+Quando chamado pelo `plantonista`, leia antes `docs/agents-on-call-rules.md`. Aqui você **nunca corrige**:
+para cada achado `models` (divergência entre tiers, CLV piorando) investigue a causa (P1: esporte × tier ×
+mercado × lado × faixa de odd; P2: shadow é causa, não sintoma) e escreva uma proposta em
+`REPO/agents/proposals/` com diagnóstico, números e a ação sugerida (refit, env override, gate). Devolva
+`{ fixes: [], proposals, alerts }`.
