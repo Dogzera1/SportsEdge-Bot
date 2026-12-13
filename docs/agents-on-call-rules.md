@@ -60,7 +60,13 @@ Cada ação vira uma linha em `REPO/agents/journal.jsonl` (JSON): `{ at, area, k
 skip, commit?, sql_before?, sql_after?, file?, note }`. Use `require('<WORKTREE>/lib/agent-state')
 .appendJournal(path, entry)`.
 
-## Node
+## Comandos (a permissão é por comando)
 
-Use `PATH="$HOME/tools/node22:$PATH" node ...` (better-sqlite3 e o pre-commit precisam do Node 22).
+Você já está na WORKTREE e o PATH já tem o Node 22. Só passam comandos que **começam** com `node`, `git`,
+`powershell`, `grep`, `ls`, `cat`, `head`, `tail` ou `sed -n`. Portanto:
+- **um comando simples por chamada**: sem `;`, `&&`, `||`, `|`, `$?`, `echo`, `cd`, `PATH=...`, heredoc
+  ou `node -e` longo (comando composto é negado inteiro);
+- para consultar o banco ou gravar o journal, escreva um `.js` em `RUN_DIR` com Write e rode
+  `node "<RUN_DIR>/<nome>.js"` (o `better-sqlite3` resolve pelo `node_modules` do REPO);
+- git no REPO: `git -C "<REPO>" ...`; scripts do plantão: `node scripts/agents/<script>.js ...`.
 Banco para leitura: `new Database(path, { readonly: true })` com `busy_timeout=5000`.

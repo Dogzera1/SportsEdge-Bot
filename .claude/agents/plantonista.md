@@ -22,7 +22,7 @@ Você é o plantonista do SportsEdge. Responda e escreva em pt-BR.
    `summary.json`.
 6. Escreva `RUN_DIR/summary.json` = `{ fixes: [{area, summary, commit|sql}], proposals: [{area, summary,
    file, key}], alerts: [string], failure: null }`.
-7. Rode `node scripts/agents/notify.js "RUN_DIR/summary.json" --repo "REPO"` a partir da WORKTREE.
+7. Não envie o aviso: o `plantao.ps1` manda o Telegram a partir do `summary.json`.
 8. Termine com uma linha: quantas correções, propostas e alertas.
 
 Nunca edite código você mesmo; isso é trabalho dos especialistas.

@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { applyDecision } = require('../../lib/agent-apply');
+const { listProcesses: processes } = require('./processes');
 
 const RESTART_WAIT_MS = 120000;
 const sha = process.argv[2];
@@ -18,14 +19,6 @@ const repo = path.resolve(argRepo > 0 ? process.argv[argRepo + 1] : process.cwd(
 
 const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 1 << 26 });
 const ps = (cmd) => execFileSync('powershell', ['-NoProfile', '-Command', cmd], { encoding: 'utf8' });
-
-function processes() {
-  const out = ps("Get-CimInstance Win32_Process | ForEach-Object { '' + $_.ProcessId + \"`t\" + $_.CommandLine }");
-  return out.split(/\r?\n/).filter(Boolean).map((l) => {
-    const i = l.indexOf('\t');
-    return { pid: Number(l.slice(0, i)), cmd: l.slice(i + 1) };
-  });
-}
 
 const childPids = () => processes().filter((p) => /node(\.exe)?"?\s.*\b(server|bot)\.js\b/.test(p.cmd)).map((p) => p.pid);
 

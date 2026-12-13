@@ -27,6 +27,13 @@ module.exports = function (t) {
   t.test('apply: diff over 80 lines does not apply', () => {
     t.assert(ap.applyDecision({ ...ok, diffLines: 81 }).apply === false, '81 lines applied');
   });
+  t.test('apply: data fixes allowed only in auto mode, no session and no real tip', () => {
+    const base = { mode: 'auto', processes: [], selfPids: [], findings: [] };
+    t.assert(ap.dataApplyAllowed(base) === true, 'clean auto run blocked');
+    t.assert(ap.dataApplyAllowed({ ...base, mode: 'rehearsal' }) === false, 'rehearsal allowed');
+    t.assert(ap.dataApplyAllowed({ ...base, findings: [{ key: 'money:real_tip' }] }) === false, 'real tip allowed');
+    t.assert(ap.dataApplyAllowed({ ...base, processes: [{ pid: 1, cmd: 'claude.exe' }] }) === false, 'session allowed');
+  });
   t.test('apply: another interactive claude process blocks apply', () => {
     const processes = [{ pid: 10, cmd: 'node C:\\...\\claude-code\\cli.js' }, { pid: 20, cmd: 'claude -p --agent plantonista' }];
     t.assert(ap.interactiveClaudeRunning(processes, [20]) === true, 'interactive session not seen');

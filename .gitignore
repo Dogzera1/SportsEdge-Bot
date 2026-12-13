@@ -32,3 +32,6 @@ logs/
 
 # local git worktrees (Claude Code)
 .claude/worktrees/
+
+# On-call agents runtime data (state, journal, runs, proposals, MODE/DISABLED)
+/agents/
