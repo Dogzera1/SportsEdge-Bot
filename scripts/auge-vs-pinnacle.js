@@ -37,5 +37,6 @@ console.table(table);
 console.log(`\nMaiores edges individuais (${close ? 'preço de fechamento' : 'agora'}):`);
 console.table([...rows].sort((a, b) => b.edgePct - a.edgePct).slice(0, top).map((r) => ({
   esporte: r.sport, liga: r.league, jogo: r.event, mercado: `${r.market}${r.line == null ? '' : ' ' + r.line}`,
-  lado: r.outcome, auge: r.augeOdd, pinnacle: r.pinOdd, 'p justa': r.pFair.toFixed(3), edge: pct(r.edgePct),
+  lado: r.outcome, auge: r.augeOdd, pinnacle: r.pinOdd ?? '—', 'odd justa': r.fairOdd.toFixed(2),
+  edge: pct(r.edgePct),
 })));

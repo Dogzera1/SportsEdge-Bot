@@ -22,7 +22,15 @@ module.exports = function (t) {
     t.assert(m.type === 'total' && m.side === 'over' && near(m.line, 2.5), JSON.stringify(m));
   });
   t.test('cross: unmapped market returns null', () => {
-    t.assert(mapOutcome('10', '', '9', 'direct') === null, 'double chance has no Pinnacle twin here');
+    t.assert(mapOutcome('900001', '', '1', 'direct') === null, 'unknown market mapped');
+  });
+  t.test('cross: double chance legs follow the orientation', () => {
+    const m = mapOutcome('10', '', '9', 'reversed');
+    t.assert(m.derived === 'dc' && m.legs.join() === 'away,draw', JSON.stringify(m));
+  });
+  t.test('cross: set and map winners read the Pinnacle period from the specifier', () => {
+    t.assert(mapOutcome('202', 'setnr=2', '4', 'direct').period === 2, 'set 2');
+    t.assert(mapOutcome('330', 'mapnr=1', '5', 'reversed').side === 'home', 'map 1 reversed');
   });
   t.test('cross: fair probs remove the margin proportionally', () => {
     const p = fairProbs({ home: 1.9, away: 1.9 });
@@ -50,10 +58,35 @@ module.exports = function (t) {
     const rangers = rows.find((r) => r.outcome === 'time 1');
     t.assert(near(rangers.pinOdd, 2.1), `orientation: ${rangers.pinOdd}`);
   });
+  t.test('cross: double chance and draw-no-bet priced from the 3-way fair line', () => {
+    const Database = require('better-sqlite3');
+    const { migrations } = require('../migrations');
+    const db = new Database(':memory:');
+    for (const id of ['140_betby_snapshot', '141_pinnacle_snapshot']) migrations.find((m) => m.id === id).up(db);
+    const ko = '2026-12-13T18:00:00.000Z', at = '2026-12-13T12:00:00.000Z';
+    db.prepare(`INSERT INTO betby_events (brand, event_id, sport, tournament, type, scheduled_at, home, away)
+      VALUES ('auge','e1','Futebol','Serie A','match',?,'Lazio','Roma')`).run(ko);
+    const bo = db.prepare(`INSERT INTO betby_odds VALUES ('auge','e1',?,?,?,?,?)`);
+    bo.run('10', '', '9', 1.5, at); bo.run('11', '', '4', 2.0, at);
+    db.prepare(`INSERT INTO pinnacle_events (matchup_id, sport, league, home, away, start_at)
+      VALUES (9,'football','Serie A','Lazio','Roma',?)`).run(ko);
+    const po = db.prepare(`INSERT INTO pinnacle_odds VALUES (9,0,'moneyline',NULL,?,?,?)`);
+    po.run('home', 2.5, at); po.run('draw', 4, at); po.run('away', 4, at); // fair 0.4 / 0.25 / 0.25 x 1/0.9
+    const rows = crossNow(db, Date.parse('2026-12-13T13:00:00Z'));
+    const dc = rows.find((r) => r.market === 'Dupla chance');
+    const dnb = rows.find((r) => r.market === 'Empate anula');
+    const pH = 0.4 / 0.9, pD = 0.25 / 0.9;
+    t.assert(dc && near(dc.edgePct, (1.5 * (pH + pD) - 1) * 100), JSON.stringify(dc));
+    t.assert(dnb && near(dnb.edgePct, (2.0 * pH + pD - 1) * 100) && dnb.pinOdd === null, JSON.stringify(dnb));
+  });
   t.test('cross: Pinnacle derivative matchups (corners) never pair', () => {
     const b = { home: 'Nagoya Grampus', away: 'Mito HollyHock', scheduled_at: '2026-12-13T06:00:00.000Z' };
     t.assert(pairEvent(b, { home: 'Nagoya Grampus (Corners)', away: 'Mito HollyHock (Corners)',
       start_at: '2026-12-13T06:00:00Z' }) === null, 'corners paired');
+  });
+  t.test('cross: tennis pairs "Surname, First" with "First Surname" across a late start', () => {
+    const b = { sport: 'Ténis', home: 'Tabata, Ryo', away: 'Julien de Cuyper', scheduled_at: '2026-12-13T05:30:00.000Z' };
+    t.assert(pairEvent(b, { home: 'Julien De Cuyper', away: 'Ryo Tabata', start_at: '2026-12-13T04:00:00Z' }) === 'reversed', 'tennis');
   });
   t.test('cross: event pairing by kickoff and names, either orientation', () => {
     const b = { home: 'Lakers', away: 'Boston Celtics', scheduled_at: '2026-12-13T18:00:00.000Z' };
