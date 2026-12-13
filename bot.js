@@ -18325,10 +18325,11 @@ async function analyzeDotaMapTip(match, token) {
 
   const mapN = match.mapOdds?.period;
   if (!mapN) return;
+  // Map results are settled only through PandaScore (/dota-result): a map tip without a PS id
+  // (e.g. pin_<id>_MAP1) would stay pending forever.
   const psId = match._psId || null;
-  const mapMatchId = psId
-    ? `dota2_ps_${psId}_MAP${mapN}`
-    : `${match.id}_MAP${mapN}`;
+  if (!psId) return;
+  const mapMatchId = `dota2_ps_${psId}_MAP${mapN}`;
 
   // Dedup: se já temos tip deste mapa em memória, pula
   const mapKey = `dota2_${mapMatchId}`;
