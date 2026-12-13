@@ -39,7 +39,7 @@ function setupTestDb() {
       team1 TEXT,
       team2 TEXT,
       result TEXT,
-      profit_pct REAL,
+      profit_units REAL,
       line REAL,
       odd REAL,
       created_at TEXT DEFAULT (datetime('now'))
@@ -57,7 +57,7 @@ module.exports = function runTests(t) {
   t.test('finds gap: shadow settled + tip pending matching pair', () => {
     const fix = setupTestDb();
     try {
-      fix.db.prepare(`INSERT INTO market_tips_shadow (sport, market, side, team1, team2, result, profit_pct, line, odd, created_at)
+      fix.db.prepare(`INSERT INTO market_tips_shadow (sport, market, side, team1, team2, result, profit_units, line, odd, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '-2 hours'))`)
         .run('cs', 'TOTAL', 'over', 'teamalpha', 'teambeta', 'win', 18.5, 26.5, 1.85);
       fix.db.prepare(`INSERT INTO tips (sport, match_id, market_type, tip_participant, participant1, participant2, odds, sent_at)
@@ -74,7 +74,7 @@ module.exports = function runTests(t) {
   t.test('no gap: shadow settled + tip ALSO settled', () => {
     const fix = setupTestDb();
     try {
-      fix.db.prepare(`INSERT INTO market_tips_shadow (sport, market, team1, team2, result, profit_pct, created_at)
+      fix.db.prepare(`INSERT INTO market_tips_shadow (sport, market, team1, team2, result, profit_units, created_at)
         VALUES (?, ?, ?, ?, ?, ?, datetime('now', '-2 hours'))`)
         .run('cs', 'TOTAL', 'teamalpha', 'teambeta', 'win', 18.5);
       fix.db.prepare(`INSERT INTO tips (sport, match_id, market_type, participant1, participant2, result, profit_reais, sent_at)
@@ -104,7 +104,7 @@ module.exports = function runTests(t) {
   t.test('respects windowDays — old shadow ignored', () => {
     const fix = setupTestDb();
     try {
-      fix.db.prepare(`INSERT INTO market_tips_shadow (sport, market, team1, team2, result, profit_pct, created_at)
+      fix.db.prepare(`INSERT INTO market_tips_shadow (sport, market, team1, team2, result, profit_units, created_at)
         VALUES (?, ?, ?, ?, ?, ?, datetime('now', '-60 days'))`)
         .run('cs', 'TOTAL', 'teamalpha', 'teambeta', 'win', 18.5);
       fix.db.prepare(`INSERT INTO tips (sport, match_id, market_type, participant1, participant2, sent_at)
