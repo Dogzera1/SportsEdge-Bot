@@ -67,6 +67,13 @@ module.exports = async function (t) {
     const r = await freshStore().collectPinnacleSnapshot(db, { nowMs: NOW, fetchJson: fakeFetch({ matchups: [] }) });
     t.assert(r.inserted === 0, JSON.stringify(r));
   });
+  await t.test('pinnacle-store: derivative matchups (corners) are not stored', async () => {
+    const db = freshDb();
+    const corners = matchup(1, { participants: [{ alignment: 'home', name: 'Lakers (Corners)' },
+      { alignment: 'away', name: 'Celtics (Corners)' }] });
+    const r = await freshStore().collectPinnacleSnapshot(db, { nowMs: NOW, fetchJson: fakeFetch({ matchups: [corners] }) });
+    t.assert(r.inserted === 0 && db.prepare('SELECT COUNT(*) n FROM pinnacle_events').get().n === 0, JSON.stringify(r));
+  });
   await t.test('pinnacle-store: soccer metadata fetched per new matchup only once', async () => {
     const db = freshDb();
     const s = freshStore();
