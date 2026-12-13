@@ -1161,6 +1161,15 @@ async function _sofaWatchdogTick() {
 setInterval(_wrapCron('sofa_watchdog', _sofaWatchdogTick), 60 * 60 * 1000).unref();
 setTimeout(_wrapCron('sofa_watchdog', _sofaWatchdogTick), 10 * 60 * 1000).unref();
 
+// Pinnacle research log: sharp reference + closing line for the auge tables (betby_odds).
+async function _pinnacleSnapshotTick() {
+  if (isMemCritical()) return;
+  const r = await require('./lib/pinnacle-snapshot-store').collectPinnacleSnapshot(db);
+  if (r.failed.length) log('WARN', 'PINNACLE-STORE', `sports failed: ${r.failed.join('; ')}`);
+}
+setInterval(_wrapCron('pinnacle_snapshot', _pinnacleSnapshotTick), 15 * 60 * 1000).unref();
+setTimeout(_wrapCron('pinnacle_snapshot', _pinnacleSnapshotTick), 3 * 60 * 1000).unref();
+
 // ── Metrics bridge bot.js → server.js ──
 // Counters/gauges/timings registrados no bot.js (pollers, sweep, etc) ficam
 // em processo SEPARADO do server.js. Sem este bridge, /health/metrics no

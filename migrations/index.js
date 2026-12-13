@@ -3771,6 +3771,23 @@ const migrations = [
       `);
     },
   },
+  {
+    id: '141_pinnacle_snapshot',
+    up(db) {
+      // Pinnacle pre-match prices (moneyline/spread/total, all periods) as a change log, the
+      // sharp reference for the auge research tables (lib/pinnacle-snapshot-store).
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS pinnacle_events (
+          matchup_id INTEGER PRIMARY KEY, sport_id INTEGER, sport TEXT, league TEXT, home TEXT, away TEXT,
+          start_at TEXT, first_seen_at TEXT, last_seen_at TEXT);
+        CREATE TABLE IF NOT EXISTS pinnacle_odds (
+          matchup_id INTEGER, period INTEGER, type TEXT, line REAL, side TEXT, odd REAL, captured_at TEXT);
+        CREATE INDEX IF NOT EXISTS idx_pinnacle_odds_key
+          ON pinnacle_odds(matchup_id, period, type, line, side, captured_at);
+        CREATE INDEX IF NOT EXISTS idx_pinnacle_events_start ON pinnacle_events(start_at);
+      `);
+    },
+  },
 ];
 
 function applyMigrations(db) {

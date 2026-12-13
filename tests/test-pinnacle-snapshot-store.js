@@ -1,0 +1,87 @@
+'use strict';
+// lib/pinnacle-snapshot-store: Pinnacle pre-match markets stored as a change log.
+const Database = require('better-sqlite3');
+const { migrations } = require('../migrations');
+
+const NOW = Date.parse('2026-12-13T12:00:00Z');
+const START = '2026-12-13T18:00:00Z';
+
+function freshDb() {
+  const db = new Database(':memory:');
+  migrations.find((m) => m.id === '141_pinnacle_snapshot').up(db);
+  return db;
+}
+function freshStore() {
+  delete require.cache[require.resolve('../lib/pinnacle-snapshot-store')];
+  return require('../lib/pinnacle-snapshot-store');
+}
+const matchup = (id, extra = {}) => ({ id, type: 'matchup', startTime: START, league: { name: 'NBA' },
+  participants: [{ alignment: 'home', name: 'Lakers' }, { alignment: 'away', name: 'Celtics' }], ...extra });
+const market = (o = {}) => ({ matchupId: 1, period: 0, type: 'spread', status: 'open', cutoffAt: START,
+  prices: [{ designation: 'home', points: -4.5, price: -110 }, { designation: 'away', points: 4.5, price: -110 }], ...o });
+
+// fake Pinnacle: basketball only, other sports empty
+function fakeFetch({ markets = [market()], matchups = [matchup(1)], byId = {} } = {}) {
+  const calls = [];
+  const fn = async (path) => {
+    calls.push(path);
+    if (path.startsWith('/0.1/sports/4/markets')) return markets;
+    if (path.startsWith('/0.1/sports/4/matchups')) return matchups;
+    const m = path.match(/^\/0\.1\/matchups\/(\d+)$/);
+    if (m) return byId[m[1]] || null;
+    return [];
+  };
+  fn.calls = calls;
+  return fn;
+}
+const count = (db) => db.prepare('SELECT COUNT(*) n FROM pinnacle_odds').get().n;
+
+module.exports = async function (t) {
+  await t.test('pinnacle-store: stores event and decimal prices with line', async () => {
+    const db = freshDb();
+    const r = await freshStore().collectPinnacleSnapshot(db, { fetchJson: fakeFetch(), nowMs: NOW });
+    t.assert(r.inserted === 2, JSON.stringify(r));
+    const ev = db.prepare('SELECT * FROM pinnacle_events').get();
+    t.assert(ev.league === 'NBA' && ev.home === 'Lakers' && ev.away === 'Celtics' && ev.sport === 'basket', JSON.stringify(ev));
+    const o = db.prepare(`SELECT * FROM pinnacle_odds WHERE side = 'home'`).get();
+    t.assert(o.type === 'spread' && o.line === -4.5 && Math.abs(o.odd - 1.909) < 0.001, JSON.stringify(o));
+  });
+  await t.test('pinnacle-store: unchanged prices insert nothing; a move inserts one row', async () => {
+    const db = freshDb();
+    const s = freshStore();
+    await s.collectPinnacleSnapshot(db, { fetchJson: fakeFetch(), nowMs: NOW });
+    const same = await s.collectPinnacleSnapshot(db, { fetchJson: fakeFetch(), nowMs: NOW + 900000 });
+    const moved = market({ prices: [{ designation: 'home', points: -4.5, price: -120 },
+      { designation: 'away', points: 4.5, price: -110 }] });
+    const mv = await s.collectPinnacleSnapshot(db, { fetchJson: fakeFetch({ markets: [moved] }), nowMs: NOW + 1800000 });
+    t.assert(same.inserted === 0 && mv.inserted === 1 && count(db) === 3, `${same.inserted} ${mv.inserted} ${count(db)}`);
+  });
+  await t.test('pinnacle-store: closed or started markets are skipped', async () => {
+    const db = freshDb();
+    const r = await freshStore().collectPinnacleSnapshot(db, { nowMs: NOW,
+      fetchJson: fakeFetch({ markets: [market({ status: 'closed' }), market({ cutoffAt: '2026-12-13T11:00:00Z' })] }) });
+    t.assert(r.inserted === 0, JSON.stringify(r));
+  });
+  await t.test('pinnacle-store: odds of matchups without metadata are not stored', async () => {
+    const db = freshDb();
+    const r = await freshStore().collectPinnacleSnapshot(db, { nowMs: NOW, fetchJson: fakeFetch({ matchups: [] }) });
+    t.assert(r.inserted === 0, JSON.stringify(r));
+  });
+  await t.test('pinnacle-store: soccer metadata fetched per new matchup only once', async () => {
+    const db = freshDb();
+    const s = freshStore();
+    const soccer = (calls) => async (path) => {
+      calls.push(path);
+      if (path.startsWith('/0.1/sports/29/markets')) return [market({ matchupId: 7, type: 'moneyline',
+        prices: [{ designation: 'home', price: 150 }, { designation: 'draw', price: 220 }, { designation: 'away', price: 180 }] })];
+      if (path === '/0.1/matchups/7') return matchup(7, { league: { name: 'Camboja - Liga' } });
+      return [];
+    };
+    const c1 = [], c2 = [];
+    const r1 = await s.collectPinnacleSnapshot(db, { fetchJson: soccer(c1), nowMs: NOW });
+    await s.collectPinnacleSnapshot(db, { fetchJson: soccer(c2), nowMs: NOW + 900000 });
+    t.assert(r1.inserted === 3 && c1.includes('/0.1/matchups/7') && !c2.includes('/0.1/matchups/7'),
+      `${r1.inserted} ${c1.join(',')} | ${c2.join(',')}`);
+    t.assert(db.prepare('SELECT sport FROM pinnacle_events WHERE matchup_id = 7').get().sport === 'football', 'sport');
+  });
+};
