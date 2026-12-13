@@ -114,6 +114,18 @@ module.exports = function runTests(t) {
     } finally { teardown(fix); }
   });
 
+  t.test('settle keeps is_live (emitted in-play survives the result)', () => {
+    const fix = setupTestDb();
+    try {
+      fix.db.prepare(`INSERT INTO bankroll (sport, initial_banca, current_banca) VALUES (?, ?, ?)`).run('cs', 100, 100);
+      const { tipId, shadowRow } = seedTipAndShadow(fix.db, { sport: 'cs', market: 'TOTAL', side: 'over' });
+      fix.db.prepare(`UPDATE tips SET is_live = 1 WHERE id = ?`).run(tipId);
+      require('../lib/mt-result-propagator').propagateMtResultToTips(fix.db, shadowRow, 'loss', -1);
+      const row = fix.db.prepare(`SELECT result, is_live FROM tips WHERE id = ?`).get(tipId);
+      t.assert(row.result === 'loss' && row.is_live === 1, `got ${JSON.stringify(row)}`);
+    } finally { teardown(fix); }
+  });
+
   t.test('second propagator call same tip+result: idempotent (no double-credit)', () => {
     const fix = setupTestDb();
     try {

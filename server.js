@@ -5313,7 +5313,7 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
       //     non-atomic). Concurrent settle do mesmo sport duplicava deltas.
       //     Agora UPDATE += profitR direto (atomic single-row).
       db.transaction(() => {
-        const upd = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ?, is_live = 0 WHERE id = ? AND result IS NULL`)
+        const upd = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ? WHERE id = ? AND result IS NULL`)
           .run(result, stakeR, profitR, tip.id);
         // changes=0 → outro settle ganhou a corrida; não credita de novo.
         require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport, delta: profitR, isShadow: tip.is_shadow });
@@ -12438,7 +12438,7 @@ setInterval(load, 10000);
             }
           }
 
-          const updRes = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), is_live = 0 WHERE id = ? AND sport = ? AND result IS NULL`).run(result, id, sport);
+          const updRes = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now') WHERE id = ? AND sport = ? AND result IS NULL`).run(result, id, sport);
           if (updRes.changes === 0) return { ok: false, error: 'tip já liquidada (concorrente)' };
 
           const { getSportUnitValue } = require('./lib/sport-unit');
@@ -23376,7 +23376,6 @@ load();
   // GET /admin/mt-tips-suspect?days=14&key=<KEY>
   // Lista tips MT promovidas (match_id LIKE '%::mt::%') liquidadas mas com
   // sinais de settle errado:
-  //  - is_live=1 + result definido (live nunca foi limpo, possível settle pre-final)
   //  - settled_at - sent_at < 30min (settle muito rápido, suspeito de match-mismatch)
   //  - shadow row correspondente teve match_results.resolved_at bem antes do tip.sent_at
   //    (indica que o match casado pelo shadow não é o match da tip)
@@ -23406,7 +23405,6 @@ load();
       const suspects = [];
       for (const r of rows) {
         const reasons = [];
-        if (r.is_live === 1) reasons.push('is_live=1 + result (live nunca limpo)');
         if (r.settle_minutes != null && r.settle_minutes < 30) reasons.push(`settle muito rápido (${r.settle_minutes.toFixed(1)}min)`);
         // Cross-check: shadow row do MT pra esse pair + market — se shadow.created_at
         // pegou match_results bem antes, alerta.
@@ -28233,7 +28231,7 @@ load();
             // 2026-05-17 P2 fix: shadow tip não creditou bankroll real, pula estorno.
             // Também: usar delta-update (current_banca - ?) atomic em vez de read+write.
             // Revert da tip PRIMEIRO, com guarda: se outro caminho já reabriu, não estorna 2×.
-            const upd = db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL, is_live = 0 WHERE id = ? AND result IS NOT NULL`).run(s.id);
+            const upd = db.prepare(`UPDATE tips SET result = NULL, profit_reais = NULL, settled_at = NULL WHERE id = ? AND result IS NOT NULL`).run(s.id);
             if (upd.changes === 0) continue;
             if (Number.isFinite(s.profit_reais)) {
               require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport: s.sport, delta: -s.profit_reais, isShadow: s.is_shadow === 1 });
@@ -28264,26 +28262,6 @@ load();
         scanned: tips.length, suspects_count: suspects.length, suspects,
         reverted: applied,
       });
-    } catch (e) { sendJson(res, { error: e.message }, 500); }
-    return;
-  }
-
-  // GET/POST /admin/clear-stale-is-live?apply=0&key=<KEY>
-  // Limpa is_live=1 stale em tips já settled (settle path antes de 928d775
-  // não zerava is_live → tips win/loss apareciam com chip LIVE no dashboard
-  // e flagavam como suspect no /admin/mt-tips-suspect).
-  if (p === '/admin/clear-stale-is-live' && (req.method === 'POST' || req.method === 'GET')) {
-    const adminOk = isAdminRequest(req) || _isAdminQueryKeyDeprecated(req, parsed, p);
-    if (!adminOk) { sendJson(res, { ok: false, error: 'unauthorized' }, 401); return; }
-    const apply = parsed.query.apply === '1' || parsed.query.apply === 'true';
-    try {
-      const count = db.prepare(`SELECT COUNT(*) AS n FROM tips WHERE is_live = 1 AND result IN ('win','loss','void','push')`).get().n || 0;
-      let changed = 0;
-      if (apply && count > 0) {
-        const r = db.prepare(`UPDATE tips SET is_live = 0 WHERE is_live = 1 AND result IN ('win','loss','void','push')`).run();
-        changed = r.changes;
-      }
-      sendJson(res, { ok: true, applied: !!apply, would_update: count, updated: changed });
     } catch (e) { sendJson(res, { error: e.message }, 500); }
     return;
   }
@@ -28329,7 +28307,7 @@ load();
       if (apply && updates.length) {
         // profit_reais IS NULL na guarda: só credita o que ESTE request preencheu (2 backfills
         // concorrentes creditavam o mesmo delta 2×). Delta por sport recontado dos changes reais.
-        const updTip = db.prepare(`UPDATE tips SET stake_reais = ?, profit_reais = ?, is_live = 0 WHERE id = ? AND profit_reais IS NULL`);
+        const updTip = db.prepare(`UPDATE tips SET stake_reais = ?, profit_reais = ? WHERE id = ? AND profit_reais IS NULL`);
         const updBk = db.prepare(`UPDATE bankroll SET current_banca = round(current_banca + ?, 2), updated_at = datetime('now') WHERE sport = ?`);
         const tx = db.transaction(() => {
           for (const k of Object.keys(deltaBySport)) deltaBySport[k] = 0;
