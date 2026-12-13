@@ -28418,39 +28418,24 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   setInterval(() => { try { runPipelineStuckCheck(); } catch (_) {} }, 60 * 60 * 1000);
   setTimeout(() => { try { runPipelineStuckCheck(); } catch (_) {} }, 15 * 60 * 1000); // 15min pós-boot
 
-  // Poll heartbeat health: checa se algum sport pol parou de executar.
-  // Cron 15min; threshold por sport (LoL 10min, MMA 30min, etc).
-  //
-  // 2026-05-07 (audit logs prod 16:05 stall esports 24min): adaptive cycle
-  // (runAutoAnalysis) tem cap idle = AUTO_MAX_IDLE_MIN (default 24min).
-  // Threshold lol=10 com check `> maxMin * 2` alertava em 20min — falso positivo
-  // sempre que ciclo ficava idle no cap. Fix: derivar threshold do cap idle
-  // efetivo + buffer 10min. Outros sports (dota/cs/etc) têm loops próprios e
-  // não compartilham esse cap, mantêm thresholds originais.
-  const _autoIdleCapMin = parseInt(process.env.AUTO_MAX_IDLE_MIN || '24', 10) || 24;
-  const _esportsThreshMin = _autoIdleCapMin + 10; // cap + buffer
+  // Poll heartbeat health: checa se algum sport pol parou de executar. Cron 15min.
+  // Limits come from lib/constants pollStaleLimitMin (shared with /cron-status): 2x each poller's
+  // idle cycle, 30min floor; lol follows the adaptive idle cap AUTO_MAX_IDLE_MIN.
+  const { pollStaleLimitMin } = require('./lib/constants');
   const _lastPollStall = {};
   const runPollStallCheck = () => {
     try {
       const hbs = getPollHeartbeats();
-      // lol/dota/cs/valorant compartilham runAutoAnalysis adaptive cycle; usar threshold dinâmico.
-      const staleThresh = {
-        lol: _esportsThreshMin, dota: _esportsThreshMin, cs: _esportsThreshMin, valorant: _esportsThreshMin,
-        tennis: 15, mma: 30, football: 30, snooker: 60, darts: 60, tt: 30,
-      };
       const now = Date.now();
       for (const [sport, cfg] of Object.entries(SPORTS)) {
         if (!cfg.enabled) continue;
         const alias = sport === 'esports' ? 'lol' : sport === 'tabletennis' ? 'tt' : sport;
         const hb = hbs[alias];
-        const maxMin = staleThresh[alias] || 30;
+        // pollMma exits early while MMA pre-match ML is off: no heartbeat is expected.
+        if (!hb && alias === 'mma' && _prematchMlOff('mma')) continue;
         if (!hb) { log('WARN', 'POLL-STALL', `${sport}: sem heartbeat (nunca rodou?)`); continue; }
         const ageMin = Math.floor((now - hb.lastTs) / 60000);
-        // Threshold check: alerta apenas quando idade > threshold direto (era * 2 → muito conservador).
-        // Para esports, threshold já inclui buffer 10min sobre cap idle.
-        const trueLimit = sport === 'esports' || alias === 'lol' || alias === 'dota' || alias === 'cs' || alias === 'valorant'
-          ? maxMin   // já com buffer
-          : maxMin * 2; // legacy: outros sports mantêm 2x
+        const trueLimit = pollStaleLimitMin(alias);
         if (ageMin > trueLimit) {
           // Cooldown 2h
           if ((now - (_lastPollStall[sport] || 0)) < 2 * 60 * 60 * 1000) continue;

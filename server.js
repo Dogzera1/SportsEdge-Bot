@@ -16578,18 +16578,9 @@ setInterval(load, 60000);
       'model_calibration':  24 * 60 * 60 * 1000,
       'backtest_validator': 24 * 60 * 60 * 1000,
       'post_fix_monitor':   24 * 60 * 60 * 1000,
-      // Pollers (varia por sport, default 6-10min)
-      'lol':         6 * 60 * 1000,
-      'dota':        6 * 60 * 1000,
-      'cs':          6 * 60 * 1000,
-      'valorant':    20 * 60 * 1000, // longer cycle pra Valorant
-      'tennis':      10 * 60 * 1000,
-      'football':    10 * 60 * 1000,
-      'mma':         15 * 60 * 1000,
-      'darts':       30 * 60 * 1000,
-      'snooker':     30 * 60 * 1000,
-      'tt':          15 * 60 * 1000,
-      'basket':      30 * 60 * 1000, // idle cadence (bot.js scheduleBasket: 2min live, 30min idle)
+      // Pollers: half the shared stale limit (is_stale = age > 2x expected), lib/constants pollStaleLimitMin.
+      ...Object.fromEntries(['lol', 'dota', 'cs', 'valorant', 'tennis', 'football', 'mma', 'darts', 'snooker', 'tt',
+        'basket'].map(sp => [sp, require('./lib/constants').pollStaleLimitMin(sp) * 60 * 1000 / 2])),
     };
     const _enrich = (hb, name) => {
       if (!hb || !hb.lastTs) return hb;
