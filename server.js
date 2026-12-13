@@ -37061,6 +37061,24 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
     }
     return;
   }
+  // Previous dashboard (admin modules), kept while the shadow dashboard settles in
+  if (p === '/dashboard-old') {
+    fs.readFile(path.join(__dirname, 'public', 'dashboard-old.html'), 'utf8', (err, html) => {
+      if (err) { res.writeHead(404); res.end('Dashboard not found'); return; }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(html);
+    });
+    return;
+  }
+  // Metrics script for /dashboard
+  if (p === '/shadow-metrics.js') {
+    fs.readFile(path.join(__dirname, 'public', 'shadow-metrics.js'), 'utf8', (err, js) => {
+      if (err) { res.writeHead(404); res.end('shadow-metrics.js not found'); return; }
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(js);
+    });
+    return;
+  }
   // Valorant Lab screen script, loaded by /edge
   if (p === '/val-lab.js') {
     fs.readFile(path.join(__dirname, 'public', 'val-lab.js'), 'utf8', (err, js) => {

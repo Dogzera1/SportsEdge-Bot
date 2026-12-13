@@ -1,0 +1,112 @@
+// Shadow dashboard metrics. Pure functions over normalized rows:
+//   { sport, result, odds, closeOdds, clvPct, pModel, isLive, source, matchKey, ... }
+// Loaded by /dashboard (window.ShadowMetrics) and by tests (module.exports).
+(function () {
+  'use strict';
+
+  const num = (v) => (v == null || v === '' ? null : (Number.isFinite(+v) ? +v : null));
+  const isSettled = (r) => r.result === 'win' || r.result === 'loss';
+
+  // Pending tips carry closeOdds = emission odd and live tips have no comparable close,
+  // so CLV is only meaningful on settled pre-match rows.
+  function clvEligible(r, opts) {
+    if (!isSettled(r) || r.isLive || r.clvPct == null) return false;
+    return !(opts.clvExcludeSource && opts.clvExcludeSource(r.source || ''));
+  }
+
+  function withClv(r) {
+    const odds = num(r.odds), close = num(r.closeOdds);
+    const clvPct = odds > 1 && close > 1 ? (odds / close - 1) * 100 : null;
+    return { ...r, clvPct };
+  }
+
+  function summarize(rows, opts = {}) {
+    const s = { n: 0, settled: 0, wins: 0, losses: 0, voids: 0, pending: 0, matches: 0,
+      roiPct: null, evDeclPct: null, clvPct: null, clvN: 0 };
+    let pl = 0, ev = 0, evN = 0, clv = 0;
+    const keys = new Set();
+    for (const r of rows) {
+      s.n++;
+      if (r.matchKey) keys.add(r.matchKey);
+      const odds = num(r.odds);
+      if (r.result === 'win') { s.wins++; pl += odds - 1; }
+      else if (r.result === 'loss') { s.losses++; pl -= 1; }
+      else if (r.result === 'void' || r.result === 'push') s.voids++;
+      else s.pending++;
+      if (isSettled(r)) {
+        const p = num(r.pModel);
+        if (p != null && p > 0 && p < 1 && odds > 1) { ev += p * odds - 1; evN++; }
+      }
+      if (clvEligible(r, opts)) { clv += r.clvPct; s.clvN++; }
+    }
+    s.settled = s.wins + s.losses;
+    s.matches = keys.size;
+    if (s.settled) s.roiPct = (pl / s.settled) * 100;
+    if (evN) s.evDeclPct = (ev / evN) * 100;
+    if (s.clvN) s.clvPct = clv / s.clvN;
+    return s;
+  }
+
+  function groupBy(rows, keyFn, opts) {
+    const m = new Map();
+    for (const r of rows) {
+      const k = keyFn(r);
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(r);
+    }
+    return [...m].map(([key, rs]) => ({ key, ...summarize(rs, opts) })).sort((a, b) => b.n - a.n);
+  }
+
+  function oddsBucket(odds) {
+    const o = num(odds);
+    if (o == null) return '?';
+    if (o < 1.6) return '<1.6';
+    if (o < 2) return '1.6-2';
+    if (o < 2.5) return '2-2.5';
+    if (o < 4) return '2.5-4';
+    return '>4';
+  }
+
+  const normSport = (s) => (s === 'cs2' ? 'cs' : s || '?');
+
+  function normTip(t) {
+    return withClv({
+      raw: t,
+      id: t.id,
+      sport: normSport(t.sport),
+      at: t.sent_at,
+      result: t.result || null,
+      odds: num(t.odds),
+      closeOdds: num(t.clv_odds),
+      pModel: num(t.model_p_pick),
+      isLive: !!t.is_live,
+      source: t.model_label || '?',
+      market: t.market_type || 'ML',
+      confidence: t.confidence || '?',
+      matchKey: String(t.match_id || 'id:' + t.id).split('::')[0],
+    });
+  }
+
+  function normMt(t) {
+    return {
+      raw: t,
+      id: t.id,
+      sport: normSport(t.sport),
+      at: t.created_at,
+      result: t.result || null,
+      odds: num(t.odd),
+      closeOdds: num(t.close_odd),
+      clvPct: num(t.clv_pct),
+      pModel: num(t.p_model),
+      isLive: !!t.is_live,
+      source: t.model_version || '?',
+      market: t.market || '?',
+      side: t.side || '',
+      matchKey: [t.sport, t.team1, t.team2].join('|'),
+    };
+  }
+
+  const M = { summarize, groupBy, oddsBucket, withClv, normTip, normMt };
+  if (typeof module !== 'undefined' && module.exports) module.exports = M;
+  else window.ShadowMetrics = M;
+})();
