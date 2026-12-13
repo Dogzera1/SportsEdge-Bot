@@ -16584,7 +16584,7 @@ setInterval(load, 60000);
       'darts':       30 * 60 * 1000,
       'snooker':     30 * 60 * 1000,
       'tt':          15 * 60 * 1000,
-      'basket':      10 * 60 * 1000, // 2026-05-06 FIX: basket faltava → is_stale nunca disparava
+      'basket':      30 * 60 * 1000, // idle cadence (bot.js scheduleBasket: 2min live, 30min idle)
     };
     const _enrich = (hb, name) => {
       if (!hb || !hb.lastTs) return hb;
