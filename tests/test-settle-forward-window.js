@@ -39,6 +39,10 @@ module.exports = function (t) {
     const db = seed([{ id: 'w', t1: 'Chelsea', t2: 'Wolverhampton Wanderers', w: 'Chelsea', at: at(2) }]);
     t.assert(findFootballFixtureRow(db, 'Wolves', 'Chelsea', SENT)?.match_id === 'w', 'no match');
   });
+  t.test('football: "Paris FC" (prefix of PSG) still orients PSG x Paris FC', () => {
+    t.assert(pairOrientation('Paris Saint-Germain', 'Paris FC', 'Paris Saint-Germain', 'Paris FC') === 'direct', 'direct');
+    t.assert(pairOrientation('Paris FC', 'Paris Saint-Germain', 'Paris Saint-Germain', 'Paris FC') === 'reversed', 'rev');
+  });
   t.test('football: Pinnacle "Celta Vigo II" fits ESPN "RC Celta Fortuna"', () => {
     const db = seed([{ id: 'cf', t1: 'Las Palmas', t2: 'RC Celta Fortuna', w: 'Draw', at: at(2) }]);
     t.assert(findFootballFixtureRow(db, 'Las Palmas', 'Celta Vigo II', SENT)?.match_id === 'cf', 'no match');
