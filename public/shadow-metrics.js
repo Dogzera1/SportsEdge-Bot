@@ -69,6 +69,16 @@
 
   const normSport = (s) => (s === 'cs2' ? 'cs' : s || '?');
 
+  // A close captured within minutes of the emission is the emission odd itself (the capture
+  // job never saw a later line), not a closing price.
+  const STALE_CLOSE_MS = 10 * 60 * 1000;
+  function closeOf(t) {
+    const sent = Date.parse(String(t.sent_at || '').replace(' ', 'T') + 'Z');
+    const cap = Date.parse(String(t.clv_captured_at || '').replace(' ', 'T') + 'Z');
+    if (Number.isFinite(sent) && Number.isFinite(cap) && cap - sent < STALE_CLOSE_MS) return null;
+    return num(t.clv_odds);
+  }
+
   function normTip(t) {
     return withClv({
       raw: t,
@@ -77,7 +87,7 @@
       at: t.sent_at,
       result: t.result || null,
       odds: num(t.odds),
-      closeOdds: num(t.clv_odds),
+      closeOdds: closeOf(t),
       pModel: num(t.model_p_pick),
       isLive: !!t.is_live,
       source: t.model_label || '?',

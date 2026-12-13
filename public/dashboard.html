@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SportsEdge · Shadow</title>
+<style>
+  :root {
+    --bg: #0b0f14; --surface: #121821; --surface-2: #18202b; --surface-hover: #1d2733;
+    --border: #243040; --border-soft: #1b2430;
+    --text: #e6edf3; --text-dim: #9aa7b4; --text-faint: #6b7886;
+    --primary: #4c9aff; --primary-bg: #4c9aff1f;
+    --success: #3fb950; --success-bg: #3fb9501f;
+    --danger: #f85149; --danger-bg: #f851491f;
+    --warn: #d29922; --warn-bg: #d299221f;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    --radius: 10px; --radius-sm: 6px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--font); }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 0 20px 40px; }
+
+  header.top {
+    position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: blur(6px); border-bottom: 1px solid var(--border-soft);
+  }
+  .bar { max-width: 1320px; margin: 0 auto; padding: 12px 20px; display: flex; gap: 14px;
+    align-items: center; flex-wrap: wrap; }
+  .brand { font-weight: 700; letter-spacing: .2px; margin-right: 6px; }
+  .brand small { color: var(--text-faint); font-weight: 500; margin-left: 6px; }
+  .seg { display: inline-flex; background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius-sm); padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--text-dim); padding: 5px 12px; border-radius: 4px;
+    cursor: pointer; font: inherit; }
+  .seg button.on { background: var(--surface-hover); color: var(--text); }
+  .seg button:hover { color: var(--text); }
+  select, input[type=search] { background: var(--surface); color: var(--text); border: 1px solid var(--border);
+    border-radius: var(--radius-sm); padding: 6px 10px; font: inherit; }
+  .spacer { flex: 1; }
+  .btn { background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: var(--radius-sm);
+    padding: 6px 12px; cursor: pointer; font: inherit; }
+  .btn:hover { background: var(--surface-hover); }
+  .meta { color: var(--text-faint); font-size: 12px; }
+  .meta.warn { color: var(--warn); }
+
+  .kpis { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; margin: 18px 0; }
+  .kpi { background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius); padding: 12px 14px; }
+  .kpi .l { color: var(--text-dim); font-size: 12px; }
+  .kpi .v { font: 600 22px/1.2 var(--font-mono); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .kpi .s { color: var(--text-faint); font-size: 11px; margin-top: 2px; }
+  @media (max-width: 1000px) { .kpis { grid-template-columns: repeat(3, 1fr); } }
+
+  section.card { background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius);
+    margin-bottom: 16px; overflow: hidden; }
+  .card-h { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--border-soft);
+    flex-wrap: wrap; }
+  .card-h h2 { font-size: 15px; margin: 0; font-weight: 600; }
+  .card-h .hint { color: var(--text-faint); font-size: 12px; }
+  .scroll { overflow-x: auto; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 7px 12px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--border-soft); }
+  th { color: var(--text-dim); font-weight: 500; font-size: 12px; position: sticky; top: 0; background: var(--surface); }
+  th.sort { cursor: pointer; user-select: none; }
+  th.sort:hover { color: var(--text); }
+  th.on::after { content: ' ▾'; }
+  th.on.asc::after { content: ' ▴'; }
+  td.n, th.n { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  tbody tr:hover { background: var(--surface-2); }
+  tr.small td { opacity: .5; }
+  .pos { color: var(--success); } .neg { color: var(--danger); } .dim { color: var(--text-faint); }
+  .res { display: inline-block; min-width: 46px; text-align: center; padding: 1px 8px; border-radius: 10px; font-size: 12px; }
+  .res.win { background: var(--success-bg); color: var(--success); }
+  .res.loss { background: var(--danger-bg); color: var(--danger); }
+  .res.void { background: var(--surface-hover); color: var(--text-dim); }
+  .res.pend { background: var(--warn-bg); color: var(--warn); }
+  .live { color: var(--danger); font-size: 11px; font-weight: 600; }
+  .chip { display: inline-block; padding: 0 7px; border-radius: 10px; background: var(--primary-bg); color: var(--primary);
+    font-size: 11px; }
+  .game { max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+  .empty { padding: 28px; text-align: center; color: var(--text-faint); }
+  .more { padding: 10px; text-align: center; }
+  footer { color: var(--text-faint); font-size: 12px; display: flex; justify-content: space-between; margin-top: 8px; }
+  footer a { color: var(--text-dim); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="bar">
+    <div class="brand">SportsEdge<small>shadow</small></div>
+    <div class="seg" id="tabSeg">
+      <button data-v="tips">Tips</button>
+      <button data-v="mt">MT tips</button>
+    </div>
+    <div class="seg" id="winSeg">
+      <button data-v="7">7d</button>
+      <button data-v="30">30d</button>
+      <button data-v="all">tudo</button>
+    </div>
+    <select id="sportSel" title="Esporte"></select>
+    <select id="sourceSel" title="Fonte"></select>
+    <div class="spacer"></div>
+    <span class="meta" id="loadNote"></span>
+    <button class="btn" id="refreshBtn" title="Atualizar">↻</button>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="kpis" id="kpis"></div>
+
+  <section class="card">
+    <div class="card-h">
+      <h2>Desempenho</h2>
+      <div class="seg" id="groupSeg"></div>
+      <span class="hint">ROI em unidade fixa · CLV só de tips settladas pré-jogo · n&lt;20 esmaecido</span>
+    </div>
+    <div class="scroll"><table id="groupTable"></table></div>
+  </section>
+
+  <section class="card">
+    <div class="card-h">
+      <h2>Tips</h2>
+      <div class="seg" id="statusSeg">
+        <button data-v="all">todas</button>
+        <button data-v="settled">settladas</button>
+        <button data-v="pending">pendentes</button>
+      </div>
+      <input type="search" id="search" placeholder="buscar time, liga, pick…">
+      <span class="hint" id="listCount"></span>
+    </div>
+    <div class="scroll"><table id="listTable"></table></div>
+    <div class="more" id="moreBox" hidden><button class="btn" id="moreBtn">mostrar mais</button></div>
+  </section>
+
+  <footer>
+    <span id="updated"></span>
+    <a href="/dashboard-old">painel antigo →</a>
+  </footer>
+</div>
+
+<script src="/shadow-metrics.js"></script>
+<script>
+'use strict';
+const M = window.ShadowMetrics;
+const SPORTS = ['football', 'cs', 'cs2', 'tennis', 'dota2', 'lol', 'valorant', 'basket', 'mma', 'darts', 'snooker',
+  'tabletennis'];
+const LIVE_SOURCE = /live-fair|dota-map/;
+const SMALL_N = 20;
+const PAGE = 100;
+const MT_PAGE = 500;
+const STORE_KEY = 'shadowDash.v1';
+
+const GROUPS = {
+  tips: [
+    { v: 'ssm', label: 'esporte × fonte × mercado', key: (r) => `${r.sport} · ${shortSource(r.source)} · ${r.market}` },
+    { v: 'bucket', label: 'faixa de odd', key: (r) => `${r.sport} · ${M.oddsBucket(r.odds)}` },
+    { v: 'conf', label: 'confiança', key: (r) => `${r.sport} · ${r.confidence}` },
+    { v: 'day', label: 'dia', key: (r) => dayOf(r.at) },
+  ],
+  mt: [
+    { v: 'sms', label: 'esporte × mercado × lado', key: (r) => `${r.sport} · ${r.market} · ${r.side || '—'}` },
+    { v: 'bucket', label: 'faixa de odd', key: (r) => `${r.sport} · ${M.oddsBucket(r.odds)}` },
+    { v: 'model', label: 'modelo', key: (r) => `${r.sport} · ${r.source}` },
+    { v: 'day', label: 'dia', key: (r) => dayOf(r.at) },
+  ],
+};
+
+const state = Object.assign({
+  tab: 'tips', win: '30', sport: '', source: '', group: { tips: 'ssm', mt: 'sms' },
+  status: 'all', search: '', sort: { key: 'n', asc: false },
+}, loadState());
+const data = { tips: [], mt: [], mtDays: null, failed: [], loadedAt: null };
+let shown = PAGE;
+
+function loadState() {
+  try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{}'); } catch (_) { return {}; }
+}
+function saveState() {
+  const { search, ...keep } = state;
+  localStorage.setItem(STORE_KEY, JSON.stringify(keep));
+}
+
+// ── formatting ─────────────────────────────────────────────
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
+  (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const toDate = (s) => (s ? new Date(String(s).replace(' ', 'T').replace(/(\.\d+)?Z?$/, 'Z')) : null);
+function dayOf(s) {
+  const d = toDate(s);
+  return d && !isNaN(d) ? d.toLocaleDateString('sv-SE') : '?';
+}
+function fmtWhen(s) {
+  const d = toDate(s);
+  if (!d || isNaN(d)) return '—';
+  return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+const fmtOdd = (o) => (o == null ? '—' : Number(o).toFixed(2));
+function fmtPct(v, digits = 1) {
+  if (v == null || !isFinite(v)) return '<span class="dim">—</span>';
+  const r = Number(v.toFixed(digits));
+  const cls = r > 0 ? 'pos' : r < 0 ? 'neg' : '';
+  return `<span class="${cls}">${r > 0 ? '+' : ''}${(r === 0 ? 0 : r).toFixed(digits)}%</span>`;
+}
+function shortSource(s) {
+  return String(s || '?').split(' (')[0].replace(/^football-/, '').replace(/\+/g, ' ');
+}
+function resultBadge(r) {
+  if (r === 'win') return '<span class="res win">win</span>';
+  if (r === 'loss') return '<span class="res loss">loss</span>';
+  if (r === 'void' || r === 'push') return `<span class="res void">${r}</span>`;
+  return '<span class="res pend">pend.</span>';
+}
+
+// ── data ───────────────────────────────────────────────────
+async function getJson(url) {
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`${res.status}`);
+  return res.json();
+}
+
+async function loadTips() {
+  const results = await Promise.allSettled(SPORTS.map((s) =>
+    getJson(`/tips-history?sport=${s}&include_shadow=1&include_markets=1&limit=5000`)));
+  const rows = [];
+  const failed = [];
+  results.forEach((r, i) => {
+    if (r.status !== 'fulfilled' || !Array.isArray(r.value)) { failed.push(SPORTS[i]); return; }
+    for (const t of r.value) {
+      if (Number(t.is_shadow) === 1 && Number(t.archived || 0) !== 1) rows.push(M.normTip(t));
+    }
+  });
+  const seen = new Set();
+  data.tips = rows.filter((r) => (seen.has(r.id) ? false : seen.add(r.id)));
+  data.failed = failed;
+}
+
+const mtDaysFor = (win) => (win === 'all' ? 180 : Number(win));
+
+// Full paging on first load / window change; refresh reloads the first page and merges by id.
+async function loadMt(full) {
+  const days = mtDaysFor(state.win);
+  const url = (offset) => `/market-tips-recent?days=${days}&limit=${MT_PAGE}&dedup=1&includeVoid=1&offset=${offset}`;
+  if (full || data.mtDays !== days) {
+    const all = [];
+    for (let offset = 0; ; offset += MT_PAGE) {
+      const page = (await getJson(url(offset))).tips || [];
+      all.push(...page);
+      if (page.length < MT_PAGE) break;
+    }
+    data.mt = all.map(M.normMt);
+    data.mtDays = days;
+    return;
+  }
+  const fresh = ((await getJson(url(0))).tips || []).map(M.normMt);
+  const byId = new Map(data.mt.map((r) => [r.id, r]));
+  for (const r of fresh) byId.set(r.id, r);
+  data.mt = [...byId.values()];
+}
+
+async function load(full) {
+  const note = document.getElementById('loadNote');
+  note.textContent = 'carregando…';
+  note.className = 'meta';
+  try {
+    if (state.tab === 'tips') await loadTips();
+    else await loadMt(full);
+    data.loadedAt = new Date();
+    note.textContent = data.failed.length && state.tab === 'tips' ? `sem dados: ${data.failed.join(', ')}` : '';
+    note.className = data.failed.length && state.tab === 'tips' ? 'meta warn' : 'meta';
+  } catch (e) {
+    note.textContent = `erro ao carregar (${e.message})`;
+    note.className = 'meta warn';
+  }
+  render();
+}
+
+// ── filtering ──────────────────────────────────────────────
+function inWindow(r) {
+  if (state.win === 'all') return true;
+  const d = toDate(r.at);
+  return d && Date.now() - d.getTime() <= Number(state.win) * 86400000;
+}
+function baseRows() {
+  const rows = state.tab === 'tips' ? data.tips : data.mt;
+  return rows.filter((r) => inWindow(r)
+    && (!state.sport || r.sport === state.sport)
+    && (state.tab !== 'tips' || !state.source || r.source === state.source));
+}
+const summaryOpts = () => (state.tab === 'tips' ? { clvExcludeSource: (s) => LIVE_SOURCE.test(s) } : {});
+
+// ── render ─────────────────────────────────────────────────
+function renderControls() {
+  for (const [id, val] of [['tabSeg', state.tab], ['winSeg', state.win], ['statusSeg', state.status]]) {
+    document.querySelectorAll(`#${id} button`).forEach((b) => b.classList.toggle('on', b.dataset.v === val));
+  }
+  const groupSeg = document.getElementById('groupSeg');
+  groupSeg.innerHTML = GROUPS[state.tab].map((g) =>
+    `<button data-v="${g.v}" class="${g.v === state.group[state.tab] ? 'on' : ''}">${g.label}</button>`).join('');
+
+  const rows = state.tab === 'tips' ? data.tips : data.mt;
+  const sports = [...new Set(rows.map((r) => r.sport))].sort();
+  if (state.sport && !sports.includes(state.sport)) sports.push(state.sport);
+  document.getElementById('sportSel').innerHTML = '<option value="">todos os esportes</option>'
+    + sports.map((s) => `<option value="${esc(s)}"${s === state.sport ? ' selected' : ''}>${esc(s)}</option>`).join('');
+
+  const sourceSel = document.getElementById('sourceSel');
+  sourceSel.hidden = state.tab !== 'tips';
+  const sources = [...new Set(data.tips.filter((r) => !state.sport || r.sport === state.sport).map((r) => r.source))].sort();
+  sourceSel.innerHTML = '<option value="">todas as fontes</option>'
+    + sources.map((s) => `<option value="${esc(s)}"${s === state.source ? ' selected' : ''}>${esc(shortSource(s))}</option>`).join('');
+}
+
+function renderKpis(rows) {
+  const s = M.summarize(rows, summaryOpts());
+  const kpi = (l, v, sub = '') => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div>`
+    + `<div class="s">${sub}</div></div>`;
+  document.getElementById('kpis').innerHTML = [
+    kpi(state.tab === 'tips' ? 'Tips' : 'MT tips', s.n, `${s.matches} partidas`),
+    kpi('Settladas', s.settled, s.voids ? `${s.voids} void` : ''),
+    kpi('W–L', `${s.wins}–${s.losses}`, s.settled ? `${((s.wins / s.settled) * 100).toFixed(0)}% acerto` : ''),
+    kpi('ROI', fmtPct(s.roiPct), 'unidade fixa'),
+    kpi('EV declarado', fmtPct(s.evDeclPct), 'média nas settladas'),
+    kpi('CLV', fmtPct(s.clvPct), `n ${s.clvN}`),
+    kpi('Pendentes', s.pending),
+  ].join('');
+}
+
+const GROUP_COLS = [
+  { k: 'key', l: 'grupo' }, { k: 'n', l: 'n', n: 1 }, { k: 'matches', l: 'partidas', n: 1 },
+  { k: 'wins', l: 'W–L', n: 1 }, { k: 'roiPct', l: 'ROI', n: 1 }, { k: 'evDeclPct', l: 'EV decl.', n: 1 },
+  { k: 'clvPct', l: 'CLV', n: 1 }, { k: 'clvN', l: 'n CLV', n: 1 }, { k: 'pending', l: 'pend.', n: 1 },
+];
+
+function renderGroups(rows) {
+  const g = GROUPS[state.tab].find((x) => x.v === state.group[state.tab]) || GROUPS[state.tab][0];
+  const groups = M.groupBy(rows, g.key, summaryOpts());
+  const { key, asc } = state.sort;
+  groups.sort((a, b) => {
+    const x = a[key], y = b[key];
+    if (x == null && y == null) return 0;
+    if (x == null) return 1;
+    if (y == null) return -1;
+    const c = typeof x === 'string' ? x.localeCompare(y) : x - y;
+    return asc ? c : -c;
+  });
+  const table = document.getElementById('groupTable');
+  if (!groups.length) { table.innerHTML = '<tr><td class="empty">Nenhuma tip nesta seleção.</td></tr>'; return; }
+  const head = GROUP_COLS.map((c) => `<th class="sort${c.n ? ' n' : ''}${c.k === key ? ' on' : ''}${c.k === key && asc ? ' asc' : ''}"`
+    + ` data-k="${c.k}">${c.l}</th>`).join('');
+  const body = groups.map((r) => `<tr class="${r.n < SMALL_N ? 'small' : ''}"${r.n < SMALL_N ? ' title="amostra pequena"' : ''}>`
+    + `<td>${esc(r.key)}</td><td class="n">${r.n}</td><td class="n">${r.matches}</td>`
+    + `<td class="n">${r.wins}–${r.losses}</td><td class="n">${fmtPct(r.roiPct)}</td>`
+    + `<td class="n">${fmtPct(r.evDeclPct)}</td><td class="n">${fmtPct(r.clvPct)}</td>`
+    + `<td class="n">${r.clvN || '<span class="dim">0</span>'}</td><td class="n">${r.pending || ''}</td></tr>`).join('');
+  table.innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;
+}
+
+function listRows(rows) {
+  const q = state.search.trim().toLowerCase();
+  return rows.filter((r) => {
+    if (state.status === 'settled' && !r.result) return false;
+    if (state.status === 'pending' && r.result) return false;
+    if (!q) return true;
+    const t = r.raw;
+    return [t.event_name, t.participant1, t.participant2, t.tip_participant, t.team1, t.team2, t.league, t.label,
+      r.source].some((v) => String(v || '').toLowerCase().includes(q));
+  }).sort((a, b) => {
+    // pending first by kickoff order, then most recent settled
+    if (state.status === 'pending') return String(a.at).localeCompare(String(b.at));
+    return String(b.at).localeCompare(String(a.at));
+  });
+}
+
+function clvCell(r) {
+  const excluded = r.isLive || !r.result || r.result === 'void' || r.result === 'push'
+    || (state.tab === 'tips' && LIVE_SOURCE.test(r.source));
+  if (r.clvPct == null) return '<span class="dim">—</span>';
+  return excluded ? `<span class="dim" title="fora do CLV médio">${r.clvPct.toFixed(1)}%</span>` : fmtPct(r.clvPct);
+}
+
+function renderList(rows) {
+  const list = listRows(rows);
+  document.getElementById('listCount').textContent = `${list.length} tips`;
+  const table = document.getElementById('listTable');
+  if (!list.length) {
+    table.innerHTML = '<tr><td class="empty">Nada por aqui.</td></tr>';
+    document.getElementById('moreBox').hidden = true;
+    return;
+  }
+  const page = list.slice(0, shown);
+  const isTips = state.tab === 'tips';
+  const head = isTips
+    ? '<th>data</th><th>esporte</th><th>jogo</th><th>pick</th><th>mercado</th><th class="n">odd</th>'
+      + '<th class="n">fech.</th><th class="n">CLV</th><th>resultado</th><th>fonte</th>'
+    : '<th>data</th><th>esporte</th><th>jogo</th><th>mercado</th><th class="n">odd</th><th class="n">fech.</th>'
+      + '<th class="n">CLV</th><th>resultado</th><th>modelo</th>';
+  const body = page.map((r) => {
+    const t = r.raw;
+    const live = r.isLive ? ' <span class="live">● ao vivo</span>' : '';
+    const game = isTips ? (t.participant1 && t.participant2 ? `${t.participant1} x ${t.participant2}` : t.event_name)
+      : `${t.team1} x ${t.team2}`;
+    const league = isTips ? t.event_name : t.league;
+    const gameCell = `<td class="game" title="${esc(league || '')}">${esc(game)}${live}</td>`;
+    return isTips
+      ? `<tr><td>${fmtWhen(r.at)}</td><td>${esc(r.sport)}</td>${gameCell}<td>${esc(t.tip_participant)}</td>`
+        + `<td>${esc(r.market)}</td><td class="n">${fmtOdd(r.odds)}</td><td class="n">${fmtOdd(r.closeOdds)}</td>`
+        + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result)}</td>`
+        + `<td><span class="chip" title="${esc(r.source)}">${esc(shortSource(r.source))}</span></td></tr>`
+      : `<tr><td>${fmtWhen(r.at)}</td><td>${esc(r.sport)}</td>${gameCell}`
+        + `<td>${esc(t.label || `${r.market} ${t.line == null ? '' : t.line} ${r.side}`)}</td>`
+        + `<td class="n">${fmtOdd(r.odds)}</td><td class="n">${fmtOdd(r.closeOdds)}</td>`
+        + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result)}</td>`
+        + `<td><span class="chip">${esc(r.source)}</span></td></tr>`;
+  }).join('');
+  table.innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;
+  document.getElementById('moreBox').hidden = list.length <= shown;
+}
+
+function render() {
+  renderControls();
+  const rows = baseRows();
+  renderKpis(rows);
+  renderGroups(rows);
+  renderList(rows);
+  document.getElementById('updated').textContent = data.loadedAt
+    ? `atualizado ${data.loadedAt.toLocaleTimeString('pt-BR')} · atualiza a cada 60s` : '';
+}
+
+// ── events ─────────────────────────────────────────────────
+function onSeg(id, fn) {
+  document.getElementById(id).addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-v]');
+    if (b) fn(b.dataset.v);
+  });
+}
+onSeg('tabSeg', (v) => {
+  if (v === state.tab) return;
+  state.tab = v; state.sport = ''; state.sort = { key: 'n', asc: false }; shown = PAGE;
+  saveState(); load(true);
+});
+onSeg('winSeg', (v) => {
+  state.win = v; shown = PAGE; saveState();
+  if (state.tab === 'mt' && data.mtDays !== mtDaysFor(v)) load(true); else render();
+});
+onSeg('groupSeg', (v) => { state.group[state.tab] = v; state.sort = { key: 'n', asc: false }; saveState(); render(); });
+onSeg('statusSeg', (v) => { state.status = v; shown = PAGE; saveState(); render(); });
+document.getElementById('sportSel').addEventListener('change', (e) => {
+  state.sport = e.target.value; state.source = ''; shown = PAGE; saveState(); render();
+});
+document.getElementById('sourceSel').addEventListener('change', (e) => {
+  state.source = e.target.value; shown = PAGE; saveState(); render();
+});
+document.getElementById('search').addEventListener('input', (e) => { state.search = e.target.value; shown = PAGE; render(); });
+document.getElementById('moreBtn').addEventListener('click', () => { shown += PAGE; render(); });
+document.getElementById('refreshBtn').addEventListener('click', () => load(state.tab === 'mt'));
+document.getElementById('groupTable').addEventListener('click', (e) => {
+  const th = e.target.closest('th[data-k]');
+  if (!th) return;
+  const k = th.dataset.k;
+  state.sort = state.sort.key === k ? { key: k, asc: !state.sort.asc } : { key: k, asc: k === 'key' };
+  saveState(); render();
+});
+
+load(true);
+setInterval(() => { if (!document.hidden) load(false); }, 60000);
+</script>
+</body>
+</html>

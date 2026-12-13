@@ -54,6 +54,13 @@ module.exports = function (t) {
       model_label: 'cs-live-fair', match_id: 'cs_ps_1::map2', sport: 'cs2' });
     t.assert(r.matchKey === 'cs_ps_1' && near(r.clvPct, (2 / 1.9 - 1) * 100) && r.sport === 'cs', JSON.stringify(r));
   });
+  t.test('shadow-metrics: close captured at emission is not a close', () => {
+    const base = { result: 'win', odds: 2.5, clv_odds: 2.5, sent_at: '2026-12-10 10:00:00', match_id: 'x' };
+    const stale = M.normTip({ ...base, clv_captured_at: '2026-12-10 10:03:00' });
+    const real = M.normTip({ ...base, clv_odds: 2.4, clv_captured_at: '2026-12-10 18:00:00' });
+    t.assert(stale.closeOdds === null && stale.clvPct === null, JSON.stringify(stale));
+    t.assert(real.closeOdds === 2.4, JSON.stringify(real));
+  });
   t.test('shadow-metrics: normMt maps market tip fields', () => {
     const r = M.normMt({ result: 'loss', odd: 2.19, clv_pct: 5.8, p_model: 0.51, is_live: 0,
       model_version: 'v2', sport: 'football', team1: 'A', team2: 'B' });
