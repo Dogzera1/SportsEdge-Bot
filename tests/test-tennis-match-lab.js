@@ -52,10 +52,13 @@ module.exports = function (t) {
         t.assert(['forte', 'lean', 'lean fraco'].includes(h.label), `label ${h.label}`);
         t.assert(typeof h.divergenceFlag === 'boolean', 'divergenceFlag bool');
         const ml = out.markets.ml;
-        t.assert(Math.abs(ml.fairOddP1 - +(1 / ml.probP1).toFixed(2)) < 0.01, `fairOddP1 ${ml.fairOddP1}`);
+        // fairOdd comes from the unrounded p and prob is shown at 4 decimals, so the two can sit one
+        // cent apart at a rounding boundary (~2% of values, depending on the latest match in the DB).
+        const ROUND_TOL = 0.011;
+        t.assert(Math.abs(ml.fairOddP1 - +(1 / ml.probP1).toFixed(2)) < ROUND_TOL, `fairOddP1 ${ml.fairOddP1}`);
         t.assert(Array.isArray(out.markets.handicapGames) && out.markets.handicapGames.length > 0, 'handicapGames');
         t.assert(Array.isArray(out.markets.totalGames) && out.markets.totalGames.length > 0, 'totalGames');
-        out.markets.handicapGames.forEach(r => t.assert(r.prob >= 0 && r.prob <= 1 && Math.abs(r.fairOdd - +(1 / r.prob).toFixed(2)) < 0.01, `hg ${r.line}`));
+        out.markets.handicapGames.forEach(r => t.assert(r.prob >= 0 && r.prob <= 1 && Math.abs(r.fairOdd - +(1 / r.prob).toFixed(2)) < ROUND_TOL, `hg ${r.line}`));
         t.assert(['profiles', 'solved'].includes(out.serve.source), `serve source ${out.serve.source}`);
       });
       t.test('analyzeTennisMatch real-DB: edge computed when bookOdds given', () => {
