@@ -9052,16 +9052,17 @@ const server = http.createServer(async (req, res) => {
     if (!dbOk) alerts.push({ id: 'db_error', severity: 'critical', msg: 'SQLite connection falhou' });
     // OddsPapi descontinuado — odds esports agora vêm de Pinnacle. Alerta suprimido
     // por padrão; reative setando ODDSPAPI_ALERT_ENABLED=true se voltar a usar OddsPapi.
-    if (!ODDSPAPI_KEY && /^(1|true|yes)$/i.test(String(process.env.ODDSPAPI_ALERT_ENABLED || ''))) {
+    const _oddspapiAlerts = /^(1|true|yes)$/i.test(String(process.env.ODDSPAPI_ALERT_ENABLED || ''));
+    if (!ODDSPAPI_KEY && _oddspapiAlerts) {
       alerts.push({ id: 'oddspapi_key_missing', severity: 'critical', msg: 'ODDS_API_KEY/ODDSPAPI_KEY ausente — odds esports indisponíveis' });
     }
     if (THE_ODDS_API_KEY && theOddsQuota.pct >= 80) {
       alerts.push({ id: 'theodds_quota_high', severity: theOddsQuota.pct >= 95 ? 'critical' : 'warning', msg: `The Odds API quota em ${theOddsQuota.pct}% (${theOddsQuota.used}/${theOddsQuota.cap})` });
     }
-    if (oddspapiBackoffSec > 3600) {
+    if (_oddspapiAlerts && oddspapiBackoffSec > 3600) {
       alerts.push({ id: 'oddspapi_backoff_long', severity: 'warning', msg: `OddsPapi 429 backoff ativo há ${Math.round(oddspapiBackoffSec/60)} min` });
     }
-    if (ODDSPAPI_KEY && lastEsportsOddsUpdate === 0 && Date.now() - _serverStartTs > 30 * 60 * 1000) {
+    if (_oddspapiAlerts && ODDSPAPI_KEY && lastEsportsOddsUpdate === 0 && Date.now() - _serverStartTs > 30 * 60 * 1000) {
       alerts.push({ id: 'oddspapi_never_synced', severity: 'critical', msg: 'OddsPapi nunca sincronizou desde o boot (>30min) — verifique chave/quota' });
     }
     if (stale) {

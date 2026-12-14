@@ -26076,11 +26076,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
 
 // ── Validação de variáveis de ambiente ──
 (function validateEnv() {
-  const oddsKeyPresent = !!(process.env.ODDS_API_KEY || process.env.ODDSPAPI_KEY || process.env.ODDS_PAPI_KEY || process.env.ESPORTS_ODDS_KEY);
   // Chaves globais obrigatórias para operação mínima
   const globalRequired = [
     ['DEEPSEEK_API_KEY', !!process.env.DEEPSEEK_API_KEY, 'IA desativada — nenhuma tip será gerada'],
-    ['ODDS_API_KEY',     oddsKeyPresent,                  'odds esports indisponíveis'],
   ];
   for (const [key, present, reason] of globalRequired) {
     if (!present) log('WARN', 'ENV', `${key} ausente — ${reason}`);
