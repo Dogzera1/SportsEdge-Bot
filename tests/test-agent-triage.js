@@ -135,6 +135,13 @@ module.exports = async function (t) {
     t.assert(triage.aiBalanceFindings(log, '2026-12-13', now).length === 1, 'post-midnight 402s missed');
   });
 
+  await t.test('triage: 3 Claude plan limit 429s in the last 2h raise infra/ai_plan_limit high', () => {
+    const planLine = (hms) => `[server.js] [${hms}] [WARN] [AI] Claude CLI ai_failed (429): Claude AI usage limit reached`;
+    const fs = triage.aiBalanceFindings(['17:10:00', '17:30:00', '17:55:00'].map(planLine).join('\n'), '2026-12-13', NOW);
+    t.assert(fs.length === 1 && fs[0].key === 'infra:ai_plan_limit:claude_plan' && fs[0].severity === 'high',
+      JSON.stringify(fs));
+  });
+
   await t.test('triage: fewer than 3 AI 402s is not a finding', () => {
     const log = ['17:30:00', '17:55:00'].map(aiLine).join('\n');
     t.assert(triage.aiBalanceFindings(log, '2026-12-13', NOW).length === 0, 'two 402s flagged');

@@ -19,5 +19,8 @@ Para cada achado recebido:
 - `ai_no_balance`: a IA (`evidence.provider`) responde HTTP 402 sem saldo. Não há correção em código:
   só **alerta** dizendo que o usuário precisa recarregar o crédito e que as tips que passam pela IA
   (futebol, tênis, MMA, LoL) não saem até lá. Não troque de provedor nem mexa em chave.
+- `ai_plan_limit`: a IA das tips (Claude CLI no plano Max do usuário) bateu o limite de uso. Não há correção
+  em código: só **alerta** que as tips com IA param até a cota renovar e que o Claude Code do usuário usa a
+  mesma cota. Não troque de provedor, não mexa em login nem reinicie nada.
 
 Nunca mate nem suba processos à mão: reinício só acontece dentro do `apply-commit.js`. Devolva `{ fixes, proposals, alerts }`.
