@@ -20397,6 +20397,14 @@ async function pollTennis(runOnce = false) {
           }
         } catch (e) { reportBug('TENNIS-MODEL', e); }
 
+        if (tennisModelResult && Number.isFinite(tennisModelResult.modelP1)) {
+          // Keep 30% of the model's gap to the devigged Pinnacle line (lib/edge-shrink,
+          // TENNIS_ML_EDGE_SHRINK / TENNIS_MT_EDGE_SHRINK override).
+          const _pA = require('./lib/edge-shrink').anchorTwoWay('tennis', 'ml', tennisModelResult.modelP1, o.t1, o.t2);
+          tennisModelResult.modelP1 = _pA;
+          tennisModelResult.modelP2 = 1 - _pA;
+        }
+
         let mlResultTennis;
         if (tennisModelResult && tennisModelResult.confidence >= 0.4) {
           // Modelo específico de tennis tem confiança suficiente — usar como primário

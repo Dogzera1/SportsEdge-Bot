@@ -48,8 +48,9 @@ module.exports = function (t) {
     t.assert(Math.abs(got - (fair + 0.3 * (0.422 - fair))) < 1e-9, String(got));
     t.assert(anchorTwoWay('basket', 'ml', 0.422, 3.71, null, {}) === 0.422, 'no other price → model');
   });
-  t.test('resolveShrink default 1.0 (no env)', () => {
-    t.assert(resolveShrink('handicapGames', {}) === 1.0);
+  t.test('resolveShrink tennis default 0.3 (no env)', () => {
+    t.assert(resolveShrink('handicapGames', {}) === 0.3);
+    t.assert(resolveShrink('ml', {}, 'tennis') === 0.3);
   });
   t.test('resolveShrink blanket TENNIS_MT_EDGE_SHRINK', () => {
     t.assert(resolveShrink('handicapGames', { TENNIS_MT_EDGE_SHRINK: '0.6' }) === 0.6);
@@ -58,7 +59,7 @@ module.exports = function (t) {
     t.assert(resolveShrink('handicapGames', { TENNIS_MT_EDGE_SHRINK: '0.6', TENNIS_HG_EDGE_SHRINK: '0.4' }) === 0.4);
   });
   t.test('resolveShrink out-of-range ignored → default', () => {
-    t.assert(resolveShrink('handicapGames', { TENNIS_HG_EDGE_SHRINK: '9' }) === 1.0);
+    t.assert(resolveShrink('handicapGames', { TENNIS_HG_EDGE_SHRINK: '9' }) === 0.3);
   });
   t.test('resolveShrink totalGames maps to TG tag', () => {
     t.assert(resolveShrink('totalGames', { TENNIS_TG_EDGE_SHRINK: '0.7' }) === 0.7);

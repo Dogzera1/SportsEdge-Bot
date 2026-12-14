@@ -183,7 +183,7 @@ module.exports = function runTests(t) {
       const markov = _markovMock();
       const markets = { gamesHandicaps: [{ line: 1.5, oddsHome: 2.20, oddsAway: 1.70, kind: 'games' }] };
       const args = { markov, markets, minEv: 4, minOdd: 1.50, maxEv: 60 };
-      delete process.env.TENNIS_HG_EDGE_SHRINK; // shrink=1 (no-op)
+      process.env.TENNIS_HG_EDGE_SHRINK = '1'; // no-op
       const base = scanTennisMarkets(args).find(x => x.market === 'handicapGames' && x.side === 'home');
       process.env.TENNIS_HG_EDGE_SHRINK = '0.5';
       const shrunk = scanTennisMarkets(args).find(x => x.market === 'handicapGames' && x.side === 'home');
