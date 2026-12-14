@@ -14,7 +14,7 @@ const failures = [];
 // entre t.test calls como banca-delta + log-ring-buffer). Suporta async opcional:
 // se fn() retornar Promise, t.test retorna Promise que mod async pode awaitar.
 // Pattern pra integration tests: module.exports = async function(t) { await t.test(...) }
-function makeT(suite) {
+function makeT(suite, pending) {
   return {
     test(name, fn) {
       let r;
@@ -33,7 +33,7 @@ function makeT(suite) {
         return;
       }
       // Async test: retorna Promise. Caller (mod async) pode awaitar pra bloquear.
-      return r.then(
+      const done = r.then(
         () => { pass++; console.log(`  ✓ ${name}`); },
         (e) => {
           fail++;
@@ -41,6 +41,8 @@ function makeT(suite) {
           console.log(`  ✗ ${name}\n     ${e.message}`);
         }
       );
+      pending.push(done);
+      return done;
     },
     assert(cond, msg) {
       if (!cond) throw new Error(msg || 'assertion failed');
@@ -66,7 +68,11 @@ async function main() {
     }
     // mod pode ser sync (chama t.test inline, ignora retorno) ou async (await t.test).
     // await mod() funciona pros dois: sync retorna undefined → await é no-op.
-    await mod(makeT(suite));
+    // Await this file's async tests before the next file, so one file's env/state changes and
+    // failures never leak into another's output.
+    const pending = [];
+    await mod(makeT(suite, pending));
+    await Promise.all(pending);
   }
 
   console.log(`\n${pass} passed, ${fail} failed`);
