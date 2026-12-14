@@ -25919,6 +25919,10 @@ async function runAutoBasket() {
       const odd1 = parseFloat(match.odds.t1) || 0;
       const odd2 = parseFloat(match.odds.t2) || 0;
       if (odd1 <= 1.01 || odd2 <= 1.01) continue;
+      // The Elo/trained blend sits 10-15pp off Pinnacle: keep 30% of its gap to the devigged line
+      // (lib/edge-shrink, BASKET_ML_EDGE_SHRINK / BASKET_MT_EDGE_SHRINK override).
+      pHome = require('./lib/edge-shrink').anchorTwoWay('basket', 'ml', pHome, odd1, odd2);
+      pAway = 1 - pHome;
       const ev1 = pHome * odd1 - 1;
       const ev2 = pAway * odd2 - 1;
       const direction = ev1 >= ev2 ? 't1' : 't2';

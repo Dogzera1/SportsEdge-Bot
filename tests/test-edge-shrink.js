@@ -41,6 +41,13 @@ module.exports = function (t) {
     t.assert(resolveShrink('handicap', { FOOTBALL_MT_EDGE_SHRINK: '0.5' }, 'football') === 0.5);
     t.assert(resolveShrink('totals', { FOOTBALL_MT_EDGE_SHRINK: '0.5', FOOTBALL_TOTALS_EDGE_SHRINK: '0.2' }, 'football') === 0.2);
   });
+  t.test('anchorTwoWay keeps 30% of the basket model gap to the devigged line', () => {
+    const { anchorTwoWay } = require('../lib/edge-shrink');
+    const fair = (1 / 3.71) / (1 / 3.71 + 1 / 1.33);
+    const got = anchorTwoWay('basket', 'ml', 0.422, 3.71, 1.33, {});
+    t.assert(Math.abs(got - (fair + 0.3 * (0.422 - fair))) < 1e-9, String(got));
+    t.assert(anchorTwoWay('basket', 'ml', 0.422, 3.71, null, {}) === 0.422, 'no other price → model');
+  });
   t.test('resolveShrink default 1.0 (no env)', () => {
     t.assert(resolveShrink('handicapGames', {}) === 1.0);
   });
