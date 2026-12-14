@@ -16,5 +16,8 @@ Para cada achado recebido:
   (alerta); código → correção com teste.
 - `new_error`: ache onde o erro nasce (grep da tag), reproduza num teste, corrija se for fora de dinheiro;
   senão proposta. Ex.: `no such column` = query com coluna inexistente.
+- `ai_no_balance`: a IA (`evidence.provider`) responde HTTP 402 sem saldo. Não há correção em código:
+  só **alerta** dizendo que o usuário precisa recarregar o crédito e que as tips que passam pela IA
+  (futebol, tênis, MMA, LoL) não saem até lá. Não troque de provedor nem mexa em chave.
 
 Nunca mate nem suba processos à mão: reinício só acontece dentro do `apply-commit.js`. Devolva `{ fixes, proposals, alerts }`.

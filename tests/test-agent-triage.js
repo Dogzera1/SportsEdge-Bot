@@ -113,6 +113,33 @@ module.exports = async function (t) {
     t.assert(fs.length === 1 && fs[0].evidence.signature.includes('PINNACLE'), JSON.stringify(fs));
   });
 
+  // Log lines carry UTC clock time; the file is named by local day (UTC-3).
+  const aiLine = (hms) => `[server.js] [${hms}] [WARN] [AI] DeepSeek HTTP 402 body={"error":{"message":"Insufficient Balance"}}`;
+
+  await t.test('triage: 3 AI 402s in the last 2h raise infra/ai_no_balance high', () => {
+    const log = ['17:10:00', '17:30:00', '17:55:00'].map(aiLine).join('\n');
+    const fs = triage.aiBalanceFindings(log, '2026-12-13', NOW);
+    t.assert(fs.length === 1 && fs[0].key === 'infra:ai_no_balance:deepseek' && fs[0].severity === 'high',
+      JSON.stringify(fs));
+    t.assert(fs[0].evidence.count === 3, JSON.stringify(fs[0].evidence));
+  });
+
+  await t.test('triage: AI 402s older than 2h are not a finding', () => {
+    const log = ['14:00:00', '14:30:00', '15:00:00'].map(aiLine).join('\n');
+    t.assert(triage.aiBalanceFindings(log, '2026-12-13', NOW).length === 0, 'old 402s flagged');
+  });
+
+  await t.test('triage: AI 402s right after UTC midnight count in the local day file', () => {
+    const now = Date.parse('2026-12-14T01:00:00Z'); // local day 2026-12-13
+    const log = ['00:10:00', '00:20:00', '00:50:00'].map(aiLine).join('\n');
+    t.assert(triage.aiBalanceFindings(log, '2026-12-13', now).length === 1, 'post-midnight 402s missed');
+  });
+
+  await t.test('triage: fewer than 3 AI 402s is not a finding', () => {
+    const log = ['17:30:00', '17:55:00'].map(aiLine).join('\n');
+    t.assert(triage.aiBalanceFindings(log, '2026-12-13', NOW).length === 0, 'two 402s flagged');
+  });
+
   await t.test('triage: launcher heartbeat older than 5 min is infra/launcher_down high', () => {
     const fs = triage.infraFindings({ serverUp: true, heartbeat: { ts: iso(NOW - 6 * 60 * 1000) }, nowMs: NOW });
     const f = fs.find((x) => x.key === 'infra:launcher_down');
