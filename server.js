@@ -2187,15 +2187,16 @@ async function fetchEsportsOddsOneBatch(batch, batchIndex0, totalBatches) {
 // ── Live fair-odds alerts, LoL + CS2 (docs/superpowers/specs/2026-12-09-lol-live-fair-odds-design.md,
 // 2026-12-09-cs-live-fair-odds-design.md) ──
 // Runs right after each Pinnacle live refresh (no own cron). On a ≥5pp move of the de-vigged line it
-// records a SHADOW tip at the minimum odd worth taking at a BR book (P2). No Telegram DM (removed 2026-12-14).
+// records a SHADOW tip at the minimum odd worth taking at a BR book (P2), mirrored to the admins in the
+// standard shadow DM format when SHADOW_TIPS_DM=true (lib/shadow-dm).
 const _LIVE_FAIR_SPORTS = {
   lol: {
-    enabledEnv: 'LOL_LIVE_FAIR_ENABLED', tag: 'LOL-LIVE-FAIR', psPrefix: 'ps_',
+    enabledEnv: 'LOL_LIVE_FAIR_ENABLED', tokenEnv: 'TELEGRAM_TOKEN_ESPORTS', tag: 'LOL-LIVE-FAIR', psPrefix: 'ps_',
     psMatches: () => getPandaScoreLolMatches(), aliases: LOL_ALIASES,
     entries: async () => require('./lib/lol-live-fair').lolEntriesFromOddsCache(oddsCache),
   },
   cs: {
-    enabledEnv: 'CS_LIVE_FAIR_ENABLED', tag: 'CS-LIVE-FAIR', psPrefix: 'cs_ps_',
+    enabledEnv: 'CS_LIVE_FAIR_ENABLED', tokenEnv: 'TELEGRAM_TOKEN_CS', tag: 'CS-LIVE-FAIR', psPrefix: 'cs_ps_',
     psMatches: () => getPandaScoreCsMatches(), aliases: CS_ALIASES,
     entries: async () => require('./lib/lol-live-fair').csEntriesFromPinnacle(await getPinnacleCsMatches()),
   },
@@ -2269,6 +2270,25 @@ async function _recordLiveFairTip(sport, q, move) {
   const marketLabel = q.market === 'map'
     ? `Mapa ${q.period}${score ? ` (${score})` : ''}`
     : `Série (${[score, `mapa ${q.mapInPlay} em jogo`].filter(Boolean).join(', ')})`;
+  if (tipId) {
+    const sd = require('./lib/shadow-dm');
+    const { httpsPost } = require('./lib/utils');
+    const send = async (token, chatId, text) => {
+      const url = `https://api.telegram.org/bot${token}/sendMessage`;
+      let r = await httpsPost(url, { chat_id: chatId, text, parse_mode: 'Markdown' }, {}, 10000);
+      // Markdown parse error (team names with "_" / "*") → plain text rather than lose the tip.
+      if (r.status === 400) r = await httpsPost(url, { chat_id: chatId, text: text.replace(/[*_`]/g, '') }, {}, 10000);
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+    };
+    const r = await sd.sendShadowDM({
+      adminIds: String(process.env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean),
+      token: String(process.env[_LIVE_FAIR_SPORTS[sport].tokenEnv] || '').trim(),
+      text: sd.liveFairShadowText({ sport, team1: q.team1, team2: q.team2, league: q.league, marketLabel,
+        pick: p.pick, minOdd: p.minOdd, fairP: p.fairP, tipId }),
+      send,
+    });
+    if (r.errors.length) log('WARN', tag, `shadow DM: ${r.errors.join('; ')}`);
+  }
   log('INFO', tag, `alert ${q.team1} vs ${q.team2} ${marketLabel}: ${p.pick} ≥${p.minOdd.toFixed(2)}` +
     ` (+${move.deltaPp.toFixed(1)}pp) tip=${tipId || '-'}`);
 }
