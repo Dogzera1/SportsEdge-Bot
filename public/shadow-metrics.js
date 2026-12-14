@@ -133,7 +133,14 @@
     };
   }
 
-  const M = { summarize, groupBy, oddsBucket, withClv, normTip, normMt, unitProfit };
+  // Declared EV of one tip (pending too), from the model probability and the odd taken.
+  function evPct(r) {
+    const p = num(r.pModel);
+    const odds = num(r.odds);
+    return p != null && p > 0 && p < 1 && odds > 1 ? (p * odds - 1) * 100 : null;
+  }
+
+  const M = { summarize, groupBy, oddsBucket, withClv, normTip, normMt, unitProfit, evPct };
   if (typeof module !== 'undefined' && module.exports) module.exports = M;
   else window.ShadowMetrics = M;
 })();

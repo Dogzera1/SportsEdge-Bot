@@ -377,6 +377,15 @@ function listRows(rows) {
   }).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 
+// EV above 20% is almost always the model, not the market, being wrong: flag it.
+const EV_SUSPECT_PCT = 20;
+function evCell(r) {
+  const ev = M.evPct(r);
+  if (ev == null) return '<span class="dim">—</span>';
+  return ev > EV_SUSPECT_PCT
+    ? `<span class="neg" title="EV acima de ${EV_SUSPECT_PCT}%: provável erro do modelo">⚠ +${ev.toFixed(1)}%</span>`
+    : fmtPct(ev);
+}
 function clvCell(r) {
   const excluded = r.isLive || !r.result || r.result === 'void' || r.result === 'push'
     || (state.tab === 'tips' && LIVE_SOURCE.test(r.source));
@@ -396,10 +405,10 @@ function renderList(rows) {
   const page = list.slice(0, shown);
   const isTips = state.tab === 'tips';
   const head = isTips
-    ? '<th>data</th><th>esporte</th><th>jogo</th><th>pick</th><th>mercado</th><th class="n">odd</th>'
+    ? '<th>data</th><th>esporte</th><th>jogo</th><th>pick</th><th>mercado</th><th class="n">odd</th><th class="n">EV</th>'
       + '<th class="n">stake</th><th class="n">fech.</th><th class="n">CLV</th><th>resultado</th>'
       + '<th class="n">lucro</th><th>fonte</th>'
-    : '<th>data</th><th>esporte</th><th>jogo</th><th>mercado</th><th class="n">odd</th><th class="n">stake</th>'
+    : '<th>data</th><th>esporte</th><th>jogo</th><th>mercado</th><th class="n">odd</th><th class="n">EV</th><th class="n">stake</th>'
       + '<th class="n">fech.</th><th class="n">CLV</th><th>resultado</th><th class="n">lucro</th><th>modelo</th>';
   const body = page.map((r) => {
     const t = r.raw;
@@ -410,13 +419,15 @@ function renderList(rows) {
     const gameCell = `<td class="game" title="${esc(league || '')}">${esc(game)}${live}</td>`;
     return isTips
       ? `<tr><td>${fmtWhen(r.at)}</td><td>${esc(r.sport)}</td>${gameCell}<td>${esc(t.tip_participant)}</td>`
-        + `<td>${esc(r.market)}</td><td class="n">${fmtOdd(r.odds)}</td><td class="n">${fmtStake(r.stake)}</td>`
+        + `<td>${esc(r.market)}</td><td class="n">${fmtOdd(r.odds)}</td><td class="n">${evCell(r)}</td>`
+        + `<td class="n">${fmtStake(r.stake)}</td>`
         + `<td class="n">${fmtOdd(r.closeOdds)}</td>`
         + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
         + `<td><span class="chip" title="${esc(r.source)}">${esc(shortSource(r.source))}</span></td></tr>`
       : `<tr><td>${fmtWhen(r.at)}</td><td>${esc(r.sport)}</td>${gameCell}`
         + `<td>${esc(t.label || `${r.market} ${t.line == null ? '' : t.line} ${r.side}`)}</td>`
-        + `<td class="n">${fmtOdd(r.odds)}</td><td class="n">${fmtStake(r.stake)}</td><td class="n">${fmtOdd(r.closeOdds)}</td>`
+        + `<td class="n">${fmtOdd(r.odds)}</td><td class="n">${evCell(r)}</td><td class="n">${fmtStake(r.stake)}</td>`
+        + `<td class="n">${fmtOdd(r.closeOdds)}</td>`
         + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
         + `<td><span class="chip">${esc(r.source)}</span></td></tr>`;
   }).join('');

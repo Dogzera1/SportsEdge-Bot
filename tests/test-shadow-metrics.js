@@ -90,6 +90,11 @@ module.exports = function (t) {
     t.assert(M.unitProfit({ result: 'void', odds: 1.9, stake: 2 }) === 0, 'void');
     t.assert(M.unitProfit({ result: null, odds: 1.9, stake: 2 }) === null, 'pending');
   });
+  t.test('shadow-metrics: evPct per tip from model p and odd, pending included', () => {
+    t.assert(near(M.evPct({ pModel: 0.6829, odds: 2, result: null }), 36.58), 'pending EV');
+    t.assert(M.evPct({ pModel: null, odds: 2 }) === null, 'no p');
+    t.assert(M.evPct({ pModel: 0.6, odds: 1 }) === null, 'bad odd');
+  });
   t.test('shadow-metrics: groupBy sorts by n desc', () => {
     const g = M.groupBy([row({ source: 'a' }), row({ source: 'b' }), row({ source: 'b' })], (r) => r.source);
     t.assert(g[0].key === 'b' && g[0].n === 2 && g[1].key === 'a', JSON.stringify(g.map((x) => x.key)));
