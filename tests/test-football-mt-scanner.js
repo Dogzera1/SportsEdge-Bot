@@ -17,6 +17,9 @@ function _trainedMarketsBasic() {
 }
 
 module.exports = function runTests(t) {
+  // The scanner tests below check pricing logic on the raw model; the market blend has its own tests.
+  const prevShrink = process.env.FOOTBALL_MT_EDGE_SHRINK;
+  process.env.FOOTBALL_MT_EDGE_SHRINK = '1';
   t.test('input vazio retorna array vazio', () => {
     t.assert(Array.isArray(scanFootballMarkets({})));
     t.assert(scanFootballMarkets({ pinMarkets: null, trainedMarkets: null }).length === 0);
@@ -127,4 +130,33 @@ module.exports = function runTests(t) {
     });
     t.assert(tips.length === 0, 'BTTS pYes=0.50 odd=1.95 → EV=-2.5%, abaixo de minEv');
   });
+  t.test('handicap pModel is blended 30/70 with the devigged Pinnacle line by default', () => {
+    delete process.env.FOOTBALL_MT_EDGE_SHRINK;
+    const tips = scanFootballMarkets({
+      pinMarkets: { handicaps: [{ line: -0.5, oddsHome: 2.0, oddsAway: 1.9 }] },
+      trainedMarkets: { ah: { '-0.5': { home: 0.68, away: 0.32 } } },
+      minEv: 0, minPmodel: 0.1, minOdd: 1.01, maxOdd: 99,
+    });
+    process.env.FOOTBALL_MT_EDGE_SHRINK = '1';
+    const fair = 0.5 / (0.5 + 1 / 1.9);
+    const want = fair + 0.3 * (0.68 - fair);
+    const home = tips.find((x) => x.market === 'handicap' && x.side === 'home');
+    t.assert(home && Math.abs(home.pModel - want) < 1e-4, JSON.stringify(home));
+    t.assert(home.pModelRaw === 0.68, 'raw kept');
+    t.assert(Math.abs(home.ev - (want * 2.0 - 1) * 100) < 0.01, `ev ${home.ev}`);
+  });
+
+  t.test('blend can push a tip under minEv', () => {
+    delete process.env.FOOTBALL_MT_EDGE_SHRINK;
+    const tips = scanFootballMarkets({
+      pinMarkets: { totals: [{ line: 2.5, oddsOver: 2.10, oddsUnder: 1.85 }] },
+      trainedMarkets: _trainedMarketsBasic(),
+      minEv: 5, minPmodel: 0.40, minOdd: 1.50, maxOdd: 4.0,
+    });
+    process.env.FOOTBALL_MT_EDGE_SHRINK = '1';
+    t.assert(!tips.some((x) => x.market === 'totals' && x.side === 'over'), 'raw EV 15.5% → blended ~3.5% dropped');
+  });
+
+  if (prevShrink === undefined) delete process.env.FOOTBALL_MT_EDGE_SHRINK;
+  else process.env.FOOTBALL_MT_EDGE_SHRINK = prevShrink;
 };

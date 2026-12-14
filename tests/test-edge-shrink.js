@@ -29,6 +29,18 @@ module.exports = function (t) {
   });
 
   // ── resolveShrink ────────────────────────────────────────────────
+  t.test('devigTwoWay removes the margin from a two-way price', () => {
+    const { devigTwoWay } = require('../lib/edge-shrink');
+    t.assert(Math.abs(devigTwoWay(2.0, 1.9) - (0.5 / (0.5 + 1 / 1.9))) < 1e-9, 'fair');
+    t.assert(devigTwoWay(2.0, null) === null && devigTwoWay(1, 2) === null, 'invalid → null');
+  });
+  t.test('resolveShrink football defaults to 0.3', () => {
+    t.assert(resolveShrink('handicap', {}, 'football') === 0.3);
+  });
+  t.test('resolveShrink football env hierarchy', () => {
+    t.assert(resolveShrink('handicap', { FOOTBALL_MT_EDGE_SHRINK: '0.5' }, 'football') === 0.5);
+    t.assert(resolveShrink('totals', { FOOTBALL_MT_EDGE_SHRINK: '0.5', FOOTBALL_TOTALS_EDGE_SHRINK: '0.2' }, 'football') === 0.2);
+  });
   t.test('resolveShrink default 1.0 (no env)', () => {
     t.assert(resolveShrink('handicapGames', {}) === 1.0);
   });
