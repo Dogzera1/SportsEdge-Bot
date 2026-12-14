@@ -2403,7 +2403,7 @@ async function fetchLoLOddsFromPinnacle() {
     log('INFO', 'ODDS', `Pinnacle LoL: ${cached} partidas cacheadas (${liveCount} live, ${cached - liveCount} upcoming)`);
     try { require('./lib/feed-heartbeat').markFeedSuccess('pinnacle', 'lol', cached); } catch (_) {}
   } catch (e) {
-    log('ERROR', 'ODDS', `Pinnacle LoL: ${e.message}`);
+    log(pinnacle.outageLogLevel(e), 'ODDS', `Pinnacle LoL: ${e.message}`);
     try { require('./lib/feed-heartbeat').markFeedFailure('pinnacle', 'lol', e.message); } catch (_) {}
   }
 }
@@ -3527,7 +3527,7 @@ async function getPinnacleBasketMatches() {
     try { require('./lib/feed-heartbeat').markFeedSuccess('pinnacle', 'basket', matches.length); } catch (_) {}
     return matches;
   } catch (e) {
-    log('ERROR', 'BASKET', `Pinnacle: ${e.message}`);
+    log(pinnacle.outageLogLevel(e), 'BASKET', `Pinnacle: ${e.message}`);
     try { require('./lib/feed-heartbeat').markFeedFailure('pinnacle', 'basket', e.message); } catch (_) {}
     return [];
   }
@@ -3697,7 +3697,7 @@ async function getPinnacleTennisMatches() {
     try { require('./lib/feed-heartbeat').markFeedSuccess('pinnacle', 'tennis', matches.length); } catch (_) {}
     return matches;
   } catch (e) {
-    log('ERROR', 'ODDS', `Pinnacle Tennis: ${e.message}`);
+    log(pinnacle.outageLogLevel(e), 'ODDS', `Pinnacle Tennis: ${e.message}`);
     try { require('./lib/feed-heartbeat').markFeedFailure('pinnacle', 'tennis', e.message); } catch (_) {}
     return [];
   }
@@ -3737,7 +3737,7 @@ async function getPinnacleTableTennisMatches() {
     log('INFO', 'ODDS', `Pinnacle Table Tennis: ${matches.length} partidas cacheadas`);
     return matches;
   } catch (e) {
-    log('ERROR', 'ODDS', `Pinnacle Table Tennis: ${e.message}`);
+    log(pinnacle.outageLogLevel(e), 'ODDS', `Pinnacle Table Tennis: ${e.message}`);
     return [];
   }
 }
@@ -3806,7 +3806,7 @@ async function getPinnacleDotaMatches() {
     try { require('./lib/feed-heartbeat').markFeedSuccess('pinnacle', 'dota2', matches.length); } catch (_) {}
     return matches;
   } catch (e) {
-    log('ERROR', 'ODDS', `Pinnacle Dota 2: ${e.message}`);
+    log(pinnacle.outageLogLevel(e), 'ODDS', `Pinnacle Dota 2: ${e.message}`);
     try { require('./lib/feed-heartbeat').markFeedFailure('pinnacle', 'dota2', e.message); } catch (_) {}
     return [];
   }
@@ -3867,7 +3867,7 @@ async function getPinnacleMmaMatches() {
     try { require('./lib/feed-heartbeat').markFeedSuccess('pinnacle', 'mma', matches.length); } catch (_) {}
     return matches;
   } catch (e) {
-    log('ERROR', 'ODDS', `Pinnacle MMA: ${e.message}`);
+    log(pinnacle.outageLogLevel(e), 'ODDS', `Pinnacle MMA: ${e.message}`);
     try { require('./lib/feed-heartbeat').markFeedFailure('pinnacle', 'mma', e.message); } catch (_) {}
     return [];
   }
@@ -3919,7 +3919,7 @@ async function getPinnacleDartsMatches() {
     try { require('./lib/feed-heartbeat').markFeedSuccess('pinnacle', 'darts', matches.length); } catch (_) {}
     return matches;
   } catch (e) {
-    log('ERROR', 'ODDS', `Pinnacle Darts: ${e.message}`);
+    log(pinnacle.outageLogLevel(e), 'ODDS', `Pinnacle Darts: ${e.message}`);
     try { require('./lib/feed-heartbeat').markFeedFailure('pinnacle', 'darts', e.message); } catch (_) {}
     return [];
   }
@@ -4003,7 +4003,7 @@ async function getPinnacleFootballMatches() {
     }
     return matches;
   } catch (e) {
-    log('ERROR', 'ODDS', `Pinnacle Football: ${e.message}`);
+    log(pinnacle.outageLogLevel(e), 'ODDS', `Pinnacle Football: ${e.message}`);
     return [];
   }
 }
@@ -4060,7 +4060,7 @@ async function getPinnacleCsMatches() {
     try { require('./lib/feed-heartbeat').markFeedSuccess('pinnacle', 'cs', matches.length); } catch (_) {}
     return matches;
   } catch (e) {
-    log('ERROR', 'ODDS', `Pinnacle CS2: ${e.message}`);
+    log(pinnacle.outageLogLevel(e), 'ODDS', `Pinnacle CS2: ${e.message}`);
     try { require('./lib/feed-heartbeat').markFeedFailure('pinnacle', 'cs', e.message); } catch (_) {}
     return [];
   }
@@ -4246,7 +4246,7 @@ async function getPinnacleValorantMatches() {
     log('INFO', 'ODDS', `Pinnacle Valorant: ${matches.length} partidas cacheadas`);
     return matches;
   } catch (e) {
-    log('ERROR', 'ODDS', `Pinnacle Valorant: ${e.message}`);
+    log(pinnacle.outageLogLevel(e), 'ODDS', `Pinnacle Valorant: ${e.message}`);
     return [];
   }
 }
