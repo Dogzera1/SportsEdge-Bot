@@ -14,7 +14,7 @@ function freshDb() {
       tip_participant TEXT, market_type TEXT, odds REAL, ev REAL, model_p_pick REAL, stake_reais REAL,
       profit_reais REAL, result TEXT, is_shadow INTEGER, is_live INTEGER, archived INTEGER, sent_at TEXT);
     CREATE TABLE market_tips_shadow (id INTEGER PRIMARY KEY, sport TEXT, team1 TEXT, team2 TEXT, market TEXT,
-      line REAL, side TEXT, odd REAL, p_model REAL, ev_pct REAL, stake_units REAL, profit_units REAL, result TEXT,
+      line REAL, side TEXT, odd REAL, p_model REAL, p_implied REAL, model_p_raw REAL, ev_pct REAL, stake_units REAL, profit_units REAL, result TEXT,
       archived INTEGER, created_at TEXT, match_start_at TEXT);
     CREATE TABLE pinnacle_events (matchup_id INTEGER PRIMARY KEY, start_at TEXT);
     CREATE TABLE betby_odds (captured_at TEXT);
@@ -57,6 +57,17 @@ module.exports = async function (t) {
     const id = addTip(db, { sport: 'cs', match_id: 'cs_ps_9::livefair::1', result: 'win', profit_reais: 1 });
     const fs = triage.tipsQualityFindings(db, NOW);
     t.assert(fs.some((f) => f.area === 'tips' && f.key.includes(String(id))), JSON.stringify(fs));
+  });
+
+  await t.test('triage: MT whose raw model is >15pp off the Pinnacle fair line is a tips finding', () => {
+    const db = freshDb();
+    const ins = db.prepare(`INSERT INTO market_tips_shadow (sport, team1, team2, market, odd, p_model, p_implied,
+      model_p_raw, ev_pct, archived, created_at) VALUES ('football', 'A', 'B', 'totals', 2.71, 0.456, 0.369, ?, 23.6, 0, ?)`);
+    const bad = ins.run(0.71, iso(NOW - H)).lastInsertRowid;
+    const ok = ins.run(0.45, iso(NOW - H)).lastInsertRowid;
+    const ks = keys(triage.tipsQualityFindings(db, NOW));
+    t.assert(ks.includes(`tips:mt_model_gap:mt:${bad}`), JSON.stringify(ks));
+    t.assert(!ks.includes(`tips:mt_model_gap:mt:${ok}`), JSON.stringify(ks));
   });
 
   await t.test('triage: real tip in 14 days raises money:real_tip high', () => {
