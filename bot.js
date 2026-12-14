@@ -11290,7 +11290,7 @@ async function autoAnalyzeMatch(token, match) {
                 ? require('./lib/cs-live-pricing')
                 : lolMarketsLib;
               const _scanResult = scanMarkets({
-                markets,
+                markets, sport: 'lol',
                 pMap: lolModel.mapP1,
                 bestOf: lolModel.bestOf || 3,
                 pricingLib: _lolPricingLib,
@@ -17636,7 +17636,7 @@ async function _pollDotaInner(runOnce = false) {
               ? require('./lib/cs-live-pricing')
               : require('./lib/lol-markets');
             const _scanResultDota = scanMarkets({
-              markets, pMap: pMapDota, bestOf: dotaBo,
+              markets, sport: 'dota2', pMap: pMapDota, bestOf: dotaBo,
               pricingLib: _dotaPricingLib,
               minEv,
               shadowMinEv,
@@ -23321,7 +23321,7 @@ async function pollCs(runOnce = false) {
                 ? require('./lib/cs-live-pricing')
                 : require('./lib/lol-markets');
               const _scanResultCs = scanMarkets({
-                markets, pMap: pMapCs, bestOf: csBestOf,
+                markets, sport: 'cs', pMap: pMapCs, bestOf: csBestOf,
                 pricingLib: _csPricingLib,
                 minEv,
                 shadowMinEv,
@@ -24365,7 +24365,7 @@ async function pollValorant(runOnce = false) {
                 ? require('./lib/cs-live-pricing')
                 : require('./lib/lol-markets');
               const _scanResultVal = scanMarkets({
-                markets, pMap: pMapVal, bestOf: bo,
+                markets, sport: 'valorant', pMap: pMapVal, bestOf: bo,
                 pricingLib: _valPricingLib,
                 minEv,
                 shadowMinEv,
