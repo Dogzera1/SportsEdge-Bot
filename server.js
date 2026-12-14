@@ -1741,7 +1741,7 @@ function _readLiveBotGauges() {
 function _refreshTransientAlerts(cachedAlerts, g) {
   // Filtra alerts gauge-dependentes (re-avaliados); preserva resto (sport_silent,
   // theodds_quota, feed_*, oddspapi_*, db_error, analysis_stale, etc).
-  const TRANSIENT_IDS = new Set(['bot_restart_loop', 'db_integrity_failed', 'db_size_high', 'analysis_stale']);
+  const TRANSIENT_IDS = new Set(['db_integrity_failed', 'db_size_high', 'analysis_stale']);
   const out = (cachedAlerts || []).filter(a => !TRANSIENT_IDS.has(a?.id));
   if (g.db_integrity_ok === 0) {
     out.push({ id: 'db_integrity_failed', severity: 'critical', msg: 'PRAGMA integrity_check retornou erro — investigar urgente' });
@@ -1749,11 +1749,6 @@ function _refreshTransientAlerts(cachedAlerts, g) {
   const _dbSizeAlertMb = parseInt(process.env.DB_SIZE_ALERT_MB || '500', 10);
   if (Number.isFinite(g.db_size_mb) && g.db_size_mb > _dbSizeAlertMb) {
     out.push({ id: 'db_size_high', severity: 'warning', msg: `DB ${g.db_size_mb}MB (>${_dbSizeAlertMb}MB threshold) — considerar archive antigo + VACUUM (consulte /admin/db-stats)` });
-  }
-  const rapid1h = g.bot_rapid_boot_count_1h;
-  const uptime = g.bot_uptime_s;
-  if (Number.isFinite(rapid1h) && rapid1h >= 5 && Number.isFinite(uptime) && uptime < 600) {
-    out.push({ id: 'bot_restart_loop', severity: 'warning', msg: `${rapid1h} boots na última hora (${g.bot_boot_count_24h ?? '?'} em 24h, uptime ${uptime}s) — checar crash recorrente` });
   }
   // 2026-05-28 (audit): analysis_stale re-avaliado LIVE (era congelado no snapshot
   // do boot, quando _botHbTs=0 → status 'degraded' eterno mesmo com bot saudável).
@@ -9100,13 +9095,6 @@ const server = http.createServer(async (req, res) => {
       const _dbSizeAlertMb = parseInt(process.env.DB_SIZE_ALERT_MB || '500', 10);
       if (Number.isFinite(botGauges.db_size_mb) && botGauges.db_size_mb > _dbSizeAlertMb) {
         alerts.push({ id: 'db_size_high', severity: 'warning', msg: `DB ${botGauges.db_size_mb}MB (>${_dbSizeAlertMb}MB threshold) — considerar archive antigo + VACUUM (consulte /admin/db-stats)` });
-      }
-      // Restart loop: usa rapid_boot_count_1h (deploys de dev não acionam) + uptime curto pra
-      // só alertar quando bot ainda está fragilizado. Threshold: 5+ boots/1h E uptime atual <10min.
-      const rapid1h = botGauges.bot_rapid_boot_count_1h;
-      const uptime = botGauges.bot_uptime_s;
-      if (Number.isFinite(rapid1h) && rapid1h >= 5 && Number.isFinite(uptime) && uptime < 600) {
-        alerts.push({ id: 'bot_restart_loop', severity: 'warning', msg: `${rapid1h} boots na última hora (${botGauges.bot_boot_count_24h ?? '?'} em 24h, uptime ${uptime}s) — checar crash recorrente` });
       }
     } catch (_) {}
 
