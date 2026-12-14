@@ -22825,7 +22825,7 @@ async function pollTableTennis(runOnce = false) {
         const key = `tt_${match.id}`;
         const prev = analyzedTT.get(key);
         if (prev?.tipSent) continue;
-        if (prev && (now - prev.ts < 30 * 60 * 1000)) continue; // re-check 30min
+        if (prev && (now - prev.ts < 2 * 60 * 60 * 1000)) continue; // re-check 2h
 
         if (!match.odds?.t1 || !match.odds?.t2) {
           const _isTTLiveCheck = match.status === 'live';
@@ -23127,7 +23127,7 @@ async function pollCs(runOnce = false) {
         // In-flight guard: ciclos AUTO-CS paralelos não devem chamar record-tip simultâneo
         // pra mesma key (gera hedge_blocked WARN spurioso). Primeiro a chegar processa.
         if (_csInFlight.has(key)) continue;
-        const csCooldown = isLiveCs ? (3 * 60 * 1000) : (30 * 60 * 1000); // live: 3min, pregame: 30min
+        const csCooldown = isLiveCs ? (3 * 60 * 1000) : (2 * 60 * 60 * 1000); // live: 3min, pregame: 2h
         if (prev && (now - prev.ts < csCooldown)) continue;
 
         // Segment gate: avalia (game, league, bestOf) contra backtest.
@@ -24167,7 +24167,7 @@ async function pollValorant(runOnce = false) {
           if (_hasLiveVal && isLiveVal) log('INFO', 'AUTO-VAL', `iter[${_iterIdx}] skip: tipSent=true key=${key}`);
           continue;
         }
-        const valCooldown = isLiveVal ? (3 * 60 * 1000) : (30 * 60 * 1000);
+        const valCooldown = isLiveVal ? (3 * 60 * 1000) : (2 * 60 * 60 * 1000);
         if (prev && (now - prev.ts < valCooldown)) {
           if (_hasLiveVal && isLiveVal) log('INFO', 'AUTO-VAL', `iter[${_iterIdx}] skip: cooldown ageMs=${now - prev.ts} < ${valCooldown}`);
           continue;
@@ -25640,7 +25640,7 @@ async function runAutoBasket() {
   // 2026-05-10: pregame 60→30min — playoff window curto, odds movem rapidamente
   // após injury reports/lineups. Re-scan mais frequente captura edge fresh.
   // Override via BASKET_PREGAME_COOLDOWN_MIN env (em minutos).
-  const BASKET_PREGAME_COOLDOWN = (parseInt(process.env.BASKET_PREGAME_COOLDOWN_MIN || '30', 10) || 30) * 60 * 1000;
+  const BASKET_PREGAME_COOLDOWN = (parseInt(process.env.BASKET_PREGAME_COOLDOWN_MIN || '120', 10) || 120) * 60 * 1000;
   let _hadLiveBasket = false;
   try {
     const now = Date.now();
