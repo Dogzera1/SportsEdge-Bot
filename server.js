@@ -40372,7 +40372,6 @@ async function syncGolggRoleImpact() {
 (function validateServerEnv() {
   const checks = [
     ['DEEPSEEK_API_KEY', DEEPSEEK_KEY,       'chamadas à IA desativadas — /claude retornará erro'],
-    ['ODDS_API_KEY',     ODDSPAPI_KEY,        'odds esports (OddsPapi) indisponíveis'],
     ['PANDASCORE_TOKEN', PANDASCORE_TOKEN,    'dados PandaScore indisponíveis'],
     ['THE_ODDS_API_KEY', THE_ODDS_API_KEY,    'odds tênis/MMA via TheOdds indisponíveis'],
   ];
