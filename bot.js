@@ -11643,6 +11643,12 @@ async function autoAnalyzeMatch(token, match) {
     } catch(e) { reportBug('LOL-MODEL', e, { team1: match.team1, team2: match.team2 }); }
 
     if (!isLiveLoL && _prematchMlOff('lol')) return _returnNull('prematch_ml_off');
+    // Anchor the final ML prob toward the devigged price (LOL_ML_EDGE_SHRINK, default 0.3) before EV/AI.
+    // After the MT scans on purpose: those price off lolModel and carry their own anchor.
+    if (Number.isFinite(mlResult.modelP1)) {
+      mlResult.modelP1 = require('./lib/edge-shrink').anchorTwoWay('lol', 'ml', mlResult.modelP1, parseFloat(oddsToUse?.t1), parseFloat(oddsToUse?.t2));
+      mlResult.modelP2 = 1 - mlResult.modelP1;
+    }
     if (mlPrefilterOn && !mlResult.pass) {
       log('INFO', 'AUTO', `Pré-filtro ML: edge insuficiente (${mlResult.score.toFixed(1)}pp) para ${match.team1} vs ${match.team2}. Pulando IA.`);
       logRejection('lol', `${match.team1} vs ${match.team2}`, 'ml_prefilter_edge', { edge: +mlResult.score.toFixed(2) });
@@ -17775,6 +17781,11 @@ async function _pollDotaInner(runOnce = false) {
 
       if (_dotaMlPrefilterFail) { setDotaAnalyzed({ ts: now, tipSent: false, noEdge: true }); continue; }
       if (!isLive && _prematchMlOff('dota2')) continue;
+      // Anchor toward the devigged price (DOTA2_ML_EDGE_SHRINK, default 0.3); after the MT scan, which has its own.
+      if (Number.isFinite(mlResult.modelP1)) {
+        mlResult.modelP1 = require('./lib/edge-shrink').anchorTwoWay('dota2', 'ml', mlResult.modelP1, parseFloat(o.t1), parseFloat(o.t2));
+        mlResult.modelP2 = 1 - mlResult.modelP1;
+      }
 
       // ── Dados para o prompt ──
       const r1 = 1 / parseFloat(o.t1), r2 = 1 / parseFloat(o.t2);
@@ -18399,7 +18410,7 @@ async function analyzeDotaMapTip(match, token) {
   });
 
   // Avalia ambos lados e escolhe melhor EV
-  const pT1 = pred.p;
+  const pT1 = require('./lib/edge-shrink').anchorTwoWay('dota2', 'ml', pred.p, o1, o2);
   const pT2 = 1 - pT1;
   const evT1 = (pT1 * o1 - 1) * 100;
   const evT2 = (pT2 * o2 - 1) * 100;
@@ -18811,6 +18822,11 @@ async function pollMma(runOnce = false) {
         // Hybrid path: quando trained model fires com confidence alta E edge forte vs implied,
         // emite tip direta sem IA (IA fica como sanity check opcional). Contorna gate confidence≥7
         // da IA quando o modelo já tem sinal robusto.
+        // Anchor toward the devigged price (MMA_ML_EDGE_SHRINK, default 0.3) before the hybrid/AI/EV paths.
+        if (Number.isFinite(mlResultMma.modelP1)) {
+          mlResultMma.modelP1 = require('./lib/edge-shrink').anchorTwoWay('mma', 'ml', mlResultMma.modelP1, parseFloat(o.t1), parseFloat(o.t2));
+          mlResultMma.modelP2 = 1 - mlResultMma.modelP1;
+        }
         let _mmaHybridTip = null;
         if (_mmaTrainedPrediction && _mmaTrainedPrediction.confidence >= 0.55 && !isPathDisabled('mma', 'hybrid')) {
           // Pick por MAIOR EDGE POSITIVO (mesmo fix do tennis 43fd012).
@@ -22874,8 +22890,9 @@ async function pollTableTennis(runOnce = false) {
 
         // Prioridade: Elo se confiável (both players in DB, ≥5 jogos cada), senão esportsPreFilter
         const useElo = elo.pass && elo.found1 && elo.found2 && Math.min(elo.eloMatches1, elo.eloMatches2) >= 5;
-        const modelP1 = useElo ? elo.modelP1 : mlResult.modelP1;
-        const modelP2 = useElo ? elo.modelP2 : mlResult.modelP2;
+        // Anchor toward the devigged price (TABLETENNIS_ML_EDGE_SHRINK, default 0.3).
+        const modelP1 = require('./lib/edge-shrink').anchorTwoWay('tabletennis', 'ml', useElo ? elo.modelP1 : mlResult.modelP1, o1, o2);
+        const modelP2 = 1 - modelP1;
         let direction = useElo
           ? (elo.direction === 'p1' ? 't1' : elo.direction === 'p2' ? 't2' : null)
           : mlResult.direction;
@@ -23567,6 +23584,9 @@ async function pollCs(runOnce = false) {
         }
 
         if (!isLiveCs && _prematchMlOff('cs')) continue;
+        // Anchor toward the devigged price (CS_ML_EDGE_SHRINK, default 0.3); after the MT/rounds scans.
+        modelP1 = require('./lib/edge-shrink').anchorTwoWay('cs', 'ml', modelP1, o1, o2);
+        modelP2 = 1 - modelP1;
 
         let direction = useElo
           ? (elo.direction === 'p1' ? 't1' : elo.direction === 'p2' ? 't2' : null)
@@ -24317,24 +24337,6 @@ async function pollValorant(runOnce = false) {
           } catch (e) { reportBug('VAL-TRAINED', e); }
         }
 
-        // 2026-05-22 audit shadow learning: Valorant Elo+trained modelP1 calib gap
-        // -17.4pp em shadow 30d (n=85). Refit /admin/mt-refit-calib não disponível
-        // (sem Markov MT model). Workaround: shrink modelP em direção a impliedP
-        // (sharp anchor Pinnacle). VALORANT_PROB_SHRINK env: 0=full shrink (=implied),
-        // 1.0=no shrink (default, comportamento atual), 0.85=15% shrink (sugestão).
-        // P5 cross-sport: pattern aplicável a outros sports com Elo determinístico
-        // sem isotonic post-fit. Não toca sports com Markov calib (tennis OK pós refit).
-        const _valShrink = parseFloat(process.env.VALORANT_PROB_SHRINK ?? '1.0');
-        if (Number.isFinite(_valShrink) && _valShrink >= 0 && _valShrink < 1.0
-            && Number.isFinite(impliedP1) && impliedP1 > 0 && impliedP1 < 1) {
-          const _modelP1Before = modelP1;
-          modelP1 = impliedP1 + (modelP1 - impliedP1) * _valShrink;
-          modelP2 = 1 - modelP1;
-          if (Math.abs(_modelP1Before - modelP1) > 0.005) {
-            log('DEBUG', 'VAL-SHRINK', `${match.team1} vs ${match.team2}: modelP1 ${(_modelP1Before*100).toFixed(1)}%→${(modelP1*100).toFixed(1)}% (shrink=${_valShrink} toward impliedP1=${(impliedP1*100).toFixed(1)}%)`);
-          }
-        }
-
         // Market scanner Valorant (log-only default) — handicap + totais de mapas.
         // Modelo Val é marginal (lift 3.7% vs Elo) → EV min default 5% (era 4% em LoL/CS).
         if (process.env.VAL_MARKET_SCAN !== 'false' && modelP1 > 0) {
@@ -24578,6 +24580,9 @@ async function pollValorant(runOnce = false) {
         }
 
         if (!isLiveVal && _prematchMlOff('valorant')) continue;
+        // Anchor toward the devigged price (VALORANT_ML_EDGE_SHRINK, default 0.3; replaces VALORANT_PROB_SHRINK).
+        modelP1 = require('./lib/edge-shrink').anchorTwoWay('valorant', 'ml', modelP1, o1, o2);
+        modelP2 = 1 - modelP1;
 
         let direction = elo.direction === 'p1' ? 't1' : elo.direction === 'p2' ? 't2' : null;
         const mlScore = elo.score;
@@ -25171,6 +25176,11 @@ async function runAutoDarts() {
           // Direção, odd e stake Kelly. Pick por MAIOR EV POSITIVO (não favorito do model).
           const _odd1Da = parseFloat(match.odds.t1) || 0;
           const _odd2Da = parseFloat(match.odds.t2) || 0;
+          // Anchor toward the devigged price (DARTS_ML_EDGE_SHRINK, default 0.3); after the MT scan.
+          if (Number.isFinite(ml.modelP1)) {
+            ml.modelP1 = require('./lib/edge-shrink').anchorTwoWay('darts', 'ml', ml.modelP1, _odd1Da, _odd2Da);
+            ml.modelP2 = 1 - ml.modelP1;
+          }
           const _ev1Da = (ml.modelP1 && _odd1Da) ? ml.modelP1 * _odd1Da - 1 : -999;
           const _ev2Da = (ml.modelP2 && _odd2Da) ? ml.modelP2 * _odd2Da - 1 : -999;
           if (_ev1Da > -999 && _ev2Da > -999) ml.direction = _ev1Da >= _ev2Da ? 't1' : 't2';
@@ -25495,6 +25505,11 @@ async function runAutoSnooker() {
           // Pick por MAIOR EV POSITIVO (não favorito do model).
           const _odd1Sn = parseFloat(match.odds.t1) || 0;
           const _odd2Sn = parseFloat(match.odds.t2) || 0;
+          // Anchor toward the devigged price (SNOOKER_ML_EDGE_SHRINK, default 0.3); after the MT scan.
+          if (Number.isFinite(ml.modelP1)) {
+            ml.modelP1 = require('./lib/edge-shrink').anchorTwoWay('snooker', 'ml', ml.modelP1, _odd1Sn, _odd2Sn);
+            ml.modelP2 = 1 - ml.modelP1;
+          }
           const _ev1Sn = (ml.modelP1 && _odd1Sn) ? ml.modelP1 * _odd1Sn - 1 : -999;
           const _ev2Sn = (ml.modelP2 && _odd2Sn) ? ml.modelP2 * _odd2Sn - 1 : -999;
           if (_ev1Sn > -999 && _ev2Sn > -999) ml.direction = _ev1Sn >= _ev2Sn ? 't1' : 't2';

@@ -48,6 +48,11 @@ module.exports = function (t) {
     t.assert(Math.abs(got - (fair + 0.3 * (0.422 - fair))) < 1e-9, String(got));
     t.assert(anchorTwoWay('basket', 'ml', 0.422, 3.71, null, {}) === 0.422, 'no other price → model');
   });
+  t.test('resolveShrink ML defaults to 0.3 for every model-priced sport', () => {
+    for (const sp of ['lol', 'cs', 'dota2', 'valorant', 'mma', 'darts', 'snooker', 'tabletennis']) {
+      t.assert(resolveShrink('ml', {}, sp) === 0.3, sp);
+    }
+  });
   t.test('resolveShrink tennis default 0.3 (no env)', () => {
     t.assert(resolveShrink('handicapGames', {}) === 0.3);
     t.assert(resolveShrink('ml', {}, 'tennis') === 0.3);
