@@ -6,6 +6,18 @@
 
   const num = (v) => (v == null || v === '' ? null : (Number.isFinite(+v) ? +v : null));
   const isSettled = (r) => r.result === 'win' || r.result === 'loss';
+  // Stakes arrive as 1, "1" or "1.5u".
+  const units = (v) => { const n = parseFloat(v); return Number.isFinite(n) && n > 0 ? n : null; };
+
+  // Profit in units for one tip: null while pending or when the stake is unknown.
+  function unitProfit(r) {
+    const stake = units(r.stake), odds = num(r.odds);
+    if (stake == null) return null;
+    if (r.result === 'win') return odds > 1 ? stake * (odds - 1) : null;
+    if (r.result === 'loss') return -stake;
+    if (r.result === 'void' || r.result === 'push') return 0;
+    return null;
+  }
 
   // Pending tips carry closeOdds = emission odd and live tips have no comparable close,
   // so CLV is only meaningful on settled pre-match rows.
@@ -22,8 +34,8 @@
 
   function summarize(rows, opts = {}) {
     const s = { n: 0, settled: 0, wins: 0, losses: 0, voids: 0, pending: 0, matches: 0,
-      roiPct: null, evDeclPct: null, clvPct: null, clvN: 0 };
-    let pl = 0, ev = 0, evN = 0, clv = 0;
+      roiPct: null, evDeclPct: null, clvPct: null, clvN: 0, profitU: null, stakedU: 0 };
+    let pl = 0, ev = 0, evN = 0, clv = 0, profitU = 0, profitN = 0;
     const keys = new Set();
     for (const r of rows) {
       s.n++;
@@ -38,12 +50,15 @@
         if (p != null && p > 0 && p < 1 && odds > 1) { ev += p * odds - 1; evN++; }
       }
       if (clvEligible(r, opts)) { clv += r.clvPct; s.clvN++; }
+      const pu = isSettled(r) ? unitProfit(r) : null;
+      if (pu != null) { profitU += pu; profitN++; s.stakedU += units(r.stake); }
     }
     s.settled = s.wins + s.losses;
     s.matches = keys.size;
     if (s.settled) s.roiPct = (pl / s.settled) * 100;
     if (evN) s.evDeclPct = (ev / evN) * 100;
     if (s.clvN) s.clvPct = clv / s.clvN;
+    if (profitN) s.profitU = profitU;
     return s;
   }
 
@@ -93,6 +108,7 @@
       source: t.model_label || '?',
       market: t.market_type || 'ML',
       confidence: t.confidence || '?',
+      stake: units(t.stake),
       matchKey: String(t.match_id || 'id:' + t.id).split('::')[0],
     });
   }
@@ -112,11 +128,12 @@
       source: t.model_version || '?',
       market: t.market || '?',
       side: t.side || '',
+      stake: units(t.stake_units),
       matchKey: [t.sport, t.team1, t.team2].join('|'),
     };
   }
 
-  const M = { summarize, groupBy, oddsBucket, withClv, normTip, normMt };
+  const M = { summarize, groupBy, oddsBucket, withClv, normTip, normMt, unitProfit };
   if (typeof module !== 'undefined' && module.exports) module.exports = M;
   else window.ShadowMetrics = M;
 })();

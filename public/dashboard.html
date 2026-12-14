@@ -44,12 +44,12 @@
   .meta { color: var(--text-faint); font-size: 12px; }
   .meta.warn { color: var(--warn); }
 
-  .kpis { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; margin: 18px 0; }
+  .kpis { display: grid; grid-template-columns: repeat(8, 1fr); gap: 10px; margin: 18px 0; }
   .kpi { background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius); padding: 12px 14px; }
   .kpi .l { color: var(--text-dim); font-size: 12px; }
   .kpi .v { font: 600 22px/1.2 var(--font-mono); margin-top: 4px; font-variant-numeric: tabular-nums; }
   .kpi .s { color: var(--text-faint); font-size: 11px; margin-top: 2px; }
-  @media (max-width: 1000px) { .kpis { grid-template-columns: repeat(3, 1fr); } }
+  @media (max-width: 1000px) { .kpis { grid-template-columns: repeat(4, 1fr); } }
 
   section.card { background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius);
     margin-bottom: 16px; overflow: hidden; }
@@ -202,6 +202,13 @@ function fmtPct(v, digits = 1) {
   const cls = r > 0 ? 'pos' : r < 0 ? 'neg' : '';
   return `<span class="${cls}">${r > 0 ? '+' : ''}${(r === 0 ? 0 : r).toFixed(digits)}%</span>`;
 }
+function fmtU(v, digits = 2) {
+  if (v == null || !isFinite(v)) return '<span class="dim">—</span>';
+  const r = Number(v.toFixed(digits));
+  const cls = r > 0 ? 'pos' : r < 0 ? 'neg' : '';
+  return `<span class="${cls}">${r > 0 ? '+' : ''}${(r === 0 ? 0 : r).toFixed(digits)}u</span>`;
+}
+const fmtStake = (v) => (v == null ? '<span class="dim">—</span>' : `${+v.toFixed(2)}u`);
 function shortSource(s) {
   return String(s || '?').split(' (')[0].replace(/^football-/, '').replace(/\+/g, ' ');
 }
@@ -320,6 +327,7 @@ function renderKpis(rows) {
     kpi('Settladas', s.settled, s.voids ? `${s.voids} void` : ''),
     kpi('W–L', `${s.wins}–${s.losses}`, s.settled ? `${((s.wins / s.settled) * 100).toFixed(0)}% acerto` : ''),
     kpi('ROI', fmtPct(s.roiPct), 'unidade fixa'),
+    kpi('Lucro', fmtU(s.profitU), s.stakedU ? `${+s.stakedU.toFixed(2)}u apostadas` : ''),
     kpi('EV declarado', fmtPct(s.evDeclPct), 'média nas settladas'),
     kpi('CLV', fmtPct(s.clvPct), `n ${s.clvN}`),
     kpi('Pendentes', s.pending),
@@ -328,7 +336,8 @@ function renderKpis(rows) {
 
 const GROUP_COLS = [
   { k: 'key', l: 'grupo' }, { k: 'n', l: 'n', n: 1 }, { k: 'matches', l: 'partidas', n: 1 },
-  { k: 'wins', l: 'W–L', n: 1 }, { k: 'roiPct', l: 'ROI', n: 1 }, { k: 'evDeclPct', l: 'EV decl.', n: 1 },
+  { k: 'wins', l: 'W–L', n: 1 }, { k: 'roiPct', l: 'ROI', n: 1 }, { k: 'profitU', l: 'lucro', n: 1 },
+  { k: 'evDeclPct', l: 'EV decl.', n: 1 },
   { k: 'clvPct', l: 'CLV', n: 1 }, { k: 'clvN', l: 'n CLV', n: 1 }, { k: 'pending', l: 'pend.', n: 1 },
 ];
 
@@ -350,7 +359,7 @@ function renderGroups(rows) {
     + ` data-k="${c.k}">${c.l}</th>`).join('');
   const body = groups.map((r) => `<tr class="${r.n < SMALL_N ? 'small' : ''}"${r.n < SMALL_N ? ' title="amostra pequena"' : ''}>`
     + `<td>${esc(r.key)}</td><td class="n">${r.n}</td><td class="n">${r.matches}</td>`
-    + `<td class="n">${r.wins}–${r.losses}</td><td class="n">${fmtPct(r.roiPct)}</td>`
+    + `<td class="n">${r.wins}–${r.losses}</td><td class="n">${fmtPct(r.roiPct)}</td><td class="n">${fmtU(r.profitU)}</td>`
     + `<td class="n">${fmtPct(r.evDeclPct)}</td><td class="n">${fmtPct(r.clvPct)}</td>`
     + `<td class="n">${r.clvN || '<span class="dim">0</span>'}</td><td class="n">${r.pending || ''}</td></tr>`).join('');
   table.innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;
@@ -392,9 +401,10 @@ function renderList(rows) {
   const isTips = state.tab === 'tips';
   const head = isTips
     ? '<th>data</th><th>esporte</th><th>jogo</th><th>pick</th><th>mercado</th><th class="n">odd</th>'
-      + '<th class="n">fech.</th><th class="n">CLV</th><th>resultado</th><th>fonte</th>'
-    : '<th>data</th><th>esporte</th><th>jogo</th><th>mercado</th><th class="n">odd</th><th class="n">fech.</th>'
-      + '<th class="n">CLV</th><th>resultado</th><th>modelo</th>';
+      + '<th class="n">stake</th><th class="n">fech.</th><th class="n">CLV</th><th>resultado</th>'
+      + '<th class="n">lucro</th><th>fonte</th>'
+    : '<th>data</th><th>esporte</th><th>jogo</th><th>mercado</th><th class="n">odd</th><th class="n">stake</th>'
+      + '<th class="n">fech.</th><th class="n">CLV</th><th>resultado</th><th class="n">lucro</th><th>modelo</th>';
   const body = page.map((r) => {
     const t = r.raw;
     const live = r.isLive ? ' <span class="live">● ao vivo</span>' : '';
@@ -404,13 +414,14 @@ function renderList(rows) {
     const gameCell = `<td class="game" title="${esc(league || '')}">${esc(game)}${live}</td>`;
     return isTips
       ? `<tr><td>${fmtWhen(r.at)}</td><td>${esc(r.sport)}</td>${gameCell}<td>${esc(t.tip_participant)}</td>`
-        + `<td>${esc(r.market)}</td><td class="n">${fmtOdd(r.odds)}</td><td class="n">${fmtOdd(r.closeOdds)}</td>`
-        + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result)}</td>`
+        + `<td>${esc(r.market)}</td><td class="n">${fmtOdd(r.odds)}</td><td class="n">${fmtStake(r.stake)}</td>`
+        + `<td class="n">${fmtOdd(r.closeOdds)}</td>`
+        + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
         + `<td><span class="chip" title="${esc(r.source)}">${esc(shortSource(r.source))}</span></td></tr>`
       : `<tr><td>${fmtWhen(r.at)}</td><td>${esc(r.sport)}</td>${gameCell}`
         + `<td>${esc(t.label || `${r.market} ${t.line == null ? '' : t.line} ${r.side}`)}</td>`
-        + `<td class="n">${fmtOdd(r.odds)}</td><td class="n">${fmtOdd(r.closeOdds)}</td>`
-        + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result)}</td>`
+        + `<td class="n">${fmtOdd(r.odds)}</td><td class="n">${fmtStake(r.stake)}</td><td class="n">${fmtOdd(r.closeOdds)}</td>`
+        + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
         + `<td><span class="chip">${esc(r.source)}</span></td></tr>`;
   }).join('');
   table.innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;

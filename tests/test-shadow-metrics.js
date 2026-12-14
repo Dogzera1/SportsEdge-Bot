@@ -66,6 +66,30 @@ module.exports = function (t) {
       model_version: 'v2', sport: 'football', team1: 'A', team2: 'B' });
     t.assert(r.odds === 2.19 && r.clvPct === 5.8 && r.pModel === 0.51 && r.source === 'v2', JSON.stringify(r));
   });
+  t.test('shadow-metrics: normTip reads stake in units with or without "u" suffix', () => {
+    t.assert(M.normTip({ stake: '1.5u', odds: 2 }).stake === 1.5, 'stake 1.5u');
+    t.assert(M.normTip({ stake: '2', odds: 2 }).stake === 2, 'stake 2');
+    t.assert(M.normTip({ stake: null, odds: 2 }).stake === null, 'stake null');
+  });
+  t.test('shadow-metrics: normMt reads stake_units', () => {
+    t.assert(M.normMt({ stake_units: 0.5, odd: 2 }).stake === 0.5, 'stake_units');
+  });
+  t.test('shadow-metrics: unit profit weighs each tip by its stake', () => {
+    const s = M.summarize([row({ result: 'win', odds: 2.5, stake: 2 }), row({ result: 'loss', odds: 1.8, stake: 1 }),
+      row({ result: 'void', odds: 1.5, stake: 3 }), row({ result: null, odds: 2, stake: 4 })]);
+    t.assert(near(s.profitU, 2), `profitU ${s.profitU}`);
+    t.assert(near(s.stakedU, 3), `stakedU ${s.stakedU}`);
+  });
+  t.test('shadow-metrics: tip without stake stays out of unit profit', () => {
+    const s = M.summarize([row({ result: 'win', odds: 2, stake: null })]);
+    t.assert(s.profitU === null && s.stakedU === 0, `profitU ${s.profitU} stakedU ${s.stakedU}`);
+  });
+  t.test('shadow-metrics: unitProfit per tip', () => {
+    t.assert(near(M.unitProfit({ result: 'win', odds: 1.9, stake: 2 }), 1.8), 'win');
+    t.assert(near(M.unitProfit({ result: 'loss', odds: 1.9, stake: 2 }), -2), 'loss');
+    t.assert(M.unitProfit({ result: 'void', odds: 1.9, stake: 2 }) === 0, 'void');
+    t.assert(M.unitProfit({ result: null, odds: 1.9, stake: 2 }) === null, 'pending');
+  });
   t.test('shadow-metrics: groupBy sorts by n desc', () => {
     const g = M.groupBy([row({ source: 'a' }), row({ source: 'b' }), row({ source: 'b' })], (r) => r.source);
     t.assert(g[0].key === 'b' && g[0].n === 2 && g[1].key === 'a', JSON.stringify(g.map((x) => x.key)));
