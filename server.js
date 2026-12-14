@@ -1,4 +1,5 @@
-require('dotenv').config({ override: true });
+// Tests spawn the server with their own env; under NODE_ENV=test the local .env only fills gaps.
+require('dotenv').config({ override: process.env.NODE_ENV !== 'test' });
 const http = require('http');
 const https = require('https');
 const path = require('path');

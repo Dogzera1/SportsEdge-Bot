@@ -374,11 +374,7 @@ function listRows(rows) {
     const t = r.raw;
     return [t.event_name, t.participant1, t.participant2, t.tip_participant, t.team1, t.team2, t.league, t.label,
       r.source].some((v) => String(v || '').toLowerCase().includes(q));
-  }).sort((a, b) => {
-    // pending first by kickoff order, then most recent settled
-    if (state.status === 'pending') return String(a.at).localeCompare(String(b.at));
-    return String(b.at).localeCompare(String(a.at));
-  });
+  }).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 
 function clvCell(r) {

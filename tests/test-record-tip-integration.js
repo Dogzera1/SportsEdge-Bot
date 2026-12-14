@@ -71,6 +71,8 @@ module.exports = async function runTests(t) {
     // The gates below are exercised with pre-match ML tips, which are off by default.
     DOTA2_ML_PREMATCH_ENABLED: 'true',
     CS_ML_PREMATCH_ENABLED: 'true',
+    // ml_prematch_disabled uses valorant: keep it off whatever the local .env says.
+    VALORANT_ML_PREMATCH_ENABLED: 'false',
   };
 
   let serverStdout = '', serverStderr = '';
