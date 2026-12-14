@@ -2187,15 +2187,15 @@ async function fetchEsportsOddsOneBatch(batch, batchIndex0, totalBatches) {
 // ── Live fair-odds alerts, LoL + CS2 (docs/superpowers/specs/2026-12-09-lol-live-fair-odds-design.md,
 // 2026-12-09-cs-live-fair-odds-design.md) ──
 // Runs right after each Pinnacle live refresh (no own cron). On a ≥5pp move of the de-vigged line it
-// DMs the admin the minimum odd worth taking at a BR book and records a SHADOW tip (P2).
+// records a SHADOW tip at the minimum odd worth taking at a BR book (P2). No Telegram DM (removed 2026-12-14).
 const _LIVE_FAIR_SPORTS = {
   lol: {
-    enabledEnv: 'LOL_LIVE_FAIR_ENABLED', tokenEnv: 'TELEGRAM_TOKEN_ESPORTS', tag: 'LOL-LIVE-FAIR', psPrefix: 'ps_',
+    enabledEnv: 'LOL_LIVE_FAIR_ENABLED', tag: 'LOL-LIVE-FAIR', psPrefix: 'ps_',
     psMatches: () => getPandaScoreLolMatches(), aliases: LOL_ALIASES,
     entries: async () => require('./lib/lol-live-fair').lolEntriesFromOddsCache(oddsCache),
   },
   cs: {
-    enabledEnv: 'CS_LIVE_FAIR_ENABLED', tokenEnv: 'TELEGRAM_TOKEN_CS', tag: 'CS-LIVE-FAIR', psPrefix: 'cs_ps_',
+    enabledEnv: 'CS_LIVE_FAIR_ENABLED', tag: 'CS-LIVE-FAIR', psPrefix: 'cs_ps_',
     psMatches: () => getPandaScoreCsMatches(), aliases: CS_ALIASES,
     entries: async () => require('./lib/lol-live-fair').csEntriesFromPinnacle(await getPinnacleCsMatches()),
   },
@@ -2246,33 +2246,12 @@ async function _findLivePsMatch(sport, team1, team2) {
   return null;
 }
 
-async function _sendLiveFairDm(sport, text) {
-  const { httpsPost } = require('./lib/utils');
-  const cfg = _LIVE_FAIR_SPORTS[sport];
-  const token = String(process.env[cfg.tokenEnv] || '').trim();
-  const ids = String(process.env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
-  if (!token || !ids.length) { log('WARN', cfg.tag, `${cfg.tokenEnv}/ADMIN_USER_IDS ausente`); return; }
-  const url = `https://api.telegram.org/bot${token}/sendMessage`;
-  for (const chatId of ids) {
-    try {
-      let r = await httpsPost(url, { chat_id: chatId, text, parse_mode: 'Markdown' }, {}, 10000);
-      // 400 = Markdown parse error (team names with "_" / "*") → resend plain rather than lose the alert.
-      if (r.status === 400) r = await httpsPost(url, { chat_id: chatId, text: text.replace(/[*`]/g, '') }, {}, 10000);
-      if (r.status !== 200) {
-        log('WARN', cfg.tag, `DM ${chatId} HTTP ${r.status}: ${String(r.body).slice(0, 120)}`);
-      }
-    } catch (e) {
-      log('WARN', cfg.tag, `DM ${chatId}: ${e.message}`);
-    }
-  }
-}
-
-async function _sendLiveFairAlert(sport, q, move, quotes) {
+async function _recordLiveFairTip(sport, q, move) {
   const LF = require('./lib/lol-live-fair');
   const { tag } = _LIVE_FAIR_SPORTS[sport];
   const pickFor = side => (side === 1
-    ? { pick: q.team1, minOdd: q.minOdd1, fairP: q.fairP1, fairOdd: q.fairOdd1 }
-    : { pick: q.team2, minOdd: q.minOdd2, fairP: q.fairP2, fairOdd: q.fairOdd2 });
+    ? { pick: q.team1, minOdd: q.minOdd1, fairP: q.fairP1 }
+    : { pick: q.team2, minOdd: q.minOdd2, fairP: q.fairP2 });
   const p = pickFor(move.side);
   const ps = await _findLivePsMatch(sport, q.team1, q.team2);
   // Epoch seconds, not a counter: a counter restarts at 1 after a reboot and collides with the
@@ -2286,17 +2265,10 @@ async function _sendLiveFairAlert(sport, q, move, quotes) {
     tipId = rec?.tipId || null;
     if (!tipId) log('WARN', tag, `record-tip sem tipId: ${rec?.reason || rec?.error || 'n/a'}`);
   }
-  const s = quotes.find(x => x.matchupId === q.matchupId && x.market === 'series');
-  const sp = s && (move.side === 1 ? { fair: s.fairOdd1, min: s.minOdd1 } : { fair: s.fairOdd2, min: s.minOdd2 });
-  const seriesLine = q.market === 'map' && sp
-    ? `Série: ${p.pick} justa ${sp.fair.toFixed(2)}${sp.min ? ` · mín ${sp.min.toFixed(2)}` : ''}` : null;
   const score = ps ? `série ${ps.score1}-${ps.score2}` : null;
   const marketLabel = q.market === 'map'
     ? `Mapa ${q.period}${score ? ` (${score})` : ''}`
     : `Série (${[score, `mapa ${q.mapInPlay} em jogo`].filter(Boolean).join(', ')})`;
-  await _sendLiveFairDm(sport, LF.formatAlert({ sport, team1: q.team1, team2: q.team2, league: q.league,
-    marketLabel, pick: p.pick, minOdd: p.minOdd, fairOdd: p.fairOdd, fairP: p.fairP, pinAgeSec: q.pinAgeSec,
-    deltaPp: move.deltaPp, tipId, seriesLine }));
   log('INFO', tag, `alert ${q.team1} vs ${q.team2} ${marketLabel}: ${p.pick} ≥${p.minOdd.toFixed(2)}` +
     ` (+${move.deltaPp.toFixed(1)}pp) tip=${tipId || '-'}`);
 }
@@ -2346,7 +2318,7 @@ async function runLiveFairCycle(sport) {
     const move = state.tracker.observe(key, q.matchupId, q.fairP1,
       side => (side === 1 ? q.minOdd1 : q.minOdd2) != null);
     if (!move) continue;
-    await _sendLiveFairAlert(sport, q, move, quotes)
+    await _recordLiveFairTip(sport, q, move)
       .catch(err => log('WARN', cfg.tag, `alert ${q.team1} vs ${q.team2}: ${err.message}`));
   }
 }
