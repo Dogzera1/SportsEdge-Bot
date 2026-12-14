@@ -38539,7 +38539,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
     return;
   }
 
-  // ── AI Proxy (DeepSeek apenas) ──
+  // ── AI Proxy (Claude plan via CLI; DeepSeek with AI_PROVIDER=deepseek) ──
   if (p === '/claude' && req.method === 'POST') {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
@@ -38640,6 +38640,33 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
             // DB read fail — não bloqueia (fail-open com aviso)
             log('WARN', 'AI', `Budget cap check failed (fail-open): ${e.message}`);
           }
+        }
+
+        // Default: the user's Claude plan through the local Claude Code CLI (no API key, no per-token bill).
+        // AI_PROVIDER=deepseek keeps the old metered path below.
+        if (String(process.env.AI_PROVIDER || 'claude').toLowerCase() !== 'deepseek') {
+          const prompt = (Array.isArray(payload.messages) ? payload.messages : [])
+            .map(m => (typeof m?.content === 'string' ? m.content
+              : Array.isArray(m?.content) ? m.content.map(b => b?.text || '').join('\n') : ''))
+            .filter(Boolean).join('\n\n');
+          if (!prompt) { sendJson(res, { error: 'messages vazio' }, 400); _emitAiMetric('bad_payload', _sportTag); return; }
+          const ai = await runClaudeCli({ prompt, effort: 'low' });
+          try {
+            const _month = new Date().toISOString().slice(0, 7);
+            stmts.incrApiUsage.run('claude_cli', _month);
+            stmts.incrApiUsage.run(`claude_cli_${_sportTag}`, _month);
+          } catch (_) { /* tracking best-effort */ }
+          if (ai.error) {
+            // A plan usage limit answers 429 so the bot's existing AI backoff kicks in.
+            const status = ai.error === 'ai_auth' ? 401 : /limit/i.test(ai.detail || '') ? 429 : 502;
+            log('WARN', 'AI', `Claude CLI ${ai.error} (${status}): ${ai.detail || '-'}`);
+            _emitAiMetric(status === 429 ? 'rate_limited' : ai.error === 'ai_auth' ? 'no_key' : 'empty', _sportTag);
+            sendJson(res, { error: ai.detail || ai.error }, status);
+            return;
+          }
+          _emitAiMetric('ok', _sportTag);
+          sendJson(res, { content: [{ type: 'text', text: ai.text }], model: ai.model, provider: 'claude-cli' });
+          return;
         }
 
         if (!DEEPSEEK_KEY) { sendJson(res, { error: 'DEEPSEEK_API_KEY ausente' }, 401); _emitAiMetric('no_key', _sportTag); return; }
