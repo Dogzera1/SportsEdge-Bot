@@ -147,6 +147,18 @@ test('parses VLR live markup with trailing space + style attr', () => {
   assert(r.score === '13-8', `score=${r.score} (esperado 13-8, regex trailing-space fix)`);
 });
 
+test('parses Summit (map added to the pool in 2026)', () => {
+  const r = _parseMapHeader(MAP_HEADER_HAVEN_NAVI_WIN_HTML.replace('Haven', 'Summit'));
+  assert(r && r.mapName === 'Summit', `got ${JSON.stringify(r)}`);
+});
+
+test('an unrecognised map keeps the later maps at their own position', () => {
+  const html = MAP_HEADER_HAVEN_NAVI_WIN_HTML.replace('Haven', 'NonExistentMap') + MAP_HEADER_ASCENT_SEN_WIN_HTML;
+  const all = _parseAllMapHeaders(html);
+  assert(all.length === 1 && all[0].mapName === 'Ascent', `got ${JSON.stringify(all)}`);
+  assert(all[0].pos === 2, `Ascent is map 2, got pos=${all[0].pos}`);
+});
+
 let passed = 0, failed = 0;
 for (const t of tests) {
   try {
