@@ -15,7 +15,41 @@ const FURIA = [8297, 'FURIA', 'furia'];
 const pin = { team1: 'Vitality', team2: '1W', time: new Date(NOW + DAY).toISOString(),
   odds: { t1: '1.13', t2: '6.68', bookmaker: 'Pinnacle' } };
 
+const Database = require('better-sqlite3');
+const { settleTargets } = require('../scripts/cs-hltv-targets');
+
+// Settle run: one known HLTV team per finished match that a pending CS rounds tip waits on.
+function settleDb() {
+  const db = new Database(':memory:');
+  db.exec(`
+    CREATE TABLE market_tips_shadow (id INTEGER PRIMARY KEY, sport TEXT, team1 TEXT, team2 TEXT, market TEXT,
+      result TEXT, created_at TEXT);
+    CREATE TABLE match_results (match_id TEXT, game TEXT, team1 TEXT, team2 TEXT, winner TEXT, final_score TEXT,
+      resolved_at TEXT, result_meta_json TEXT);
+    CREATE TABLE hltv_teams (team_id INTEGER, name TEXT, slug TEXT, name_norm TEXT, collected_at TEXT, history_until TEXT);
+    CREATE TABLE hltv_map_results (mapstats_id INTEGER, played_on TEXT, team_a_id INTEGER, team_a_name TEXT,
+      team_b_id INTEGER, team_b_name TEXT, map TEXT, rounds_a INTEGER, rounds_b INTEGER, event TEXT, collected_at TEXT);`);
+  const tip = db.prepare(`INSERT INTO market_tips_shadow (sport, team1, team2, market, result, created_at) VALUES (?,?,?,?,?,?)`);
+  const mr = db.prepare(`INSERT INTO match_results (match_id, game, team1, team2, winner, final_score, resolved_at, result_meta_json)
+    VALUES (?,?,?,?,?,?,?,?)`);
+  tip.run('cs', 'Nemesis', 'Inner Circle Academy', 'handicap_rounds_map3', null, '2026-12-08 16:19:21');
+  mr.run('cs_ps_1', 'cs', 'Inner Circle Academy', 'Nemesis', 'Nemesis', 'Bo3 1-2', '2026-12-08 17:40:00', null);
+  tip.run('cs', 'G2', 'FURIA', 'total_rounds_map1', null, '2026-12-09 10:00:00'); // not finished yet
+  tip.run('cs', 'Vitality', 'MOUZ', 'handicap_rounds_map1', null, '2026-12-07 10:00:00');
+  mr.run('cs_ps_2', 'cs', 'Vitality', 'MOUZ', 'Vitality', 'Bo3 2-0', '2026-12-07 13:00:00', '{"maps":[{"map":1}]}');
+  db.prepare(`INSERT INTO hltv_map_results (mapstats_id, played_on, team_a_id, team_a_name, team_b_id, team_b_name)
+    VALUES (1, '2026-11-20', 13355, 'Nemesis', 11861, 'Inner Circle Academy')`).run();
+  return db;
+}
+
 module.exports = function (t) {
+  t.test('settleTargets: one HLTV team per finished match a pending rounds tip waits on', () => {
+    const r = settleTargets(settleDb());
+    const [team, ...rest] = r.teams;
+    t.assert(rest.length === 0 && [13355, 11861].includes(team?.id) && team.historyStart === '2026-12-07'
+      && r.unknown.length === 0, JSON.stringify(r));
+  });
+
   t.test('prefilterSlugs: keeps only slugs whose two teams are on a book (aliases apply)', () => {
     const slugs = ['2400791/vitality-vs-1win-pgl-major-singapore-2026', '2400800/furia-vs-spirit-cct-season-3',
       '2400801/natus-vincere-vs-g2-blast-open'];

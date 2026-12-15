@@ -1,6 +1,6 @@
 ---
 name: cs-hltv-collect
-description: Weekly HLTV collection for the CS Lab analysis environment (/edge → CS Lab). Use when the user asks to collect/refresh HLTV CS data, "coleta HLTV", "atualizar CS Lab", or to refresh one match after the veto.
+description: Weekly HLTV collection for the CS Lab analysis environment (/edge → CS Lab), plus a cheap settle run for CS rounds markets. Use when the user asks to collect/refresh HLTV CS data, "coleta HLTV", "atualizar CS Lab", "coleta de liquidação/settle HLTV", or to refresh one match after the veto.
 ---
 
 # Coleta semanal HLTV → CS Lab
@@ -89,6 +89,19 @@ ingest `errors: []`.
 In a tab with the snippet installed: `/matches/<id>/<slug>` → kind `match` → pack → unpack into the **original**
 collection folder `$D` (overwrites `match-<id>.json`; the stats window stays the same) → step 7. The CS Lab then
 shows the real veto and pre-selects the played maps.
+
+## Settle run (rounds markets, cheap)
+
+Settles CS `handicap_rounds_mapN` / `total_rounds_mapN` shadow tips: their per-map rounds come only from
+`hltv_map_results` (`lib/cs-per-map-ingest`), and the weekly run reads a team only when it plays next week.
+
+1. `node scripts/cs-hltv-targets.js --settle` → `teams` (one per finished match a pending rounds tip waits on).
+   Empty `teams` → stop, nothing to do (no tab opened). Teams in `unknown` were never seen on HLTV: skip them.
+2. `D=data/hltv/settle/<today>`; setup steps 3–4 above (tab + snippet).
+3. One batch: `/stats/teams/matches/<id>/<slug>?startDate=<historyStart>&endDate=<today>` (kind `team-matches`)
+   per team, ≤7 per batch → pack (small: read in 950-char slices) → unpack into `$D` → `node scripts/cs-hltv-ingest.js $D`.
+4. Close the tab. The bot's `cs_permap_ingest` cron (30 min) fills `result_meta_json` and the tips settle.
+   Report pages and how many matches got maps.
 
 ## Notes
 

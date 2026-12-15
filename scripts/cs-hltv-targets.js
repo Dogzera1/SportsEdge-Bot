@@ -53,6 +53,47 @@ function historyStarts(db, teams, today) {
   });
 }
 
+/**
+ * Settle run (daily, cheap): finished matches that a pending CS rounds tip still waits on, and ONE HLTV
+ * team per match whose "Matches" page (kind team-matches) holds that series' per-map rounds. A team is
+ * known from hltv_teams or from an earlier opponent row in hltv_map_results; HLTV ignores the slug, so
+ * an opponent's slug is built from its name. Teams never seen go to `unknown` (need a search first).
+ */
+function settleTargets(db) {
+  const pending = db.prepare(`
+    SELECT DISTINCT mr.team1, mr.team2, date(mr.resolved_at) AS day
+    FROM market_tips_shadow s
+    JOIN match_results mr ON mr.game IN ('cs', 'cs2') AND mr.winner IS NOT NULL
+      AND (mr.result_meta_json IS NULL OR mr.result_meta_json NOT LIKE '%"maps":%')
+      AND ((lower(mr.team1) = lower(s.team1) AND lower(mr.team2) = lower(s.team2))
+        OR (lower(mr.team1) = lower(s.team2) AND lower(mr.team2) = lower(s.team1)))
+      AND ABS(julianday(mr.resolved_at) - julianday(s.created_at)) < 3
+    WHERE s.sport IN ('cs', 'cs2') AND s.result IS NULL
+      AND (s.market LIKE 'handicap_rounds_map%' OR s.market LIKE 'total_rounds_map%')`).all();
+  const known = db.prepare('SELECT team_id AS id, name, slug FROM hltv_teams').all();
+  const seen = db.prepare(`SELECT team_a_id AS id, team_a_name AS name FROM hltv_map_results
+    UNION SELECT team_b_id, team_b_name FROM hltv_map_results`).all().filter(r => r.id);
+  const slugify = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const find = (name) => {
+    const k = known.find(x => same(x.name, name));
+    if (k) return { id: k.id, slug: k.slug };
+    const s = seen.find(x => same(x.name, name));
+    return s ? { id: s.id, slug: slugify(s.name) } : null;
+  };
+  const out = { matches: pending, teams: [], unknown: [] };
+  for (const m of pending) {
+    const team = find(m.team1) || find(m.team2);
+    if (!team) { out.unknown.push(m); continue; }
+    const d = new Date(`${m.day}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - 1);
+    const historyStart = d.toISOString().slice(0, 10);
+    const prev = out.teams.find(x => x.id === team.id);
+    if (!prev) out.teams.push({ ...team, historyStart });
+    else if (historyStart < prev.historyStart) prev.historyStart = historyStart;
+  }
+  return out;
+}
+
 function moveDropped(dir, drop) {
   const dest = path.join(dir, 'dropped');
   for (const { matchId } of drop) {
@@ -142,15 +183,20 @@ async function prefilter(slugs) {
 
 if (require.main === module) {
   const [arg, ...rest] = process.argv.slice(2);
-  if (arg === '--prefilter' && rest.length) {
+  if (arg === '--settle') {
+    const db = new Database(process.env.DB_PATH || path.join(__dirname, '..', 'sportsedge.db'), { readonly: true });
+    console.log(JSON.stringify(settleTargets(db), null, 1));
+    db.close();
+  } else if (arg === '--prefilter' && rest.length) {
     prefilter(rest.join(' ').split(/\s+/).filter(Boolean)).catch((e) => { console.error(e.message); process.exit(1); });
   } else if (arg && arg !== '--prefilter') {
     main(arg).catch((e) => { console.error(e.message); process.exit(1); });
   } else {
     console.error('usage: node scripts/cs-hltv-targets.js data/hltv/<YYYY-MM-DD>\n'
-      + '       node scripts/cs-hltv-targets.js --prefilter "<id>/<slug> <id>/<slug> ..."');
+      + '       node scripts/cs-hltv-targets.js --prefilter "<id>/<slug> <id>/<slug> ..."\n'
+      + '       node scripts/cs-hltv-targets.js --settle');
     process.exit(2);
   }
 }
 
-module.exports = { selectTargets, prefilterSlugs, moveDropped, historyStarts };
+module.exports = { selectTargets, prefilterSlugs, moveDropped, historyStarts, settleTargets };
