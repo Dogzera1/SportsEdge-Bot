@@ -23474,8 +23474,15 @@ async function pollCs(runOnce = false) {
         const _csRoundsEnabled = !/^(0|false|no)$/i.test(String(process.env.CS_ROUNDS_SCAN ?? '1'));
         if (_csRoundsEnabled && modelP1 > 0) {
           try {
-            const { scanCsRoundsMarkets } = require('./lib/cs-rounds-model');
+            const { scanCsRoundsMarkets, mapAdjustedPMap } = require('./lib/cs-rounds-model');
             const { mapProbFromSeries } = require('./lib/lol-series-model');
+            // P of team1 winning one map, from the series model. Once HLTV has the veto (weekly collection or the
+            // CS Lab post-veto refresh), each map N leans on both teams' record on that map.
+            const _pMapSeries = mapProbFromSeries(modelP1, csBestOf, { momentum: _csMomentum });
+            let _csMapCtx = null;
+            try {
+              _csMapCtx = require('./lib/cs-analysis').mapStrength(db, match.team1, match.team2, match.time);
+            } catch (e) { log('WARN', 'CS-ROUNDS', `map strength ${match.team1} vs ${match.team2}: ${e.message}`); }
             const _rdMinEv = parseFloat(process.env.CS_ROUNDS_MIN_EV ?? '4');
             const _rdMaxEv = parseFloat(process.env.CS_ROUNDS_MAX_EV ?? '30');
             const _rdMinPm = parseFloat(process.env.CS_ROUNDS_MIN_PMODEL ?? '0.50');
@@ -23491,10 +23498,12 @@ async function pollCs(runOnce = false) {
               if (!periodMarkets) continue;
               const hasRoundData = (periodMarkets.handicaps?.length || 0) + (periodMarkets.totals?.length || 0);
               if (!hasRoundData) continue;
-              // pMap pre-game: P de team1 vencer ESSE mapa específico. Sem
-              // map-by-map differentiation no series model, assume mesmo pMap.
-              // mapProbFromSeries é P de vencer 1 mapa dado P série.
-              const _pMapPeriod = mapProbFromSeries(modelP1, csBestOf, { momentum: _csMomentum });
+              const _mapName = _csMapCtx?.maps?.[p - 1] || null;
+              const _pMapPeriod = _mapName
+                ? mapAdjustedPMap(_pMapSeries,
+                  { map: _csMapCtx.t1.byMap[_mapName], overall: _csMapCtx.t1.overall },
+                  { map: _csMapCtx.t2.byMap[_mapName], overall: _csMapCtx.t2.overall })
+                : _pMapSeries;
               // Live: se mapa em curso, usa scoreboard pra current rounds.
               let _score1Map = 0, _score2Map = 0;
               if (isLiveCs && p === _csCurrentMap && scoreboard && scoreboard.live) {
@@ -23524,7 +23533,7 @@ async function pollCs(runOnce = false) {
                 isLive: isLiveCs && p === _csCurrentMap,
               });
               if (!_rdTips.length) continue;
-              log('INFO', 'CS-ROUNDS', `${match.team1} vs ${match.team2} [map${p}${isLiveCs && p === _csCurrentMap ? ` live ${_score1Map}-${_score2Map}` : ''}]: ${_rdTips.length} tip(s) EV ≥${_rdMinEv}% (pMap=${(_pMapPeriod*100).toFixed(1)}%)`);
+              log('INFO', 'CS-ROUNDS', `${match.team1} vs ${match.team2} [map${p}${isLiveCs && p === _csCurrentMap ? ` live ${_score1Map}-${_score2Map}` : ''}]: ${_rdTips.length} tip(s) EV ≥${_rdMinEv}% (pMap=${(_pMapPeriod*100).toFixed(1)}%${_mapName ? ` ${_mapName}, series ${(_pMapSeries*100).toFixed(1)}%` : ''})`);
               for (const t of _rdTips.slice(0, 5)) {
                 log('INFO', 'CS-ROUNDS', `  • ${t.label} @ ${t.odd.toFixed(2)} | pModel=${(t.pModel*100).toFixed(1)}% pImpl=${t.pImplied ? (t.pImplied*100).toFixed(1)+'%' : '?'} EV=${t.ev.toFixed(1)}% (map ${p})`);
               }
@@ -23540,7 +23549,8 @@ async function pollCs(runOnce = false) {
                 const { logShadowTip } = require('./lib/market-tips-shadow');
                 for (const t of _rdTips) {
                   const _tipWithPeriod = { ...t, market: `${t.market}_map${p}` };
-                  logShadowTip(db, { sport: 'cs', match, bestOf: csBestOf, tip: _tipWithPeriod, isLive: isLiveCs && p === _csCurrentMap });
+                  logShadowTip(db, { sport: 'cs', match, bestOf: csBestOf, tip: _tipWithPeriod, isLive: isLiveCs && p === _csCurrentMap,
+                    meta: { ...t.meta, map_name: _mapName, p_map_series: +_pMapSeries.toFixed(4), p_map: +_pMapPeriod.toFixed(4) } });
                 }
               } catch (e) { log('WARN', 'MT-SHADOW', `cs-rounds logShadowTip: ${e.message}`); }
               if (!_rdShadowOnly) {
