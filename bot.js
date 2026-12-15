@@ -26822,7 +26822,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     // Default 45d — alinha com janela max de calib refit (lib/sport-mt-calib).
     // tip_factor_log (P1-8): também sem retention, JOIN tips em hot path —
     // cresce 5-10x tips/dia. Default 60d (preserva analysis window).
-    const _shadowDays = Math.max(14, Math.min(180, parseInt(process.env.MARKET_TIPS_SHADOW_RETENTION_DAYS || '45', 10) || 45));
+    // Auto-tunes train on rows OLDER than the frozen holdout (FROZEN_HOLDOUT_DAYS=60): a 45d retention
+    // deleted every row they could train on. Default keeps holdout + 45d of training window.
+    const _shadowDefault = Math.max(45, require('./lib/frozen-holdout').getHoldoutDays() + 45);
+    const _shadowDays = Math.max(14, Math.min(180,
+      parseInt(process.env.MARKET_TIPS_SHADOW_RETENTION_DAYS || String(_shadowDefault), 10) || _shadowDefault));
     const _tipFactorDays = Math.max(14, Math.min(180, parseInt(process.env.TIP_FACTOR_LOG_RETENTION_DAYS || '60', 10) || 60));
     // 2026-05-28 audit-banco P1: telemetria live grande sem retenção contribuía pro
     // bloat (freelist 219MB / DB 387MB). dota_live_snapshots (12k, alto volume) 30d;
@@ -26850,6 +26854,14 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
           log('INFO', 'CLEANUP', `${t.table}: deleted ${r.changes} rows >${t.days}d retention`);
         }
       } catch (e) { log('DEBUG', 'CLEANUP', `${t.table} retention skip: ${e.message}`); }
+    }
+    // Odds history (betby_odds/pinnacle_odds change logs, ~1.4M rows in the first 2.5 days):
+    // finished events older than 14d keep only their closing price per line/outcome.
+    for (const [name, lib] of [['pinnacle_odds', './lib/pinnacle-snapshot-store'], ['betby_odds', './lib/betby-snapshot-store']]) {
+      try {
+        const n = require(lib).compactOldEvents(db, 14);
+        if (n > 0) log('INFO', 'CLEANUP', `${name}: compacted ${n} rows (events >14d keep closing price only)`);
+      } catch (e) { log('WARN', 'CLEANUP', `${name} compaction failed: ${e.message}`); }
     }
     // 2026-05-28 audit-banco P1: reclama páginas liberadas pelos DELETEs (e por todas
     // as retenções). No-op enquanto auto_vacuum=NONE — só ativa após 1 VACUUM full
