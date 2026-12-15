@@ -63,7 +63,7 @@ module.exports = function (t) {
   t.test('tracker: a move toward a side with no bettable min odd does not spend the alert', () => {
     const tr = L.createMoveTracker();
     tr.observe('m|series', 'm', 0.50);
-    for (let i = 0; i < 8; i++) assert.strictEqual(tr.observe('m|series', 'm', 0.90, () => false), null);
+    for (let i = 0; i < 8; i++) assert.strictEqual(tr.observe('m|series', 'm', 0.70, () => false), null);
     assert.ok(tr.observe('m|series', 'm', 0.60));
   });
 
@@ -192,6 +192,27 @@ module.exports = function (t) {
     assert.strictEqual(out.length, 1);
     assert.strictEqual(out[0].pinAgeSec, 60);
     assert.strictEqual('fairP1' in out[0], false);
+  });
+
+  t.test('tracker: a jump above 25pp rebases without alerting (the map already swung)', () => {
+    const tr = L.createMoveTracker();
+    tr.observe('m|map1', 'm', 0.40);
+    assert.strictEqual(tr.observe('m|map1', 'm', 0.70), null);
+    assert.strictEqual(tr.observe('m|map1', 'm', 0.76).side, 1, 'later normal move still alerts');
+  });
+
+  t.test('isDeciderSeries: series alert is redundant when the map in play decides it', () => {
+    assert.strictEqual(L.isDeciderSeries(3, 0.56, 0.555), true);
+    assert.strictEqual(L.isDeciderSeries(2, 0.56, 0.555), false, 'map 2 never decides a Bo3/Bo5 alone');
+    assert.strictEqual(L.isDeciderSeries(3, 0.80, 0.55), false, 'Bo5 at 2-0: series differs from the map');
+  });
+
+  t.test('alertMatchIdPrefix: shared by every alert on one market, seq excluded', () => {
+    const r = L.buildAlertRecord({ sport: 'cs', psId: 77, market: 'map', period: 3, side: 1, team1: 'A', team2: 'B',
+      league: 'X', minOdd: 1.8, fairP: 0.57, seq: 123 });
+    const pre = L.alertMatchIdPrefix({ sport: 'cs', psId: 77, market: 'map', period: 3 });
+    assert.strictEqual(r.matchId.startsWith(pre), true);
+    assert.strictEqual(pre, 'cs_ps_77_MAP3::livefair::');
   });
 
 };

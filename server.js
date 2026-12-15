@@ -2255,6 +2255,17 @@ async function _recordLiveFairTip(sport, q, move) {
     : { pick: q.team2, minOdd: q.minOdd2, fairP: q.fairP2 });
   const p = pickFor(move.side);
   const ps = await _findLivePsMatch(sport, q.team1, q.team2);
+  // One alert per market per match must survive restarts (the tracker is in memory): 12 repeated
+  // CS alerts on already-alerted markets lost 4.2u of shadow (2026-12-09..14).
+  if (ps?.psId) {
+    const prefix = LF.alertMatchIdPrefix({ sport, psId: ps.psId, market: q.market, period: q.period });
+    const dup = db.prepare(`SELECT id FROM tips WHERE instr(match_id, ?) = 1 AND COALESCE(archived, 0) = 0 LIMIT 1`)
+      .get(prefix);
+    if (dup) {
+      log('INFO', tag, `skip ${q.team1} vs ${q.team2} ${q.market}${q.period || ''}: já alertado (tip ${dup.id})`);
+      return;
+    }
+  }
   // Epoch seconds, not a counter: a counter restarts at 1 after a reboot and collides with the
   // still-active row (idx_tips_unique_active) → no tipId. One alert per key per cycle → unique.
   const seq = Math.floor(Date.now() / 1000);
@@ -2320,12 +2331,13 @@ async function runLiveFairCycle(sport) {
     state.mapPeriod.set(matchupId, period);
     const seriesLine = periods[0];
     const series = seriesLine ? LF.quoteLegs(seriesLine.oddsHome, seriesLine.oddsAway, process.env, sport) : null;
-    if (series) {
-      quotes.push({ ...base, pinFetchedAt: fetchedAt, pinAgeSec: 0, market: 'series', period: null,
-        mapInPlay: period, alertable: LF.seriesAlertAllowed(prevPeriod, period), ...series });
-    }
     const line = period ? periods.find(r => r && r.period === period) : null;
     const map = line ? LF.quoteLegs(line.oddsHome, line.oddsAway, process.env, sport) : null;
+    if (series) {
+      const decider = !!map && LF.isDeciderSeries(period, series.fairP1, map.fairP1);
+      quotes.push({ ...base, pinFetchedAt: fetchedAt, pinAgeSec: 0, market: 'series', period: null,
+        mapInPlay: period, alertable: LF.seriesAlertAllowed(prevPeriod, period) && !decider, ...series });
+    }
     if (map) {
       quotes.push({ ...base, pinFetchedAt: fetchedAt, pinAgeSec: 0, market: 'map', period, alertable: true, ...map });
     }
