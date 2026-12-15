@@ -48,6 +48,14 @@ function _dmStake(msg, rec, sport) {
   return require('./lib/tip-message-builder').replaceDmStake(msg, rec, u => formatStakeWithReais(sport, u));
 }
 
+// Age of a live-stats payload: Riot livestats carry dataDelay (seconds since the frame); the
+// server may fall back to frames up to an hour old when recent windows are empty, so stamping
+// receipt time made a stale frame look fresh to the 60s gates. No dataDelay → receipt time.
+function _liveFrameTs(gd) {
+  const d = Number(gd?.dataDelay);
+  return Number.isFinite(d) && d > 0 ? Date.now() - d * 1000 : Date.now();
+}
+
 function formatStakeWithReais(sport, stakeUnits) {
   try {
     if (!db) return `${stakeUnits}u`;
@@ -2259,6 +2267,10 @@ const ODDS_MAX_AGE_PRE_MS_BY_SPORT = {
 const ODDS_MAX_AGE_LIVE_MS_BY_SPORT = {
   // Football live: 5min (poll cycle live 3min + buffer)
   football: parseInt(process.env.FOOTBALL_ODDS_MAX_AGE_LIVE_SEC || '300', 10) * 1000,
+  // Server caches these Pinnacle feeds 3min (no live TTL); one cache cycle + 30s.
+  tabletennis: 210 * 1000,
+  valorant: 210 * 1000,
+  snooker: 210 * 1000,
 };
 
 function isOddsFresh(odds, isLive, sport) {
@@ -7644,7 +7656,9 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
       // Antes só tipId — DM mostrava stake ORIGINAL (antes de league_trust +
       // market_mult + tier_mult), DB gravava ajustado → divergência reportada
       // entre Telegram message e dashboard.
-      const stakeFinalNum = typeof stakeAdjusted === 'number' ? stakeAdjusted
+      // The server can still lower it (portfolio correlation cut, hard cap): rec.stake is what was recorded.
+      const stakeFinalNum = rec.stake ? (parseFloat(String(rec.stake).replace('u', '').replace(',', '.')) || null)
+        : typeof stakeAdjusted === 'number' ? stakeAdjusted
         : parseFloat(String(stakeAdjusted || '1').replace('u','').replace(',','.')) || null;
       // 2026-05-21: Pinnacle auto-bet hook MT path (paralelo aos 14 ML wires).
       // Gap descoberto: MT tip #4040 (LoL TOTAL/UNDER) não foi auto-bet pq MT
@@ -10091,7 +10105,7 @@ async function collectGameContext(game, matchId, team1, team2) {
           const statusLabel = gd.gameStatus === 'running' ? 'AO VIVO' : gd.gameStatus || 'INFO';
           const liveNow = gd.gameStatus === 'running' && gd.hasLiveStats && gd.gameNumber;
           // 2026-04-28: tag _fetchedAt pra freshness gate downstream.
-          if (liveNow) { liveGameNumber = gd.gameNumber; hasLiveStats = true; lolLiveStats = { ...gd, _fetchedAt: Date.now() }; }
+          if (liveNow) { liveGameNumber = gd.gameNumber; hasLiveStats = true; lolLiveStats = { ...gd, _fetchedAt: _liveFrameTs(gd) }; }
           gamesContext += `\n[${gameLabel} — ${statusLabel} | Série: ${gd.seriesScore||'0-0'}]\n`;
           if (gd.hasLiveStats) {
             const blue = gd.blueTeam, red = gd.redTeam;
@@ -10170,7 +10184,7 @@ async function collectGameContext(game, matchId, team1, team2) {
             log('INFO', 'LIVE-STATS', `LoL Riot game ${gid.gameId}: state=${gd.gameState||'?'} hasLiveStats=${!!gd.hasLiveStats} gold=${gd.blueTeam?.totalGold||0}/${gd.redTeam?.totalGold||0}`);
             if (gd.hasLiveStats && (gd.gameState === 'in_game' || gd.gameState === 'paused')) {
               hasLiveStats = true;
-              lolLiveStats = { ...gd, _fetchedAt: Date.now() };
+              lolLiveStats = { ...gd, _fetchedAt: _liveFrameTs(gd) };
               if (gid.gameNumber) liveGameNumber = gid.gameNumber;
               const gfn = (v) => v >= 1000 ? (v/1000).toFixed(1)+'k' : String(v||0);
               const blue = gd.blueTeam, red = gd.redTeam;
@@ -10213,7 +10227,7 @@ async function collectGameContext(game, matchId, team1, team2) {
                 const redDragons = red.dragonTypes?.length ? red.dragonTypes.join(', ') : (red.dragons||0);
                 if (gid.gameNumber) liveGameNumber = gid.gameNumber;
                 hasLiveStats = true;
-                lolLiveStats = { ...gd, _fetchedAt: Date.now() }; // armazena p/ predictLolMapWinner downstream
+                lolLiveStats = { ...gd, _fetchedAt: _liveFrameTs(gd) }; // armazena p/ predictLolMapWinner downstream
                 gamesContext += `\n[GAME ${gid.gameNumber} — AO VIVO${delayInfo}]\nGold: ${blue.name} ${g(blue.totalGold)} vs ${red.name} ${g(red.totalGold)} (diff: ${goldDiff>0?'+':''}${g(goldDiff)})\nTorres: ${blue.towerKills||0}x${red.towerKills||0} | Dragões: ${blueDragons} vs ${redDragons}\nKills: ${blue.totalKills||0}x${red.totalKills||0} | Barões: ${blue.barons||0}x${red.barons||0} | Inibidores: ${blue.inhibitors||0}x${red.inhibitors||0}\n`;
                 if (gd.goldTrajectory?.length > 0) {
                   gamesContext += 'Gold Trajectory: ' + gd.goldTrajectory.map(gt => `${gt.minute}min:${gt.diff>0?'+':''}${g(gt.diff)}`).join(' → ') + '\n';
@@ -11114,7 +11128,8 @@ async function autoAnalyzeMatch(token, match) {
         // 7750+). Antes lolLiveStats podia estar de cache até 60s+, gameTime/goldDiff
         // stale → pred.p shifted → priceSeriesFromLiveMap rewrite com cap ±15pp em
         // estado fantasma. Override só com snapshot <60s. Override via env LOL_LIVE_SERIES_MAX_AGE_MS.
-        const _liveSeriesMaxAge = parseInt(process.env.LOL_LIVE_SERIES_MAX_AGE_MS || '60000', 10);
+        // 120s: the age now includes Riot's own feed lag (frames are requested >=30s back).
+        const _liveSeriesMaxAge = parseInt(process.env.LOL_LIVE_SERIES_MAX_AGE_MS || '120000', 10);
         const _liveSeriesAgeMs = lolLiveStats?._fetchedAt ? (Date.now() - lolLiveStats._fetchedAt) : 0;
         const _liveSeriesFresh = !lolLiveStats?._fetchedAt || _liveSeriesAgeMs < _liveSeriesMaxAge;
         if (lolLiveStats?._fetchedAt && !_liveSeriesFresh) {
@@ -11424,7 +11439,7 @@ async function autoAnalyzeMatch(token, match) {
                   const _liveStatsAgeMs = lolLiveStats?._fetchedAt
                     ? Date.now() - lolLiveStats._fetchedAt
                     : 0;
-                  const _liveStatsFresh = !lolLiveStats?._fetchedAt || _liveStatsAgeMs < 60_000;
+                  const _liveStatsFresh = !lolLiveStats?._fetchedAt || _liveStatsAgeMs < 120_000; // includes Riot feed lag
                   const isCurrentMapLive = lolLiveStats?.gameTime > 30
                     && mapNum === inferredCurrentMap
                     && _liveStatsFresh;

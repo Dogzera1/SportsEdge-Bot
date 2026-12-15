@@ -3729,6 +3729,7 @@ async function getPinnacleTableTennisMatches() {
       if (/\(sets\)|\(games\)|\d+-\d+/i.test(p1 + p2)) return false;
       return true;
     });
+    const _oddsFetchedAt = Date.now(); // fetch time, kept by the cache: lets isOddsFresh see its age
     const matches = rows.map(r => ({
       id: `ttennis_pin_${r.id}`,
       team1: r.team1,
@@ -3737,7 +3738,7 @@ async function getPinnacleTableTennisMatches() {
       sport_key: 'table_tennis',
       status: r.status === 'live' ? 'live' : 'upcoming',
       time: r.startTime,
-      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle' }
+      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: _oddsFetchedAt }
     }));
     _ttennisPinnacleCache = { data: matches, ts: Date.now() };
     log('INFO', 'ODDS', `Pinnacle Table Tennis: ${matches.length} partidas cacheadas`);
@@ -3787,6 +3788,7 @@ async function getPinnacleDotaMatches() {
       if (/\d+,\s*\w+\s+\d+/.test(p1) || /\d+,\s*\w+\s+\d+/.test(p2)) return false;
       return true;
     });
+    const _oddsFetchedAt = Date.now(); // fetch time, kept by the cache: lets isOddsFresh see its age
     const matches = rows.map(r => ({
       id: `pin_${r.id}`,
       team1: r.team1,
@@ -3794,7 +3796,7 @@ async function getPinnacleDotaMatches() {
       league: r.league,
       status: r.status === 'live' ? 'live' : 'upcoming',
       time: r.startTime,
-      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle' }
+      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: _oddsFetchedAt }
     }));
     _dotaPinnacleCache = { data: matches, ts: Date.now() };
     const _stateChanged = matches.length !== _dotaPinnacleLogState.count
@@ -4239,6 +4241,7 @@ async function getPinnacleValorantMatches() {
       if (/\d+,\s*\w+\s+\d+/.test(p1) || /\d+,\s*\w+\s+\d+/.test(p2)) return false;
       return true;
     });
+    const _oddsFetchedAt = Date.now(); // fetch time, kept by the cache: lets isOddsFresh see its age
     const matches = rows.map(r => ({
       id: `pin_valorant_${r.id}`,
       team1: r.team1,
@@ -4246,7 +4249,7 @@ async function getPinnacleValorantMatches() {
       league: r.league,
       status: r.status === 'live' ? 'live' : 'upcoming',
       time: r.startTime,
-      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle' }
+      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: _oddsFetchedAt }
     }));
     _valorantPinnacleCache = { data: matches, ts: Date.now() };
     log('INFO', 'ODDS', `Pinnacle Valorant: ${matches.length} partidas cacheadas`);
@@ -39404,7 +39407,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
           playerId2: ev?.awayTeam?.id,
           league: ev?.tournament?.uniqueTournament?.name || ev?.tournament?.name || 'Darts',
           time: ev?.startTimestamp ? new Date(ev.startTimestamp * 1000).toISOString() : null,
-          odds,
+          odds: { ...odds, _fetchedAt: Date.now() },
           _source: 'sofascore',
         });
       }
@@ -39733,6 +39736,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
       }
       const rows = await pinnacleSnooker.fetchSnookerMatchOdds();
       const now = Date.now();
+      const _oddsFetchedAt = Date.now(); // fetch time, kept by the cache: lets isOddsFresh see its age
       let matches = rows.map(r => {
         const t = r.startTime ? new Date(r.startTime).getTime() : 0;
         const isLive = r.status === 'live' || (t > 0 && t <= now);
@@ -39746,7 +39750,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
           league: r.league,
           leagueGroup: r.group,
           time: r.startTime,
-          odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle' }
+          odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: _oddsFetchedAt }
         };
       });
       // Fallback Betfair quando Pinnacle volta vazio (snooker single-source — sem ele,
@@ -39773,7 +39777,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
               league: r.competition || '',
               leagueGroup: '',
               time: r.startTime,
-              odds: { t1: String(r1.backPrice || ''), t2: String(r2.backPrice || ''), bookmaker: 'Betfair' }
+              odds: { t1: String(r1.backPrice || ''), t2: String(r2.backPrice || ''), bookmaker: 'Betfair', _fetchedAt: Date.now() }
             };
           }).filter(m => m.team1 && m.team2 && m.odds.t1 && m.odds.t2);
           if (matches.length) bookSource = 'Betfair (fallback)';
