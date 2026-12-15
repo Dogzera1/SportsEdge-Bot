@@ -640,6 +640,7 @@ function _runIntegrityCheck() {
     const row = db.prepare('PRAGMA integrity_check').get();
     const result = row?.integrity_check || 'unknown';
     const dt = Date.now() - t0;
+    global._bootIntegrityCheckedAt = Date.now();
     if (result === 'ok') {
       log('INFO', 'BOOT', `db integrity check: ok (${dt}ms)`);
       try { require('./lib/metrics').gauge('db_integrity_ok', 1); } catch (_) {}
@@ -7082,8 +7083,19 @@ function describeMtGateSkip(sport, market, side, league, opts = {}) {
   return `mt_disabled — ${envName}!=true OR market/league blocked (verificar /admin/leak-disables)`;
 }
 
+// Promote state and league blocks are written by server.js admin endpoints; this process
+// only held the boot copy until the 12h auto-promote cycle. Re-read at most once a minute.
+let _mtGateCacheAt = 0;
+function _refreshMtGateCaches() {
+  if (Date.now() - _mtGateCacheAt < 60 * 1000) return;
+  _mtGateCacheAt = Date.now();
+  _mtAutoPromote.loadMtMarketLeagueBlocklist(db);
+  _mtMarketPromote.loadMtMarketPromoteCache(db);
+}
+
 function isMarketTipsEnabled(sport, market = null, side = null, league = null) {
   if (process.env.MARKET_TIPS_DM_KILL_SWITCH === 'true') return false;
+  if (market) _refreshMtGateCaches();
   const up = String(sport).toUpperCase();
   // Aceita alias histórico: DOTA_* pra 'dota2', CS_* pra 'cs2'
   const aliasEnv = { DOTA2: 'DOTA', CS2: 'CS' }[up];
@@ -7109,32 +7121,36 @@ function isMarketTipsEnabled(sport, market = null, side = null, league = null) {
     // Permanent blocklist (DB-driven via mig 108, env fallback).
     // 2026-05-25 (mig 128): delegate pra isBlocked — handles 4-segment format
     // sport|market|side|tier corretamente. Substituiu inline perm.has 2/3-seg.
-    const _sl = String(sport).toLowerCase();
-    const _ml = String(market).toLowerCase();
-    const _sdl = side ? String(side).toLowerCase() : '';
-    if (_mtPermDisable.isBlocked(db, _sl, _ml, _sdl)) return false;
-    // Precedência runtime: (market+side+league) > (market+side+tier) > (market+side) > market inteiro.
-    // Tier-level inserido entre side e league: pega leak quando ligas individuais
-    // têm sample <10 mas tier total >=20. Tier resolvido on-the-fly via league.
-    // 2026-05-26: probe lowercase pra alinhar com map keys (line 6905 _marketLc).
-    // Sem isso, scanner que passa market camelCase (`handicapGames`/`totalGames`)
-    // não bate com chave lowercased — disable runtime nunca enforça.
-    if (side && league && _marketTipsDisabledRuntime.has(`${_sl}|${_ml}|${_sdl}|${league}`)) return false;
-    if (side && league) {
-      try {
-        const tierKey = `tier${_leagueTierLib.getLeagueTier(sport, league)}`;
-        if (_marketTipsDisabledRuntime.has(`${_sl}|${_ml}|${_sdl}|${tierKey}`)) return false;
-      } catch (_) {}
-    }
-    if (side && _marketTipsDisabledRuntime.has(`${_sl}|${_ml}|${_sdl}`)) return false;
-    if (_marketTipsDisabledRuntime.has(`${_sl}|${_ml}`)) return false;
-    // MT auto-promote league block: liga (sport, market) com ROI muito negativo
-    // bloqueada automaticamente pelo cron runMtAutoPromoteCycle. Mantém shadow
-    // (segue logando), mas evita que tip vire real (DM + tabela tips).
-    if (league) {
-      try {
-        if (_mtAutoPromote.isMtLeagueBlockedForMarket(sport, market, league)) return false;
-      } catch (_) {}
+    // Disables are stored under the bucket key ('cs', 'dota') while scanners ask for 'cs2'/'dota2':
+    // check both, or a CS disable never applies.
+    const _sportKeys = aliasEnv ? [String(sport).toLowerCase(), aliasEnv.toLowerCase()] : [String(sport).toLowerCase()];
+    for (const _sl of _sportKeys) {
+      const _ml = String(market).toLowerCase();
+      const _sdl = side ? String(side).toLowerCase() : '';
+      if (_mtPermDisable.isBlocked(db, _sl, _ml, _sdl)) return false;
+      // Precedência runtime: (market+side+league) > (market+side+tier) > (market+side) > market inteiro.
+      // Tier-level inserido entre side e league: pega leak quando ligas individuais
+      // têm sample <10 mas tier total >=20. Tier resolvido on-the-fly via league.
+      // 2026-05-26: probe lowercase pra alinhar com map keys (line 6905 _marketLc).
+      // Sem isso, scanner que passa market camelCase (`handicapGames`/`totalGames`)
+      // não bate com chave lowercased — disable runtime nunca enforça.
+      if (side && league && _marketTipsDisabledRuntime.has(`${_sl}|${_ml}|${_sdl}|${league}`)) return false;
+      if (side && league) {
+        try {
+          const tierKey = `tier${_leagueTierLib.getLeagueTier(sport, league)}`;
+          if (_marketTipsDisabledRuntime.has(`${_sl}|${_ml}|${_sdl}|${tierKey}`)) return false;
+        } catch (_) {}
+      }
+      if (side && _marketTipsDisabledRuntime.has(`${_sl}|${_ml}|${_sdl}`)) return false;
+      if (_marketTipsDisabledRuntime.has(`${_sl}|${_ml}`)) return false;
+      // MT auto-promote league block: liga (sport, market) com ROI muito negativo
+      // bloqueada automaticamente pelo cron runMtAutoPromoteCycle. Mantém shadow
+      // (segue logando), mas evita que tip vire real (DM + tabela tips).
+      if (league) {
+        try {
+          if (_mtAutoPromote.isMtLeagueBlockedForMarket(_sl, market, league)) return false;
+        } catch (_) {}
+      }
     }
   }
   return true;
@@ -24113,6 +24129,13 @@ async function pollValorant(runOnce = false) {
           _drainedVal = true;
         }
         const isLiveVal = match.status === 'live';
+        // Live with no series score (PandaScore/VLR not matched): pricing it as 0-0 would value a
+        // series that may already be 1-0 as if it were starting. Skip until the score arrives.
+        if (isLiveVal && !(Number.isFinite(Number(match.score1)) && match.score1 != null
+            && Number.isFinite(Number(match.score2)) && match.score2 != null)) {
+          logRejection('valorant', `${match.team1} vs ${match.team2}`, 'live_no_score', {});
+          continue;
+        }
         const valMapNum = isLiveVal ? ((Number(match.score1) || 0) + (Number(match.score2) || 0) + 1) : 0;
         const valMapTag = valMapNum > 0 ? `_MAP${valMapNum}` : '';
         const key = `valorant_${match.id}_${valMapNum}`;
@@ -27300,6 +27323,8 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     const now = new Date();
     const intervalH = Math.max(1, parseInt(process.env.DB_INTEGRITY_CHECK_INTERVAL_HOURS || '4', 10) || 4);
     const intervalMs = intervalH * 60 * 60 * 1000;
+    // The boot check already scanned the whole DB; count it so the 5-min tick doesn't redo it.
+    if (!_lastIntegrityCheckTs && global._bootIntegrityCheckedAt) _lastIntegrityCheckTs = global._bootIntegrityCheckedAt;
     const bootFail = global._bootIntegrityFail && !global._bootIntegrityFail.processed
       ? global._bootIntegrityFail : null;
     if (!bootFail && (now.getTime() - _lastIntegrityCheckTs) < intervalMs) return;

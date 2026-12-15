@@ -1560,7 +1560,10 @@ async function getValorantMatchesCombined() {
       if (ps) {
         om.format = ps.format;
         om.leagueSlug = ps.leagueSlug || '';
-        om.score1 = ps.score1; om.score2 = ps.score2;
+        // _pairMatch also accepts the reversed order: keep score1 = Pinnacle's team1.
+        const pn1 = normTeam(ps.team1);
+        const sameOrder = pn1.includes(n1) || n1.includes(pn1);
+        om.score1 = sameOrder ? ps.score1 : ps.score2; om.score2 = sameOrder ? ps.score2 : ps.score1;
         om._psId = ps._psId || null;
       }
     }
@@ -5444,10 +5447,12 @@ const server = http.createServer(async (req, res) => {
       const n1 = norm(pm.team1), n2 = norm(pm.team2);
       const teamsMatch = (a, b) =>
         (a.includes(b) || b.includes(a));
+      let psSwapped = false;
       const riotIdx = combined.findIndex(r => {
         const r1 = norm(r.team1), r2 = norm(r.team2);
         const direct = teamsMatch(r1, n1) && teamsMatch(r2, n2);
         const swapped = teamsMatch(r1, n2) && teamsMatch(r2, n1);
+        psSwapped = !direct && swapped;
         return direct || swapped;
       });
       if (riotIdx !== -1) {
@@ -5456,8 +5461,8 @@ const server = http.createServer(async (req, res) => {
           combined[riotIdx].status = 'live';
           // Atualiza placar se PS tem dados mais recentes
           if (pm.score1 > 0 || pm.score2 > 0) {
-            combined[riotIdx].score1 = pm.score1;
-            combined[riotIdx].score2 = pm.score2;
+            combined[riotIdx].score1 = psSwapped ? pm.score2 : pm.score1;
+            combined[riotIdx].score2 = psSwapped ? pm.score1 : pm.score2;
           }
         }
       } else {
@@ -8216,14 +8221,18 @@ const server = http.createServer(async (req, res) => {
       // Enriquece Pinnacle com formato/score do PandaScore (testa ambas ordens — PS pode inverter t1/t2)
       for (const om of pinMatches) {
         const n1 = normTeam(om.team1), n2 = normTeam(om.team2);
+        let swapped = false;
         const ps = psMatches.find(p => {
           const pn1 = normTeam(p.team1), pn2 = normTeam(p.team2);
-          return teamsMatch(n1, n2, pn1, pn2) || teamsMatch(n1, n2, pn2, pn1);
+          if (teamsMatch(n1, n2, pn1, pn2)) { swapped = false; return true; }
+          if (teamsMatch(n1, n2, pn2, pn1)) { swapped = true; return true; }
+          return false;
         });
         if (ps) {
           om.format = ps.format;
           om.leagueSlug = ps.leagueSlug || '';
-          om.score1 = ps.score1; om.score2 = ps.score2;
+          // PandaScore can list the teams the other way round: keep score1 = Pinnacle's team1.
+          om.score1 = swapped ? ps.score2 : ps.score1; om.score2 = swapped ? ps.score1 : ps.score2;
           om._psId = ps._psId || null;
         }
       }
