@@ -53,6 +53,16 @@ module.exports = function (t) {
       t.assert(resolveShrink('ml', {}, sp) === 0.3, sp);
     }
   });
+  t.test('anchorThreeWay keeps 30% of the football 1X2 gap to the devigged line and sums to 1', () => {
+    const { anchorThreeWay } = require('../lib/edge-shrink');
+    const odds = [2.0, 3.5, 4.0];
+    const inv = odds.map((o) => 1 / o);
+    const fair = inv.map((x) => x / inv.reduce((a, b) => a + b, 0));
+    const got = anchorThreeWay('football', 'ml', [0.7, 0.2, 0.1], odds, {});
+    got.forEach((p, i) => t.assert(Math.abs(p - (fair[i] + 0.3 * ([0.7, 0.2, 0.1][i] - fair[i]))) < 1e-9, String(got)));
+    t.assert(Math.abs(got.reduce((a, b) => a + b, 0) - 1) < 1e-9);
+    t.assert(anchorThreeWay('football', 'ml', [0.7, 0.2, 0.1], [2.0, null, 4.0], {})[0] === 0.7, 'missing price is a no-op');
+  });
   t.test('resolveShrink tennis default 0.3 (no env)', () => {
     t.assert(resolveShrink('handicapGames', {}) === 0.3);
     t.assert(resolveShrink('ml', {}, 'tennis') === 0.3);

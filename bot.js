@@ -21586,14 +21586,20 @@ async function pollFootball(runOnce = false) {
             log('DEBUG', 'FB-MODEL', `${match.team1} vs ${match.team2}: pH=${(fbModel.pH*100).toFixed(1)}% pD=${(fbModel.pD*100).toFixed(1)}% pA=${(fbModel.pA*100).toFixed(1)}% conf=${fbModel.confidence.toFixed(2)} method=${fbModel.method}`);
             // Melhorar estimativa do mlScore com probabilidades do modelo Poisson
             if (mlScore && fbModel.pH > 0 && fbModel.pD > 0 && fbModel.pA > 0) {
-              // Blend: 60% modelo específico, 40% ML genérico (quando disponível)
-              const blend = 0.6;
-              if (mlScore.pH) mlScore.pH = mlScore.pH * (1 - blend) + fbModel.pH * blend;
-              if (mlScore.pD) mlScore.pD = mlScore.pD * (1 - blend) + fbModel.pD * blend;
-              if (mlScore.pA) mlScore.pA = mlScore.pA * (1 - blend) + fbModel.pA * blend;
-              // Normalizar
-              const total = (mlScore.pH || 0) + (mlScore.pD || 0) + (mlScore.pA || 0);
-              if (total > 0) { mlScore.pH /= total; mlScore.pD /= total; mlScore.pA /= total; }
+              // Blend 60% Poisson/ensemble into the 1X2 probs EV reads (modelH/D/A, percent), then anchor toward
+              // the devigged 1X2 (FOOTBALL_ML_EDGE_SHRINK, default 0.3). Until 2026-12-14 this wrote mlScore.pH,
+              // a field calcFootballScore never sets, so the trained model never reached 1X2.
+              if ([mlScore.modelH, mlScore.modelD, mlScore.modelA].every(Number.isFinite)) {
+                const blend = 0.6;
+                const mix = [mlScore.modelH, mlScore.modelD, mlScore.modelA]
+                  .map((v, i) => (v / 100) * (1 - blend) + [fbModel.pH, fbModel.pD, fbModel.pA][i] * blend);
+                const tot = mix.reduce((a, b) => a + b, 0);
+                const [h, d, a] = require('./lib/edge-shrink')
+                  .anchorThreeWay('football', 'ml', mix.map((x) => x / tot), [o?.h, o?.d, o?.a]);
+                mlScore.modelH = +(h * 100).toFixed(1);
+                mlScore.modelD = +(d * 100).toFixed(1);
+                mlScore.modelA = +(a * 100).toFixed(1);
+              }
               mlScore._fbModel = fbModel;
               // 2026-04-28: trained Poisson tem markets.ou expandido (commit 2be634a).
               // calcFootballScore.over25Prob é Poisson genérico — subestima goals em
