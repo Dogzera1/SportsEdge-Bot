@@ -24771,8 +24771,8 @@ load();
       // Walk-forward split: train = [-(days+evalDays), -evalDays], eval = últimos evalDays.
       // evalDays=0 → legacy: train = eval = últimos `days` (in-sample, overfitting risk).
       const totalDays = days + evalDays;
-      const allTips = db.prepare(`
-        SELECT market, side, p_model, odd, close_odd, clv_pct, result, ev_pct, is_live, created_at, league
+      const allTipsRows = db.prepare(`
+        SELECT market, side, p_model, model_p_raw, odd, close_odd, clv_pct, result, ev_pct, is_live, created_at, league
           FROM market_tips_shadow
          WHERE sport = ?
            AND result IN ('win', 'loss')
@@ -24783,6 +24783,14 @@ load();
            ${liveCond}
            ${leagueCond}
       `).all(sport, totalDays, ...leagueParams);
+      // The calibration maps the model's RAW probability to outcomes, and the scanners apply it to
+      // the raw value. p_model is stored already calibrated, so refitting on it fits the calib on
+      // its own output and flattens it a little more each night. Use model_p_raw (mig 117) and
+      // drop rows without it; p_source=calibrated restores the old behaviour.
+      const pSource = String(parsed.query.p_source || 'raw').toLowerCase();
+      const allTips = pSource === 'calibrated'
+        ? allTipsRows
+        : allTipsRows.filter(t => Number.isFinite(t.model_p_raw)).map(t => ({ ...t, p_model: t.model_p_raw }));
 
       // Split temporal por created_at vs cutoff. Cutoff = now - evalDays.
       const evalCutoffMs = Date.now() - evalDays * 24 * 60 * 60 * 1000;
@@ -31161,6 +31169,7 @@ load();
         sendJson(res, {
           ok: true,
           tipId: result?.lastInsertRowid || null,
+          stake: t.stake, // final recorded stake (clamp/portfolio may have lowered it)
           isShadow: _isShadowTip ? 1 : 0,
           autoShadowed: (_isShadowTip && !t.isShadow) ? 1 : 0,
           ...(_failClosedEvents.length ? { failClosed: _failClosedEvents } : {}),

@@ -43,6 +43,11 @@ const { buildSettleMessage } = require('./lib/settle-message-builder');
 
 // Helper: formata stake em "Xu (R$Y.YY)" pegando unit tier atual do sport.
 // Tier vem do DB (bankroll do sport). Se DB offline, usa R$1 base.
+// DM text with the stake /record-tip actually recorded (see replaceDmStake).
+function _dmStake(msg, rec, sport) {
+  return require('./lib/tip-message-builder').replaceDmStake(msg, rec, u => formatStakeWithReais(sport, u));
+}
+
 function formatStakeWithReais(sport, stakeUnits) {
   try {
     if (!db) return `${stakeUnits}u`;
@@ -2382,6 +2387,11 @@ function serverPost(path, body, sport, extraHeaders) {
             parsed.__status = res.statusCode;
             parsed.__path = path;
             // Server sinaliza gate que falhou fechado (tip real bloqueada/rebaixada) — DM admin.
+            if (pathBase === '/record-tip' && parsed.stake && body?.stake
+                && parseFloat(String(parsed.stake)) !== parseFloat(String(body.stake))) {
+              parsed.stakeAdjustedFrom = String(body.stake);
+              log('INFO', 'RECORD-TIP', `${body?.sport || sport || '?'} ${body?.p1} vs ${body?.p2}: server stake ${body.stake} → ${parsed.stake} (DM shows recorded stake)`);
+            }
             if (pathBase === '/record-tip' && Array.isArray(parsed.failClosed) && parsed.failClosed.length) {
               alertFailClosed('RECORD-TIP',
                 `${body?.sport || sport || '?'} ${body?.p1} vs ${body?.p2}: ${parsed.failClosed.join(', ')}`);
@@ -4114,7 +4124,7 @@ async function runAutoAnalysis() {
             for (const [userId, prefs] of subscribedUsers) {
               if (!_shouldDispatchToSubscriber(userId, prefs, 'esports')) continue;
               try {
-                await sendDM(resolveTipsToken('esports'), userId, tipMsg, _betBtn || undefined);
+                await sendDM(resolveTipsToken('esports'), userId, _dmStake(tipMsg, rec, 'lol'), _betBtn || undefined);
                 _dmOkLolLs = true;
               }
               catch(e) {
@@ -4500,7 +4510,7 @@ async function runAutoAnalysis() {
               for (const [userId, prefs] of subscribedUsers) {
                 if (!_shouldDispatchToSubscriber(userId, prefs, 'esports')) continue;
                 try {
-                  await sendDM(resolveTipsToken('esports'), userId, tipMsg, _betBtnUp || undefined);
+                  await sendDM(resolveTipsToken('esports'), userId, _dmStake(tipMsg, recUp, 'lol'), _betBtnUp || undefined);
                   _dmOkLolUp = true;
                 }
                 catch(e) { if (e.message?.includes('403')) _safeUnsub(userId); }
@@ -6335,7 +6345,13 @@ function _resolveHgDirSideMult(spEnv, market, side, lineDir, league = null) {
   return 1.0;
 }
 
-function getKellyFraction(sport, conf, market = null, league = null, side = null, lineDir = null) {
+// MT stakes: recordMarketTipAsRegular applies the MT tier mult (lib/mt-tier-classifier); the
+// Kelly tier mult here would stack on it, and only where the scanner happened to pass a league.
+function getMtKellyFraction(sport, conf, market = null, league = null, side = null, lineDir = null) {
+  return getKellyFraction(sport, conf, market, league, side, lineDir, { skipTierMult: true });
+}
+
+function getKellyFraction(sport, conf, market = null, league = null, side = null, lineDir = null, opts = {}) {
   const key = _normalizeConfKey(conf);
   const sp = String(sport || '').toLowerCase();
   const spEnv = sp.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -6403,7 +6419,7 @@ function getKellyFraction(sport, conf, market = null, league = null, side = null
   // KELLY_TIER_MULT_DISABLED=true (default ON).
   const tierMultDisabled = /^(1|true|yes)$/i.test(String(process.env.KELLY_TIER_MULT_DISABLED || ''));
   const hgDirSideMult = _resolveHgDirSideMult(spEnv, market, side, lineDir, league);
-  if (tierMultDisabled || !league) return baseFraction * hgDirSideMult;
+  if (tierMultDisabled || !league || opts.skipTierMult) return baseFraction * hgDirSideMult;
   const tierMult = _getTierKellyMultiplier(sp, league);
   return baseFraction * tierMult * hgDirSideMult;
 }
@@ -11321,7 +11337,7 @@ async function autoAnalyzeMatch(token, match) {
                         continue;
                       }
                       marketTipSent.set(dedupKey, Date.now());
-                      let stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getKellyFraction('lol', 'BAIXA', null, match.league || match.leagueSlug), { sport: 'lol' });
+                      let stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getMtKellyFraction('lol', 'BAIXA', null, match.league || match.leagueSlug), { sport: 'lol' });
                       if (t.correlationDiscount > 0 && typeof stake === 'number') {
                         stake = mtp.snapStakeUnits(stake * (1 - t.correlationDiscount));
                       }
@@ -11507,7 +11523,7 @@ async function autoAnalyzeMatch(token, match) {
                         const dbFresh = wasAdminDmSentRecently(db, { sport: 'lol', match, market: t.market, line: t.line, side: t.side, hoursAgo: 24 });
                         if (inMemFresh || dbFresh) continue;
                         marketTipSent.set(dedupKey, Date.now());
-                        const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getKellyFraction('lol', 'BAIXA', null, match.league || match.leagueSlug), { sport: 'lol' });
+                        const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getMtKellyFraction('lol', 'BAIXA', null, match.league || match.leagueSlug), { sport: 'lol' });
                         if (!(stake > 0)) continue;
                         const tokenForMT = resolveTipsToken('esports') || resolveAlertsToken();
                         if (!tokenForMT) continue;
@@ -17674,7 +17690,7 @@ async function _pollDotaInner(runOnce = false) {
                       continue;
                     }
                     marketTipSent.set(dedupKey, Date.now());
-                    let stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getKellyFraction('dota2', 'BAIXA', null, match.league), { sport: 'dota2' });
+                    let stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getMtKellyFraction('dota2', 'BAIXA', null, match.league), { sport: 'dota2' });
                     if (t.correlationDiscount > 0 && typeof stake === 'number') {
                       stake = mtp.snapStakeUnits(stake * (1 - t.correlationDiscount));
                     }
@@ -18214,7 +18230,7 @@ Máximo 200 palavras.`;
           let _dmOkDota = false;
           for (const [uid, sports] of subscribedUsers) {
             if (!sports.has('esports')) continue;
-            try { await sendDM(token, uid, msg, _betBtnDota || undefined); _dmOkDota = true; } catch (_) {}
+            try { await sendDM(token, uid, _dmStake(msg, rec, 'dota2'), _betBtnDota || undefined); _dmOkDota = true; } catch (_) {}
           }
           if (_dmOkDota) _markDmDispatched(rec.tipId);
           fireAutoBetHook(db, { tipId: rec.tipId, eventId: match.id, marketId: 'ML', side: isT1bet ? 't1' : 't2', expectedOdd: parseFloat(tipOdd), evPct: parseFloat(tipEV), sport: 'dota2', league: match.league });
@@ -18460,7 +18476,7 @@ async function analyzeDotaMapTip(match, token) {
       let _dmOkDotaMap = false;
       for (const [uid, sports] of subscribedUsers) {
         if (!sports.has('esports')) continue;
-        try { await sendDM(token, uid, msg); _dmOkDotaMap = true; } catch (_) {}
+        try { await sendDM(token, uid, _dmStake(msg, rec, 'dota2')); _dmOkDotaMap = true; } catch (_) {}
       }
       if (_dmOkDotaMap) _markDmDispatched(rec.tipId);
       fireAutoBetHook(db, { tipId: rec.tipId, eventId: String(match.id) + '_MAP' + mapN, marketId: 'MAP_WINNER', side: pickDir, expectedOdd: pickOdd, evPct: pickEv, sport: 'dota2', league: match.league });
@@ -19304,7 +19320,7 @@ Máximo 220 palavras. Seja direto e fundamentado.`;
         let _dmOkMma = false;
         for (const [userId, prefs] of subscribedUsers) {
           if (!_shouldDispatchToSubscriber(userId, prefs, 'mma')) continue;
-          try { await sendDM(token, userId, tipMsg, _betBtnMma || undefined); _dmOkMma = true; } catch(_) {}
+          try { await sendDM(token, userId, _dmStake(tipMsg, rec, 'mma'), _betBtnMma || undefined); _dmOkMma = true; } catch(_) {}
         }
         if (_dmOkMma) _markDmDispatched(rec.tipId);
         fireAutoBetHook(db, { tipId: rec.tipId, eventId: fight.id, marketId: 'ML', side: _pickSideMma, expectedOdd: parseFloat(tipOdd), evPct: parseFloat(tipEV), sport: 'mma', league: recEventName });
@@ -20155,7 +20171,7 @@ async function pollTennis(runOnce = false) {
                         // Sample 25d (com archived): NEG away n=24 ROI+47.9% IC95 lo +1.7% (edge real);
                         // POS dog n=159 ROI-5.2% (real breakeven, shadow -11.9% IC95 hi -4.5% leak confirmed).
                         const _hgLineDir = (Number.isFinite(t.line) && t.line < 0) ? 'NEG' : (Number.isFinite(t.line) && t.line > 0 ? 'POS' : null);
-                        const _kellyBaseFrac = getKellyFraction('tennis', 'BAIXA', t.market, match.league, t.side, _hgLineDir);
+                        const _kellyBaseFrac = getMtKellyFraction('tennis', 'BAIXA', t.market, match.league, t.side, _hgLineDir);
                         const _isHgGoldSegment = (() => {
                           if (String(t.market).toLowerCase() !== 'handicapgames') return false;
                           // 2026-05-29: POS_home (underdog-home, +line) has no demonstrable edge
@@ -20985,7 +21001,7 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
         }
 
         const _bookTennis = formatLineShopDM(o, norm(tipPlayer) === norm(match.team1) ? 't1' : 't2', { sport: 'tennis', db });
-        const tipMsg = buildTipMessage({
+        let tipMsg = buildTipMessage({
           sport: 'tennis', marketType: 'ML',
           match: { team1: match.team1, team2: match.team2, league: `${match.league}${grandSlamBadge}` },
           pick: tipPlayer, odd: tipOdd, ev: tipEV,
@@ -21001,10 +21017,15 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
           seed: String(match.id || `${match.team1}|${match.team2}`),
         });
 
-        const pickIsT1 = norm(tipPlayer) === norm(match.team1);
+        const pickIsT1 = _pickIsT1Tn;
         const modelPPick = pickIsT1 ? mlResultTennis.modelP1 : mlResultTennis.modelP2;
 
-        let desiredUnitsTennis = parseFloat(String(tipStake)) || 0;
+        // Stake from Kelly on the model's p, like the other sports (was the hybrid/AI flat 1-2u).
+        const _kellyFracTn = getKellyFraction('tennis', tipConf, 'ML', match.league);
+        const _kellyTn = modelPPick > 0
+          ? calcKellyWithP(modelPPick, tipOdd, _kellyFracTn, { sport: 'tennis', confKey: tipConf, market: 'ML', league: match.league })
+          : calcKellyFraction(tipEV, tipOdd, _kellyFracTn, { sport: 'tennis', market: 'ML', league: match.league });
+        let desiredUnitsTennis = parseFloat(String(_kellyTn)) || 0;
         const _clvAdjTn = await fetchClvMultiplier('tennis', match.league);
         if (_clvAdjTn.mult !== 1.0) {
           log('INFO', 'CLV-KELLY', `Ajuste tennis [${match.league}]: mult=${_clvAdjTn.mult} reason=${_clvAdjTn.reason} (CLV ${_clvAdjTn.avgClv}% n=${_clvAdjTn.n})`);
@@ -21020,6 +21041,10 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
         const riskAdjTennis = await applyGlobalRisk('tennis', desiredUnitsTennis, match.league);
         if (!riskAdjTennis.ok) { log('INFO', 'RISK', `tennis: bloqueada (${riskAdjTennis.reason})`); await new Promise(r => setTimeout(r, 3000)); continue; }
         const tipStakeAdjTennis = String(riskAdjTennis.units.toFixed(1).replace(/\.0$/, ''));
+        // The DM was built with the AI's stake; show the stake that is recorded.
+        tipMsg = require('./lib/tip-message-builder').replaceDmStake(tipMsg,
+          { stake: `${tipStakeAdjTennis}u`, stakeAdjustedFrom: String(tipStake) },
+          u => formatStakeWithReais('tennis', String(u).replace(/u+$/i, '')));
 
         if (isLeagueBlocked('tennis', match.league, 'ML')) {
           log('INFO', 'AUTO-TENNIS', `[BLOCK] tennis/${match.league} — suprimido`);
@@ -21099,7 +21124,7 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
           let _dmOkTen = false;
           for (const [userId, prefs] of subscribedUsers) {
             if (!_shouldDispatchToSubscriber(userId, prefs, 'tennis')) continue;
-            try { await sendDM(token, userId, tipMsg, _betBtnTen || undefined); _dmOkTen = true; } catch(_) {}
+            try { await sendDM(token, userId, _dmStake(tipMsg, rec, 'tennis'), _betBtnTen || undefined); _dmOkTen = true; } catch(_) {}
           }
           if (_dmOkTen) _markDmDispatched(rec.tipId);
           fireAutoBetHook(db, { tipId: rec.tipId, eventId: match.id, marketId: 'ML', side: pickIsT1 ? 't1' : 't2', expectedOdd: parseFloat(tipOdd), evPct: parseFloat(tipEV), sport: 'tennis', league: match.league });
@@ -21812,7 +21837,7 @@ async function pollFootball(runOnce = false) {
                       const dbFresh = wasAdminDmSentRecently(db, { sport: 'football', match, market: t.market, line: t.line, side: t.side, hoursAgo: 24 });
                       if (inMemFresh || dbFresh) continue;
                       marketTipSent.set(dedupKey, Date.now());
-                      const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getKellyFraction('football', 'BAIXA'), { sport: 'football' });
+                      const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getMtKellyFraction('football', 'BAIXA'), { sport: 'football' });
                       if (!(stake > 0)) continue;
                       const tokenForMT = resolveTipsToken('football') || SPORTS['football']?.token || resolveAlertsToken();
                       if (!tokenForMT) continue;
@@ -21905,7 +21930,7 @@ async function pollFootball(runOnce = false) {
                           continue;
                         }
                         marketTipSent.set(dedupKey, Date.now());
-                        const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getKellyFraction('football', 'BAIXA', null, match.league), { sport: 'football' });
+                        const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getMtKellyFraction('football', 'BAIXA', null, match.league), { sport: 'football' });
                         if (!(stake > 0)) continue;
                         const tokenForMT = resolveTipsToken('football') || resolveAlertsToken();
                         if (!tokenForMT) continue;
@@ -22395,7 +22420,7 @@ Máximo 200 palavras.`;
 
         const _pickSideFbDm = tipMarket === '1X2_H' ? 'h' : tipMarket === '1X2_A' ? 'a' : tipMarket === '1X2_D' ? 'd' : null;
         const _bookFb = _pickSideFbDm ? formatLineShopDM(match.odds, _pickSideFbDm, { sport: 'football', db }) : '';
-        const tipMsg = buildTipMessage({
+        let tipMsg = buildTipMessage({
           sport: 'football', marketType: tipMarket,
           match: { team1: match.team1, team2: match.team2, league: match.league },
           pick: marketLabel, pickPreFormatted: true,
@@ -22415,10 +22440,26 @@ Máximo 200 palavras.`;
         // API-Football removida: manter match_id como eventId do provedor de odds
         const recordMatchId = String(match.id);
 
-        const desiredUnitsFb = parseFloat(String(tipStake)) || 0;
+        // Stake from Kelly on the model's p of the pick (was the hybrid/AI flat 1-3u).
+        const _pFbPick = ({ '1X2_H': mlScore?.modelH, '1X2_D': mlScore?.modelD, '1X2_A': mlScore?.modelA,
+          'OVER_2.5': mlScore?.over25Prob, 'UNDER_2.5': mlScore?.over25Prob != null ? 100 - mlScore.over25Prob : null,
+          'BTTS_YES': mlScore?.bttsProb, 'BTTS_NO': mlScore?.bttsProb != null ? 100 - mlScore.bttsProb : null,
+        }[tipMarket] ?? NaN) / 100;
+        const _kellyFracFb = getKellyFraction('football', tipConf, tipMarket, match.league);
+        const _kellyFb = (_pFbPick > 0 && _pFbPick < 1)
+          ? calcKellyWithP(_pFbPick, tipOdd, _kellyFracFb, { sport: 'football', confKey: tipConf, market: tipMarket, league: match.league })
+          : calcKellyFraction(tipEV, tipOdd, _kellyFracFb, { sport: 'football', market: tipMarket, league: match.league });
+        const desiredUnitsFb = parseFloat(String(_kellyFb)) || 0;
+        if (desiredUnitsFb <= 0) {
+          log('INFO', 'AUTO-FOOTBALL', `Kelly zero ${tipTeam} @ ${tipOdd} (p=${_pFbPick}) — tip abortada`);
+          logRejection('football', `${match.team1} vs ${match.team2}`, 'kelly_zero', { odd: tipOdd, p: _pFbPick });
+          await new Promise(r => setTimeout(r, 2000)); continue;
+        }
         const riskAdjFb = await applyGlobalRisk('football', desiredUnitsFb, match.league);
         if (!riskAdjFb.ok) { log('INFO', 'RISK', `football: bloqueada (${riskAdjFb.reason})`); await new Promise(r => setTimeout(r, 2000)); continue; }
         const tipStakeAdjFb = String(riskAdjFb.units.toFixed(1).replace(/\.0$/, ''));
+        tipMsg = require('./lib/tip-message-builder').replaceDmStake(tipMsg,
+          { stake: tipStakeAdjFb, stakeAdjustedFrom: String(tipStake) }, u => formatStakeWithReais('football', u));
 
         const fbModelP1 = mlScore?.modelH ? parseFloat(mlScore.modelH) / 100 : null;
         const fbModelP2 = mlScore?.modelA ? parseFloat(mlScore.modelA) / 100 : null;
@@ -22544,7 +22585,7 @@ Máximo 200 palavras.`;
                   const { wasAdminDmSentRecently, markAdminDmSent } = require('./lib/market-tips-shadow');
                   const dbFresh = wasAdminDmSentRecently(db, { sport: 'football', match: matchForMt, market: marketKey, line: lineVal, side: sideMt, hoursAgo: 24 });
                   if (!dbFresh) {
-                    const stakeFb = mtp.kellyStakeForMarket(fbModelPPick, parseFloat(tipOdd), 100, getKellyFraction('football', 'BAIXA'), { sport: 'football' });
+                    const stakeFb = mtp.kellyStakeForMarket(fbModelPPick, parseFloat(tipOdd), 100, getMtKellyFraction('football', 'BAIXA'), { sport: 'football' });
                     if (stakeFb > 0) {
                       const fbToken = resolveTipsToken('football') || SPORTS['football']?.token || resolveAlertsToken();
                       if (fbToken) {
@@ -22701,7 +22742,7 @@ Máximo 200 palavras.`;
         let _dmOkFb = false;
         for (const [userId, prefs] of subscribedUsers) {
           if (!_shouldDispatchToSubscriber(userId, prefs, 'football')) continue;
-          try { await sendDM(token, userId, tipMsg, _betBtnFb || undefined); _dmOkFb = true; } catch(_) {}
+          try { await sendDM(token, userId, _dmStake(tipMsg, recFb, 'football'), _betBtnFb || undefined); _dmOkFb = true; } catch(_) {}
         }
         if (_dmOkFb) _markDmDispatched(recFb.tipId);
         fireAutoBetHook(db, { tipId: recFb.tipId, eventId: recordMatchId || match.id, marketId: _recordMarketType, side: _pickSideFb, expectedOdd: parseFloat(tipOdd), evPct: parseFloat(tipEV), sport: 'football', league: match.league });
@@ -22977,7 +23018,7 @@ async function pollTableTennis(runOnce = false) {
         let _dmOkTt = false;
         for (const [userId, prefs] of subscribedUsers) {
           if (!_shouldDispatchToSubscriber(userId, prefs, 'tabletennis')) continue;
-          try { await sendDM(token, userId, msg, _betBtnTt || undefined); _dmOkTt = true; } catch (_) {}
+          try { await sendDM(token, userId, _dmStake(msg, rec, 'tabletennis'), _betBtnTt || undefined); _dmOkTt = true; } catch (_) {}
         }
         if (_dmOkTt) _markDmDispatched(rec.tipId);
         fireAutoBetHook(db, { tipId: rec.tipId, eventId: match.id, marketId: 'ML', side: direction, expectedOdd: pickOdd, evPct, sport: 'tabletennis', league: match.league });
@@ -23371,7 +23412,7 @@ async function pollCs(runOnce = false) {
                         continue;
                       }
                       marketTipSent.set(dedupKey, Date.now());
-                      let stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getKellyFraction('cs', 'BAIXA', null, match.league), { sport: 'cs' });
+                      let stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getMtKellyFraction('cs', 'BAIXA', null, match.league), { sport: 'cs' });
                       if (t.correlationDiscount > 0 && typeof stake === 'number') {
                         stake = mtp.snapStakeUnits(stake * (1 - t.correlationDiscount));
                       }
@@ -23508,7 +23549,7 @@ async function pollCs(runOnce = false) {
                         continue;
                       }
                       marketTipSent.set(dedupKey, Date.now());
-                      const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getKellyFraction('cs', 'BAIXA', null, match.league), { sport: 'cs' });
+                      const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getMtKellyFraction('cs', 'BAIXA', null, match.league), { sport: 'cs' });
                       if (!(stake > 0)) continue;
                       const tokenForMT = resolveTipsToken('esports') || resolveAlertsToken();
                       if (!tokenForMT) continue;
@@ -24036,7 +24077,7 @@ const confEmoji = { ALTA: '🟢', MÉDIA: '🟡', BAIXA: '🔴' }[conf] || '🟡
         let _dmOkCs = false;
         for (const [userId, prefs] of subscribedUsers) {
           if (!_shouldDispatchToSubscriber(userId, prefs, 'cs')) continue;
-          try { await sendDM(token, userId, msg, _betBtnCs || undefined); _dmOkCs = true; } catch (_) {}
+          try { await sendDM(token, userId, _dmStake(msg, rec, 'cs'), _betBtnCs || undefined); _dmOkCs = true; } catch (_) {}
         }
         if (_dmOkCs) _markDmDispatched(rec.tipId);
         fireAutoBetHook(db, { tipId: rec.tipId, eventId: String(match.id) + csMapTag, marketId: _csPerMapEnabled ? `MAP${csMapNum}_WINNER` : 'ML', side: direction, expectedOdd: pickOdd, evPct, sport: 'cs', league: match.league });
@@ -24402,7 +24443,7 @@ async function pollValorant(runOnce = false) {
                         continue;
                       }
                       marketTipSent.set(dedupKey, Date.now());
-                      let stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getKellyFraction('valorant', 'BAIXA'), { sport: 'valorant' });
+                      let stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getMtKellyFraction('valorant', 'BAIXA'), { sport: 'valorant' });
                       if (t.correlationDiscount > 0 && typeof stake === 'number') {
                         stake = mtp.snapStakeUnits(stake * (1 - t.correlationDiscount));
                       }
@@ -24511,7 +24552,7 @@ async function pollValorant(runOnce = false) {
                         continue;
                       }
                       marketTipSent.set(dedupKey, Date.now());
-                      const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getKellyFraction('valorant', 'BAIXA'), { sport: 'valorant' });
+                      const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getMtKellyFraction('valorant', 'BAIXA'), { sport: 'valorant' });
                       if (!(stake > 0)) continue;
                       const tokenForMT = resolveTipsToken('esports') || resolveAlertsToken();
                       if (!tokenForMT) continue;
@@ -24933,7 +24974,7 @@ const confEmoji = { ALTA: '🟢', MÉDIA: '🟡', BAIXA: '🔴' }[conf] || '🟡
         let _dmOkVal = false;
         for (const [userId, prefs] of subscribedUsers) {
           if (!_shouldDispatchToSubscriber(userId, prefs, 'valorant')) continue;
-          try { await sendDM(token, userId, msg, _betBtnVal || undefined); _dmOkVal = true; } catch (_) {}
+          try { await sendDM(token, userId, _dmStake(msg, rec, 'valorant'), _betBtnVal || undefined); _dmOkVal = true; } catch (_) {}
         }
         if (_dmOkVal) _markDmDispatched(rec.tipId);
         fireAutoBetHook(db, { tipId: rec.tipId, eventId: String(match.id) + valMapTag, marketId: _valPerMapEnabled ? `MAP${valMapNum}_WINNER` : 'ML', side: direction, expectedOdd: pickOdd, evPct, sport: 'valorant', league: match.league });
@@ -25302,7 +25343,7 @@ async function runAutoDarts() {
           let _dmOkDarts = false;
           for (const [userId, prefs] of subscribedUsers) {
             if (!_shouldDispatchToSubscriber(userId, prefs, 'darts')) continue;
-            try { await sendDM(dartsConfig.token, userId, tipMsg, _betBtnDarts || undefined); _dmOkDarts = true; } catch(_) {}
+            try { await sendDM(dartsConfig.token, userId, _dmStake(tipMsg, rec, 'darts'), _betBtnDarts || undefined); _dmOkDarts = true; } catch(_) {}
           }
           if (_dmOkDarts) _markDmDispatched(rec.tipId);
           fireAutoBetHook(db, { tipId: rec.tipId, eventId: match.id, marketId: 'ML', side: ml.direction, expectedOdd: pickOdd, evPct, sport: 'darts', league: match.league });
@@ -25583,7 +25624,7 @@ async function runAutoSnooker() {
           let _dmOkSn = false;
           for (const [userId, prefs] of subscribedUsers) {
             if (!_shouldDispatchToSubscriber(userId, prefs, 'snooker')) continue;
-            try { await sendDM(snookerConfig.token, userId, tipMsg, _betBtnSn || undefined); _dmOkSn = true; } catch(_) {}
+            try { await sendDM(snookerConfig.token, userId, _dmStake(tipMsg, rec, 'snooker'), _betBtnSn || undefined); _dmOkSn = true; } catch(_) {}
           }
           if (_dmOkSn) _markDmDispatched(rec.tipId);
           fireAutoBetHook(db, { tipId: rec.tipId, eventId: match.id, marketId: 'ML', side: ml.direction, expectedOdd: pickOdd, evPct, sport: 'snooker', league: match.league });
@@ -25741,7 +25782,7 @@ async function runAutoBasket() {
                     const dbFresh = wasAdminDmSentRecently(db, { sport: 'basket', match, market: t.market, line: t.line, side: t.side, hoursAgo: 24 });
                     if (inMemFresh || dbFresh) continue;
                     marketTipSent.set(dedupKey, Date.now());
-                    const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getKellyFraction('basket', 'BAIXA'), { sport: 'basket' });
+                    const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getMtKellyFraction('basket', 'BAIXA'), { sport: 'basket' });
                     if (!(stake > 0)) continue;
                     const tokenForMT = resolveTipsToken('basket') || SPORTS['basket']?.token || resolveAlertsToken();
                     if (!tokenForMT) continue;
@@ -25828,7 +25869,7 @@ async function runAutoBasket() {
                           continue;
                         }
                         marketTipSent.set(dedupKey, Date.now());
-                        const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getKellyFraction('basket', 'BAIXA'), { sport: 'basket' });
+                        const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getMtKellyFraction('basket', 'BAIXA'), { sport: 'basket' });
                         if (!(stake > 0)) continue;
                         const tokenForMT = resolveTipsToken('basket') || SPORTS['basket']?.token || resolveAlertsToken();
                         if (!tokenForMT) continue;
@@ -26035,7 +26076,7 @@ async function runAutoBasket() {
         let _dmOkBk = false;
         for (const [userId, prefs] of subscribedUsers) {
           if (!_shouldDispatchToSubscriber(userId, prefs, 'basket')) continue;
-          try { await sendDM(basketConfig.token, userId, tipMsg); _dmOkBk = true; } catch (_) {}
+          try { await sendDM(basketConfig.token, userId, _dmStake(tipMsg, rec, 'basket')); _dmOkBk = true; } catch (_) {}
         }
         if (_dmOkBk) _markDmDispatched(rec.tipId);
         fireAutoBetHook(db, { tipId: rec.tipId, eventId: match.id, marketId: 'ML', side: direction, expectedOdd: pickOdd, evPct, sport: 'basket', league: match.league || 'NBA' });
