@@ -26,7 +26,46 @@ function mkDb() {
   return db;
 }
 
+const { scanCsRoundsMarkets } = require('../lib/cs-rounds-model');
+
+// Even map, pre-match, Over/Under 21.5 at a fair 1.95/1.95: real CS maps go over 21.5 47.9% of the time
+// (1280 HLTV maps), Valorant 44.5% — no side should clear a 4% EV bar.
+function overUnderTips(sport) {
+  const key = `${sport.toUpperCase()}_TOTAL_ROUNDS_EDGE_SHRINK`;
+  const prev = process.env[key];
+  process.env[key] = '1'; // 1 = raw model, no anchoring to the line
+  try {
+    return scanCsRoundsMarkets({ sport, pMap: 0.5, minEv: 4, maxEv: 1000, maxPerMatch: 10,
+      pinMarkets: { handicaps: [], totals: [{ line: 21.5, oddsOver: 1.95, oddsUnder: 1.95 }] } });
+  } finally {
+    if (prev === undefined) delete process.env[key]; else process.env[key] = prev;
+  }
+}
+
 module.exports = function (t) {
+  t.test('live at 12-3 the expected total is close to the 15 already played, not the pre-match average', () => {
+    const { roundTotalParams } = require('../lib/cs-rounds-model');
+    const p = roundTotalParams(0.5, { score1: 12, score2: 3, sport: 'cs' });
+    t.assert(p.mu >= 16 && p.mu < 18, `mu ${p.mu}`);
+  });
+
+  t.test('live at 12-10 the map is not treated as over: Under 23.5 is far from certain', () => {
+    const { roundTotalParams, _normalCdf } = require('../lib/cs-rounds-model');
+    const p = roundTotalParams(0.5, { score1: 12, score2: 10, sport: 'cs' });
+    const pUnder = _normalCdf((23.5 - p.mu) / p.sigma);
+    t.assert(p.mu >= 23 && pUnder < 0.9, `mu ${p.mu} sigma ${p.sigma} pUnder ${pUnder}`);
+  });
+
+  t.test('an even CS map does not make Over 21.5 rounds look +EV', () => {
+    const tips = overUnderTips('cs');
+    t.assert(!tips.some(x => x.side === 'over'), JSON.stringify(tips.map(x => [x.side, x.pModel, x.ev])));
+  });
+
+  t.test('an even Valorant map does not make Over 21.5 rounds look +EV', () => {
+    const tips = overUnderTips('valorant');
+    t.assert(!tips.some(x => x.side === 'over'), JSON.stringify(tips.map(x => [x.side, x.pModel, x.ev])));
+  });
+
   t.test('equal map and overall records leave pMap unchanged', () => {
     const p = mapAdjustedPMap(0.6, { map: rec(6, 10), overall: rec(12, 20) }, { map: rec(5, 10), overall: rec(10, 20) });
     t.assert(Math.abs(p - 0.6) < 1e-9, `got ${p}`);
