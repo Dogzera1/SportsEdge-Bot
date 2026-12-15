@@ -5166,7 +5166,9 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
       // Tentativa 1: match_id exato (resolved se agg_*) — funciona pra MAP markets
       // (match_results armazena dota2_ps_*_MAP1 quando /dota-result resolve o mapa).
       let row = canonicalMatchId
-        ? db.prepare("SELECT * FROM match_results WHERE match_id = ? AND game = ? LIMIT 1").get(canonicalMatchId, game)
+        // /cs-result writes per-map CS rows as game='cs'; everything else uses 'cs2'.
+        ? db.prepare("SELECT * FROM match_results WHERE match_id = ? AND (game = ? OR (? = 'cs2' AND game = 'cs')) LIMIT 1")
+          .get(canonicalMatchId, game, game)
         : null;
 
       // 2026-06-09: Basket ESPN match_id é authoritative per-game — NÃO fuzzy-match
@@ -5240,7 +5242,7 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
                 WHERE match_id = ? AND game = ?
                 GROUP BY source
              )`
-          ).all(row.match_id, sport);
+          ).all(row.match_id, row.game); // sources are keyed by the row's game (cs2/cs), not the tip sport
           if (srcs.length >= 2) {
             const distinct = new Set(srcs.map(s => s.w).filter(Boolean));
             if (distinct.size >= 2) {
@@ -5259,26 +5261,17 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
         continue;
       }
 
-      let nameMatched, matchMethod;
-      if (sport === 'tennis') {
-        nameMatched = tennisSinglePlayerNameMatch(tip.tip_participant, row.winner);
-        matchMethod = nameMatched ? 'tennis' : 'none';
-      } else {
-        // game, not sport: tips are stored as 'lol' (and legacy 'esports' → deriveGame).
-        // Football: same _norm + alias table as the row-find (lib/football-poisson-trained).
-        const r = sport === 'football'
-          ? require('./lib/football-poisson-trained').footballNameMatch(tip.tip_participant, row.winner)
-          : nameMatches(tip.tip_participant, row.winner, { aliases: game === 'lol' ? LOL_ALIASES : null });
-        nameMatched = r.match;
-        matchMethod = r.method;
-      }
-      if (matchMethod === 'substring_weak') {
-        log('WARN', 'SETTLE-SWEEP', `QUARANTINE ${sport} tip=${tip.id} "${tip.tip_participant}" vs "${row.winner}" — requer manual`);
-        try { require('./lib/metrics').incr('settle_quarantine', { sport, reason: 'substring_weak' }); } catch (_) {}
+      // game, not sport: tips are stored as 'lol' (and legacy 'esports' → deriveGame).
+      // Loss only when row.winner is recognised as the other team; otherwise quarantine.
+      const _pick = require('./lib/settle-pick').decidePickResult(
+        game, tip.tip_participant, row.winner, tip.participant1, tip.participant2);
+      if (_pick.result == null) {
+        log('WARN', 'SETTLE-SWEEP', `QUARANTINE ${sport} tip=${tip.id} "${tip.tip_participant}" vs "${row.winner}" [${_pick.method}] — requer manual`);
+        try { require('./lib/metrics').incr('settle_quarantine', { sport, reason: _pick.method }); } catch (_) {}
         info.quarantine++; // 2026-05-06 FIX: separado de not_found pra surface backlog manual
         continue;
       }
-      const result = nameMatched ? 'win' : 'loss';
+      const result = _pick.result;
 
       // 2026-05-06 FIX: usar stake_reais stored se disponível (tip foi gravada
       // em escala correta no momento). Antes sempre recomputava via tier
@@ -19810,11 +19803,15 @@ load();
               const bothScored = g1 > 0 && g2 > 0;
               isWin = mt === 'BTTS_YES' ? bothScored : !bothScored;
             } else {
-              // ML / 1X2_H / 1X2_A — name match com proteção substring
-              const winnerN = _norm(m.winner);
-              const tipN = _norm(t.tip_participant);
-              if (!tipN || !winnerN) { summary.skipped++; continue; }
-              isWin = winnerN === tipN || winnerN.includes(tipN) || tipN.includes(winnerN);
+              // ML / 1X2_H / 1X2_A: per-sport aliases + accents; loss only when the winner is the
+              // other team (was bare includes(): Leganés lost, "Milan" won Inter's games).
+              const _pick = require('./lib/settle-pick').decidePickResult(
+                t.sport === 'esports' ? 'lol' : t.sport, t.tip_participant, m.winner, t.participant1, t.participant2);
+              if (_pick.result == null) {
+                log('WARN', 'RUN-SETTLE', `QUARANTINE ${t.sport} tip=${t.id} "${t.tip_participant}" vs "${m.winner}" [${_pick.method}]`);
+                summary.skipped++; continue;
+              }
+              isWin = _pick.result === 'win';
             }
             result = isPush ? 'void' : (isWin ? 'win' : 'loss');
             profitR = isPush ? 0 : (isWin ? +(stakeR * (odds - 1)).toFixed(2) : -stakeR);
@@ -19824,7 +19821,12 @@ load();
             // tip_participant tem formato "Player Name +3.5" ou "OVER 21.5 games".
             try {
               const { parseTennisScore } = require('./lib/market-tips-shadow');
-              const winnerIsT1 = _norm(m.winner) === _norm(t.participant1) || _norm(m.winner).includes(_norm(t.participant1));
+              // Winner must be recognised as one of the two players; otherwise per-side games
+              // would be assigned to the wrong player.
+              const { sportNameMatch: _snm } = require('./lib/settle-pick');
+              const winnerIsT1 = _snm('tennis', m.winner, t.participant1).match;
+              const winnerIsT2 = _snm('tennis', m.winner, t.participant2).match;
+              if (winnerIsT1 === winnerIsT2) { summary.skipped++; continue; }
               const parsed = parseTennisScore(m.final_score, winnerIsT1);
               if (!parsed || !parsed.sets?.length) {
                 summary.skipped++; continue;
@@ -36121,20 +36123,11 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
           let settled = 0;
           let bancaDelta = 0;
           for (const tip of eligibleTips) {
-            let nameMatched, matchMethod, matchScore;
-            if (sport === 'tennis') {
-              nameMatched = tennisSinglePlayerNameMatch(tip.tip_participant, winner);
-              matchMethod = nameMatched ? 'tennis' : 'none';
-              matchScore = nameMatched ? 1.0 : 0;
-            } else {
-              const r = sport === 'football'
-                ? require('./lib/football-poisson-trained').footballNameMatch(tip.tip_participant, winner)
-                : nameMatches(tip.tip_participant, winner,
-                  { aliases: (sport === 'esports' || sport === 'lol') ? LOL_ALIASES : null });
-              nameMatched = r.match;
-              matchMethod = r.method;
-              matchScore = r.score;
-            }
+            // Loss only when the winner is recognised as the other team; unknown spelling = quarantine.
+            const _pick = require('./lib/settle-pick').decidePickResult(
+              sport, tip.tip_participant, winner, tip.participant1, tip.participant2);
+            const matchMethod = _pick.method;
+            const matchScore = _pick.score;
             // Walkover/RET → void (override result). Aplica antes do quarantine
             // pra cobrir ambos perdedor (loss fantasma) e vencedor por walkover.
             // MAP{N}_WINNER esports: usa sweep helper p/ classificar map_not_played
@@ -36148,16 +36141,15 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
             }
             const result = _isWalkover ? 'void'
               : mapVoidReason ? 'void'
-              : (nameMatched ? 'win' : 'loss');
+              : _pick.result;
             if (_isWalkover) {
               log('INFO', 'SETTLE', `${sport} matchId=${matchId} tip="${tip.tip_participant}" → VOID (walkover/RET detectado em score="${_scoreStr.slice(0, 50)}")`);
             } else if (mapVoidReason) {
               log('INFO', 'SETTLE', `${sport} matchId=${matchId} tip="${tip.tip_participant}" mkt=${_mkt} → VOID (${mapVoidReason}, score="${_scoreStr.slice(0, 50)}")`);
             }
-            // substring_weak = match fraco — quarentena para evitar false positive/negative
-            if (matchMethod === 'substring_weak' && !_isWalkover) {
-              log('WARN', 'SETTLE', `QUARANTINE ${sport} matchId=${matchId} tip="${tip.tip_participant}" vs winner="${winner}" → ${result} [method=${matchMethod} score=${matchScore}] — NÃO liquidado (requer /settle-manual)`);
-              try { require('./lib/metrics').incr('settle_quarantine', { sport, reason: 'substring_weak' }); } catch (_) {}
+            if (result == null) {
+              log('WARN', 'SETTLE', `QUARANTINE ${sport} matchId=${matchId} tip="${tip.tip_participant}" vs winner="${winner}" [method=${matchMethod} score=${matchScore}] — NÃO liquidado (requer /settle-manual)`);
+              try { require('./lib/metrics').incr('settle_quarantine', { sport, reason: matchMethod }); } catch (_) {}
               continue;
             }
             const logLevel = 'INFO';

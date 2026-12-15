@@ -1,4 +1,8 @@
 require('dotenv').config({ override: true });
+// Child scripts (history syncs, nightly retrain and the `node scripts/...` commands it runs)
+// must use this same Node: the one on PATH can be a different major whose ABI cannot load
+// better-sqlite3, and then every sync exits 1 without anyone noticing.
+process.env.PATH = require('path').dirname(process.execPath) + require('path').delimiter + (process.env.PATH || '');
 const dns = require('dns');
 dns.setDefaultResultOrder('ipv4first');
 const https = require('https');
@@ -5011,7 +5015,13 @@ async function _settleCompletedTipsInner() {
                 AND result IS NULL
                 AND (archived IS NULL OR archived = 0)
                 AND COALESCE(is_shadow, 0) = 0
-                AND sent_at < datetime('now', '-' || ? || ' hours')
+                -- Anchored on the match end when known. Without it, sent_at + 36h covers a
+                -- pre-match tip posted up to a day and a half before play (was sent_at + 24h,
+                -- which voided slow or next-day matches before their result could arrive).
+                AND (
+                  (match_end_at IS NOT NULL AND match_end_at < datetime('now', '-' || ? || ' hours'))
+                  OR (match_end_at IS NULL AND sent_at < datetime('now', '-' || (? + 36) || ' hours'))
+                )
                 AND (
                   event_name LIKE '%Challenger%'
                   OR event_name LIKE '%Doubles%'
@@ -5020,7 +5030,7 @@ async function _settleCompletedTipsInner() {
                   OR event_name LIKE '%WTA 125%'
                 )
               LIMIT 100
-            `).all(_voidHours);
+            `).all(_voidHours, _voidHours);
             if (staleRows.length > 0) {
               // 2026-05-18 (SEG-2 adversarial audit fix): AND result IS NULL
               // guard idempotente — previne TOCTOU race entre SELECT (filtra
@@ -13759,7 +13769,7 @@ async function handleAdmin(token, chatId, command, callerSport = 'esports') {
       // -end_at e MAX=5000, então fixed FROM nunca preenche pasado distante quando
       // dados recentes lotam o limit. 90d cobre janela ELO/form e re-roda incremental.
       const _fromDate = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-      const proc = spawn('node', ['scripts/sync-pandascore-history.js', '--game', psGame, '--from', _fromDate, '--max', '5000'], {
+      const proc = spawn(process.execPath, ['scripts/sync-pandascore-history.js', '--game', psGame, '--from', _fromDate, '--max', '5000'], {
         cwd: __dirname,
         env: process.env,
       });
@@ -27535,7 +27545,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     const { spawn } = require('child_process');
     const args = ['scripts/refresh-all-isotonics.js', '--all', '--json'];
     // AUTO_ROLLBACK_ON_REGRESSION já é lido pelo script via ENV.
-    const proc = spawn('node', args, { cwd: __dirname, env: { ...process.env, AUTO_ROLLBACK_ON_REGRESSION: 'true' } });
+    const proc = spawn(process.execPath, args, { cwd: __dirname, env: { ...process.env, AUTO_ROLLBACK_ON_REGRESSION: 'true' } });
     let stdout = '', stderr = '';
     proc.stdout.on('data', d => stdout += d);
     proc.stderr.on('data', d => stderr += d);
@@ -28252,7 +28262,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     try {
       const { spawn } = require('child_process');
       const tag = `HIST-${game.toUpperCase()}`;
-      const proc = spawn('node', ['scripts/sync-pandascore-history.js', '--game', game, '--from', '2024-01-01', '--max', String(maxRows)], {
+      const proc = spawn(process.execPath, ['scripts/sync-pandascore-history.js', '--game', game, '--from', '2024-01-01', '--max', String(maxRows)], {
         cwd: __dirname, env: process.env, detached: false,
       });
       proc.on('close', (code) => {
@@ -28278,7 +28288,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       // tiers=main,chall cobre ATP main + Challengers + WTA main + WTA 125/ITF
       // (Markov antes falhava p/ ~80% dos lower-tier matches sem stats).
       const _tiers = process.env.TENNIS_STATS_TIERS || 'main,chall';
-      const proc = spawn('node', ['scripts/sync-tennis-stats.js', '--years=2024,2025,2026', '--tours=atp,wta', `--tiers=${_tiers}`], {
+      const proc = spawn(process.execPath, ['scripts/sync-tennis-stats.js', '--years=2024,2025,2026', '--tours=atp,wta', `--tiers=${_tiers}`], {
         cwd: __dirname, env: process.env, detached: false,
       });
       proc.on('close', (code) => {
@@ -28296,7 +28306,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   const runOeSync = () => {
     try {
       const { spawn } = require('child_process');
-      const proc = spawn('node', ['scripts/sync-oracleselixir.js', '--year=2025', '--year=2026'], {
+      const proc = spawn(process.execPath, ['scripts/sync-oracleselixir.js', '--year=2025', '--year=2026'], {
         cwd: __dirname, env: process.env, detached: false,
       });
       proc.on('close', (code) => {
@@ -28319,7 +28329,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   const runDotaHeroSync = () => {
     try {
       const { spawn } = require('child_process');
-      const proc = spawn('node', ['scripts/sync-opendota-heroes.js'], {
+      const proc = spawn(process.execPath, ['scripts/sync-opendota-heroes.js'], {
         cwd: __dirname, env: process.env, detached: false,
       });
       proc.on('close', (code) => {
@@ -28339,7 +28349,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   const runDotaProPlayersSync = () => {
     try {
       const { spawn } = require('child_process');
-      const proc = spawn('node', ['scripts/sync-opendota-pro-players.js'], { cwd: __dirname, env: process.env, detached: false });
+      const proc = spawn(process.execPath, ['scripts/sync-opendota-pro-players.js'], { cwd: __dirname, env: process.env, detached: false });
       proc.on('close', (code) => {
         log(code === 0 ? 'INFO' : 'WARN', 'HIST-DOTA-PROS', `Auto-sync pro players exit=${code}`);
         try { require('./lib/dota-player-heroes')._invalidateProCache(); } catch (_) {}
@@ -28354,7 +28364,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   const runDotaMatchupsSync = () => {
     try {
       const { spawn } = require('child_process');
-      const proc = spawn('node', ['scripts/sync-opendota-hero-matchups.js'], { cwd: __dirname, env: process.env, detached: false });
+      const proc = spawn(process.execPath, ['scripts/sync-opendota-hero-matchups.js'], { cwd: __dirname, env: process.env, detached: false });
       proc.on('close', (code) => {
         log(code === 0 ? 'INFO' : 'WARN', 'HIST-DOTA-MATCHUPS', `Auto-sync hero matchups exit=${code}`);
         try { require('./lib/dota-hero-matchups')._invalidateMatchupCache(); } catch (_) {}
