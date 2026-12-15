@@ -1,79 +1,36 @@
 'use strict';
 
-// Regression test pra ESPN PEN/AET correction (round 4 fix).
-// Simula payload ESPN com STATUS_FINAL_PEN — score deve usar regulation period
-// (1H+2H linescores), não score que inclui pênaltis.
+// ESPN soccer parseEvent: settle is on the 90' score. PEN/AET scores include extra time (and the
+// shootout), so the regulation halves from linescores replace them; non-final statuses are dropped.
+const { parseEvent } = require('../lib/espn-soccer');
 
-const { parseEvent } = (() => {
-  // parseEvent é interno em espn-soccer.js. Para teste, replicamos a logic chave.
-  // Não importamos do módulo pra evitar dependência side-effect (require espnGet etc).
-  // Esse teste valida a heurística de detection.
-  return {
-    parseEvent: null, // marker — vamos testar via behavior simulado
-  };
-})();
+const side = (homeAway, name, score, halves = []) => ({
+  homeAway, score: String(score), team: { displayName: name },
+  linescores: halves.map(value => ({ value })) });
+const event = (statusName, home, away, completed = true) => ({ id: '7', date: '2026-12-14T20:00Z',
+  competitions: [{ status: { type: { completed, name: statusName } }, competitors: [home, away] }] });
 
 module.exports = function (t) {
-  // Replica o filter FINAL_STATUSES + lookup linescores
-  const FINAL_STATUSES = new Set([
-    'STATUS_FINAL', 'STATUS_FULL_TIME',
-    'STATUS_FINAL_AET', 'STATUS_FINAL_PEN', 'STATUS_END_OF_REGULATION',
-  ]);
-
-  // PEN: home.score=5, away.score=4 (incluindo penalty 4-3); regulation 1-1.
-  function _parsePenScenario(home, away, statusU) {
-    if (!FINAL_STATUSES.has(statusU)) return null;
-    const aet = statusU === 'STATUS_FINAL_AET';
-    const pen = statusU === 'STATUS_FINAL_PEN';
-    let hs = parseInt(home.score, 10);
-    let as = parseInt(away.score, 10);
-    if (pen || aet) {
-      const homeLs = home.linescores || [];
-      const awayLs = away.linescores || [];
-      if (homeLs.length >= 2 && awayLs.length >= 2) {
-        const reg1 = +(homeLs[0]?.value || 0) + +(homeLs[1]?.value || 0);
-        const reg2 = +(awayLs[0]?.value || 0) + +(awayLs[1]?.value || 0);
-        hs = reg1; as = reg2;
-      }
-    }
-    const winner = pen ? 'Draw' : (hs > as ? 'home' : (as > hs ? 'away' : 'Draw'));
-    return { hs, as, winner, aet, pen };
-  }
-
-  t.test('PEN scenario: 1-1 + 4-3 pen → regulation 1-1 Draw', () => {
-    const home = { score: '5', linescores: [{ value: 0 }, { value: 1 }, { value: 0 }, { value: 0 }, { value: 4 }] };
-    const away = { score: '4', linescores: [{ value: 0 }, { value: 1 }, { value: 0 }, { value: 0 }, { value: 3 }] };
-    const r = _parsePenScenario(home, away, 'STATUS_FINAL_PEN');
-    t.assert(r.hs === 1 && r.as === 1, `regulation should be 1-1, got ${r.hs}-${r.as}`);
-    t.assert(r.winner === 'Draw', `PEN winner=Draw (regulamentar), got ${r.winner}`);
+  t.test('PEN: 1-1 then 4-3 on penalties → regulation 1-1, Draw', () => {
+    const m = parseEvent(event('STATUS_FINAL_PEN', side('home', 'A', 5, [0, 1, 0, 0, 4]),
+      side('away', 'B', 4, [0, 1, 0, 0, 3])));
+    t.assert(m && m.score === '1-1' && m.winner === 'Draw' && m.pen, JSON.stringify(m));
   });
 
-  t.test('AET scenario: 1-1 + 1-0 ET → regulation 1-1', () => {
-    const home = { score: '2', linescores: [{ value: 0 }, { value: 1 }, { value: 1 }, { value: 0 }] };
-    const away = { score: '1', linescores: [{ value: 1 }, { value: 0 }, { value: 0 }, { value: 0 }] };
-    const r = _parsePenScenario(home, away, 'STATUS_FINAL_AET');
-    t.assert(r.hs === 1 && r.as === 1, `regulation 1-1 expected, got ${r.hs}-${r.as}`);
-    // AET preserves real winner (não é Draw como PEN)
-    t.assert(r.winner === 'Draw', `regulation tied = Draw winner, got ${r.winner}`);
+  t.test('AET: 1-1 then 1-0 in extra time → regulation 1-1, Draw', () => {
+    const m = parseEvent(event('STATUS_FINAL_AET', side('home', 'A', 2, [0, 1, 1, 0]),
+      side('away', 'B', 1, [1, 0, 0, 0])));
+    t.assert(m && m.score === '1-1' && m.winner === 'Draw' && m.aet, JSON.stringify(m));
   });
 
-  t.test('STATUS_FINAL: score puro, sem fallback regulation', () => {
-    const home = { score: '2', linescores: [{ value: 1 }, { value: 1 }] };
-    const away = { score: '0', linescores: [{ value: 0 }, { value: 0 }] };
-    const r = _parsePenScenario(home, away, 'STATUS_FINAL');
-    t.assert(r.hs === 2 && r.as === 0, '90min final: 2-0');
-    t.assert(r.winner === 'home');
+  t.test('full time: the score stands and the winner is the team', () => {
+    const m = parseEvent(event('STATUS_FULL_TIME', side('home', 'A', 2, [1, 1]), side('away', 'B', 0, [0, 0])));
+    t.assert(m && m.score === '2-0' && m.winner === 'A', JSON.stringify(m));
   });
 
-  t.test('STATUS_POSTPONED: rejeitado pelo allowlist', () => {
-    const home = { score: '0', linescores: [] };
-    const away = { score: '0', linescores: [] };
-    const r = _parsePenScenario(home, away, 'STATUS_POSTPONED');
-    t.assert(r === null, 'POSTPONED rejected');
-  });
-
-  t.test('STATUS_AGGREGATE: rejeitado (lib agora drops)', () => {
-    const r = _parsePenScenario({ score: '1' }, { score: '0' }, 'STATUS_AGGREGATE');
-    t.assert(r === null, 'AGGREGATE rejected');
+  t.test('postponed and second-leg aggregate are not results', () => {
+    const postponed = parseEvent(event('STATUS_POSTPONED', side('home', 'A', 0), side('away', 'B', 0), false));
+    const aggregate = parseEvent(event('STATUS_AGGREGATE', side('home', 'A', 1), side('away', 'B', 0)));
+    t.assert(postponed === null && aggregate === null, JSON.stringify({ postponed, aggregate }));
   });
 };
