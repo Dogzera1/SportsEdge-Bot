@@ -30,4 +30,11 @@ module.exports = async function (t) {
       fpt.invalidateCache();
     }
   });
+
+  await t.test('football poisson: "Germany - Bundesliga" resolves to the top flight, not 2.Bundesliga', () => {
+    const { _findLeague } = require('../lib/football-poisson-trained');
+    const leagues = { 'Germany 2.Bundesliga': {}, Bundesliga: {} };
+    t.assert(_findLeague(leagues, 'Germany - Bundesliga')?.key === 'Bundesliga');
+    t.assert(_findLeague(leagues, 'Germany - 2. Bundesliga')?.key === 'Germany 2.Bundesliga');
+  });
 };
