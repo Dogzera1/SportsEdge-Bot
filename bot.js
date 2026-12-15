@@ -5620,8 +5620,11 @@ async function checkCriticalAlerts() {
 
 // Auto-shadow: avalia CLV recente por sport; se persistentemente negativo, flipa shadowMode=true.
 // Defesa anti-bleed: para de mandar DMs em sports sem edge real (CLV é proxy de edge sustentável).
-const _autoShadowOriginal = new Map(); // sport → original shadowMode (pra restaurar se CLV recuperar)
-const _autoShadowState = new Map();    // sport → { reason, since, lastCheck }
+// Persisted: a restart used to drop the flip (real tips resumed) and record the flipped
+// mode as "original", so the sport could never be restored.
+const _autoShadowOriginal = require('./lib/dm-cooldown-store').map('clv_shadow_original'); // sport → original shadowMode
+const _autoShadowState = require('./lib/dm-cooldown-store').map('clv_shadow_state');       // sport → { reason, since, lastCheck }
+for (const sp of _autoShadowState.keys()) if (SPORTS[sp]) SPORTS[sp].shadowMode = true;
 const AUTO_SHADOW_CHECK_INTERVAL_MS = parseInt(process.env.AUTO_SHADOW_CHECK_INTERVAL_HOURS || '6', 10) * 60 * 60 * 1000;
 let _lastAutoShadowCheck = 0;
 
@@ -5868,7 +5871,7 @@ async function runAutoHealerCycle() {
 // ── Bankroll Guardian: alerta DD, auto-shadow temporário ──
 const _bankrollAlertedKey = new Map(); // sport → { ts }
 const BANKROLL_DM_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24h por sport
-const _bankrollAutoShadowed = new Set(); // sports temporariamente em auto-shadow por DD
+const _bankrollAutoShadowed = require('./lib/dm-cooldown-store').set('bankroll_shadow'); // DD flips + /pause-sport
 // Split buckets (lol/dota2) não têm entry em SPORTS mas podem ser shadowed.
 // pollLol/pollDota checam este Set pra bloquear DM quando bucket em shadow.
 const _splitBucketShadow = new Set(); // sports split em auto-shadow
@@ -5879,6 +5882,12 @@ const _splitBucketShadow = new Set(); // sports split em auto-shadow
 // audit-modelos 2026-04-21 cita "Dota/Val/MMA 4-6% lift").
 for (const b of ['lol', 'dota2', 'cs', 'cs2', 'valorant', 'tennis', 'football', 'mma', 'basket', 'darts', 'snooker', 'tabletennis']) {
   if (process.env[`${b.toUpperCase()}_SHADOW`] === 'true') _splitBucketShadow.add(b);
+}
+// Re-apply guardian flips and /pause-sport saved before a restart; before, real tips
+// resumed until the next guardian cycle and a manual pause was simply lost.
+for (const sp of _bankrollAutoShadowed) {
+  if (sp === 'lol' || sp === 'dota2') _splitBucketShadow.add(sp);
+  else if (SPORTS[sp]) SPORTS[sp].shadowMode = true;
 }
 // ATTACK 9 (2026-05-27): aceita league opcional pra bypass via <SPORT>_REAL_LEAGUES
 // whitelist. Mirror do pattern val (bot.js:24508). Generic via lib/sports.js:143
@@ -7164,7 +7173,7 @@ function _mtParticipant(match, tip) {
     return ln ? `${match.team1} ${ln}` : match.team1;
   }
   if (s === 'team2' || s === 'away' || s === 'a') {
-    const ln = fmtLine(tip.line);
+    const ln = fmtLine(tip.displayLine ?? tip.line); // football AH keeps the home line in `line`
     return ln ? `${match.team2} ${ln}` : match.team2;
   }
   if (s === 'over' || s === 'under') {

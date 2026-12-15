@@ -55,4 +55,16 @@ module.exports = function (t) {
     assert.ok(over, 'over tip emitted');
     assert.ok(near(over.pImplied, (1 / 1.8) / (1 / 1.8 + 1 / 2.02)), `pImplied ${over.pImplied}`);
   });
+
+  t.test('away AH tip shows the away line, not the stored home line', () => {
+    const tips = scanFootballMarkets({
+      pinMarkets: { handicaps: [{ line: 0.5, oddsHome: 1.6, oddsAway: 2.4 }] },
+      trainedMarkets: { ah: { '0.5': { home: 0.5, away: 0.5 } } },
+      minEv: -100, maxEv: 999, minPmodel: 0, minOdd: 1.01, maxOdd: 99,
+    });
+    const away = tips.find(x => x.side === 'away');
+    assert.strictEqual(away.line, 0.5); // settle reads the home line
+    assert.strictEqual(away.displayLine, -0.5);
+    assert.strictEqual(away.label, 'AH -0.5 away');
+  });
 };

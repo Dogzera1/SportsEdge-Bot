@@ -30499,6 +30499,24 @@ load();
           else if (_gateErrorFailClosed('mt_dedup', e)) return;
         }
 
+        // Same bet in another market (football ML home win = AH home -0.5). Real only:
+        // shadow research may log both (P2).
+        if (!_isShadowTip) {
+          try {
+            const twin = require('./lib/same-outcome').findSameOutcomePending(db, {
+              sport, matchId, marketType: marketN_, participant: tipParticipant, team1: p1, team2: p2,
+            });
+            if (twin) {
+              log('INFO', 'DEDUP',
+                `${sport} ${p1} vs ${p2}: same outcome already pending as id=${twin.id} (${twin.market_type} ${twin.tip_participant}) — skip ${marketN_} ${tipParticipant}`);
+              _emitSkip('same_outcome_other_market');
+              return;
+            }
+          } catch (e) {
+            if (_gateErrorFailClosed('same_outcome', e)) return;
+          }
+        }
+
         // Blacklist: se já foi VOID por odds errada, não gravar de novo
         // Shadow puro bypass: shadow registra tudo pra estudo (mesmo voided).
         const isVoided = !_bypassFiltersForShadow ? stmts.isVoidedMatch.get(sport, String(matchId)) : null;
