@@ -405,10 +405,10 @@ function renderList(rows) {
   const page = list.slice(0, shown);
   const isTips = state.tab === 'tips';
   const head = isTips
-    ? '<th>data</th><th>esporte</th><th>jogo</th><th>pick</th><th>mercado</th><th class="n">odd</th><th class="n">EV</th>'
+    ? '<th>data</th><th title="horário de início do jogo">jogo às</th><th>esporte</th><th>jogo</th><th>pick</th><th>mercado</th><th class="n">odd</th><th class="n">EV</th>'
       + '<th class="n">stake</th><th class="n">fech.</th><th class="n">CLV</th><th>resultado</th>'
       + '<th class="n">lucro</th><th>fonte</th>'
-    : '<th>data</th><th>esporte</th><th>jogo</th><th>mercado</th><th class="n">odd</th><th class="n">EV</th><th class="n">stake</th>'
+    : '<th>data</th><th title="horário de início do jogo">jogo às</th><th>esporte</th><th>jogo</th><th>mercado</th><th class="n">odd</th><th class="n">EV</th><th class="n">stake</th>'
       + '<th class="n">fech.</th><th class="n">CLV</th><th>resultado</th><th class="n">lucro</th><th>modelo</th>';
   const body = page.map((r) => {
     const t = r.raw;
@@ -418,13 +418,13 @@ function renderList(rows) {
     const league = isTips ? t.event_name : t.league;
     const gameCell = `<td class="game" title="${esc(league || '')}">${esc(game)}${live}</td>`;
     return isTips
-      ? `<tr><td>${fmtWhen(r.at)}</td><td>${esc(r.sport)}</td>${gameCell}<td>${esc(t.tip_participant)}</td>`
+      ? `<tr><td>${fmtWhen(r.at)}</td><td>${fmtWhen(r.startAt)}</td><td>${esc(r.sport)}</td>${gameCell}<td>${esc(t.tip_participant)}</td>`
         + `<td>${esc(r.market)}</td><td class="n">${fmtOdd(r.odds)}</td><td class="n">${evCell(r)}</td>`
         + `<td class="n">${fmtStake(r.stake)}</td>`
         + `<td class="n">${fmtOdd(r.closeOdds)}</td>`
         + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
         + `<td><span class="chip" title="${esc(r.source)}">${esc(shortSource(r.source))}</span></td></tr>`
-      : `<tr><td>${fmtWhen(r.at)}</td><td>${esc(r.sport)}</td>${gameCell}`
+      : `<tr><td>${fmtWhen(r.at)}</td><td>${fmtWhen(r.startAt)}</td><td>${esc(r.sport)}</td>${gameCell}`
         + `<td>${esc(t.label || `${r.market} ${t.line == null ? '' : t.line} ${r.side}`)}</td>`
         + `<td class="n">${fmtOdd(r.odds)}</td><td class="n">${evCell(r)}</td><td class="n">${fmtStake(r.stake)}</td>`
         + `<td class="n">${fmtOdd(r.closeOdds)}</td>`

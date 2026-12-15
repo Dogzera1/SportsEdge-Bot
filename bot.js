@@ -4025,6 +4025,7 @@ async function runAutoAnalysis() {
           }
 
           const rec = await serverPost('/record-tip', {
+            matchStartAt: match?.time,
             matchId: canonicalMatchId('esports', String(match.id) + mapTag), eventName: match.league,
             p1: match.team1, p2: match.team2, tipParticipant: tipTeam,
             odds: tipOdd, ev: tipEV, stake: tipStakeAdj,
@@ -4465,6 +4466,7 @@ async function runAutoAnalysis() {
               { gate: 'league_allowed', passed: true, value: match.league || null, threshold: 'isLeagueBlocked(lol,ML)=false' },
             ];
             const recUp = await serverPost('/record-tip', {
+              matchStartAt: match?.time,
               matchId: canonicalMatchId('esports', match.id), eventName: match.league,
               p1: match.team1, p2: match.team2, tipParticipant: tipTeam,
               odds: tipOdd, ev: tipEV, stake: tipStakeAdj,
@@ -7603,6 +7605,7 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
       return null;
     }
     const rec = await serverPost('/record-tip', {
+      matchStartAt: match?.time,
       matchId: syntheticMatchId,
       eventName: match.league || sport,
       p1: match.team1, p2: match.team2,
@@ -10733,6 +10736,7 @@ async function _runAiShadow(sport, ctx, opts = {}) {
     const _emissionTag = _aiReal ? `${sport}_ai_real` : `${sport}_ai_shadow`;
     const _reasonTag = _aiReal ? `AI ML ${displayName} real (DeepSeek)` : `AI shadow POC (${sportU}_AI_SHADOW)`;
     const tipResp = await serverPost('/record-tip', {
+      matchStartAt: match?.time,
       matchId: canonicalMatchId(canonicalSport, String(match.id)),
       eventName,
       p1: match.team1, p2: match.team2,
@@ -18176,6 +18180,7 @@ Máximo 200 palavras.`;
       ];
       try {
         const rec = await serverPost('/record-tip', {
+          matchStartAt: match?.time,
           matchId,
           eventName: match.league,
           p1: match.team1,
@@ -18453,6 +18458,7 @@ async function analyzeDotaMapTip(match, token) {
   ];
   try {
     const rec = await serverPost('/record-tip', {
+      matchStartAt: match?.time,
       matchId: mapMatchId,
       eventName: match.league,
       p1: match.team1, p2: match.team2,
@@ -19275,6 +19281,7 @@ Máximo 220 palavras. Seja direto e fundamentado.`;
           { gate: 'model_source', passed: true, value: fairLabelMma + (_mmaHybridTip ? '+hybrid' : (_mmaFromOverride ? '+override' : '')), threshold: 'trained|elo|hybrid|override' },
         ];
         const rec = await serverPost('/record-tip', {
+          matchStartAt: fight?.time,
           matchId: String(fight.id), eventName: recEventName,
           p1: fight.team1, p2: fight.team2, tipParticipant: tipTeam,
           odds: String(tipOdd), ev: String(tipEV), stake: tipStakeAdjMma,
@@ -21077,6 +21084,7 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
           await new Promise(r => setTimeout(r, 3000)); continue;
         }
         const rec = await serverPost('/record-tip', {
+          matchStartAt: match?.time,
           matchId: String(match.id), eventName: match.league,
           p1: match.team1, p2: match.team2, tipParticipant: tipPlayer,
           odds: String(tipOdd), ev: String(tipEV), stake: tipStakeAdjTennis,
@@ -22701,6 +22709,7 @@ Máximo 200 palavras.`;
         }
 
         const recFb = await serverPost('/record-tip', {
+          matchStartAt: match?.time,
           matchId: recordMatchId, eventName: match.league,
           p1: match.team1, p2: match.team2, tipParticipant: tipTeam,
           odds: String(tipOdd), ev: String(tipEV), stake: tipStakeAdjFb,
@@ -22976,6 +22985,7 @@ async function pollTableTennis(runOnce = false) {
           continue;
         }
         const rec = await serverPost('/record-tip', {
+          matchStartAt: match?.time,
           matchId: String(match.id), eventName: match.league,
           p1: match.team1, p2: match.team2, tipParticipant: pickTeam,
           odds: String(pickOdd), ev: evPct.toFixed(1), stake: stakeAdj,
@@ -24021,6 +24031,7 @@ Máximo 200 palavras.`;
         let rec;
         try {
           rec = await serverPost('/record-tip', {
+            matchStartAt: match?.time,
             matchId: String(match.id) + csMapTag, eventName: match.league,
             p1: match.team1, p2: match.team2, tipParticipant: pickTeam,
             odds: String(pickOdd), ev: evPct.toFixed(1), stake: stakeAdj,
@@ -24919,6 +24930,7 @@ Máximo 180 palavras.`;
         }
 
         const rec = await serverPost('/record-tip', {
+          matchStartAt: match?.time,
           matchId: String(match.id) + valMapTag, eventName: match.league,
           p1: match.team1, p2: match.team2, tipParticipant: pickTeam,
           odds: String(pickOdd), ev: evPct.toFixed(1), stake: stakeAdj,
@@ -25293,6 +25305,7 @@ async function runAutoDarts() {
             continue;
           }
           const rec = await serverPost('/record-tip', {
+            matchStartAt: match?.time,
             matchId: String(match.id), eventName: match.league,
             p1: match.team1, p2: match.team2, tipParticipant: pickTeam,
             odds: String(pickOdd), ev: evPct.toFixed(1), stake: stakeAdj,
@@ -25581,6 +25594,7 @@ async function runAutoSnooker() {
             continue;
           }
           const rec = await serverPost('/record-tip', {
+            matchStartAt: match?.time,
             matchId: String(match.id), eventName: match.league,
             p1: match.team1, p2: match.team2, tipParticipant: pickTeam,
             odds: String(pickOdd), ev: evPct.toFixed(1), stake: stakeAdj,
@@ -26033,6 +26047,7 @@ async function runAutoBasket() {
       }
 
       const rec = await serverPost('/record-tip', {
+        matchStartAt: match?.time,
         matchId: String(match.id), eventName: match.league || 'nba',
         p1: match.team1, p2: match.team2, tipParticipant: pickTeam,
         odds: String(pickOdd), ev: evPct.toFixed(1), stake: stakeAdj,
@@ -30257,7 +30272,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   function _signalTipPayload({ sport, match, matchId, sideLabel, side, odd, evPct, stake, isLive, fairP,
     modelLabel, tipReason, lineShopOdds, gates }) {
     const payload = {
-      matchId, eventName: match.league || sport,
+      matchId, eventName: match.league || sport, matchStartAt: match.time,
       p1: match.team1, p2: match.team2,
       tipParticipant: sideLabel,
       odds: String(odd),

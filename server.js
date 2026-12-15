@@ -21,7 +21,7 @@ catch (e) { console.error('[MODEL-PERSIST] boot sync err:', e.message); }
 const initDatabase = require('./lib/database');
 const { SPORTS, getSportById } = require('./lib/sports');
 const { ML_MARKETS, ML_MARKETS_LIST, isMlMarket } = require('./lib/constants');
-const { isBelowMinStake, canonicalSportKey, tipsSportKey, sportEnvAlias, getMaxStakeUnits, log, sendJson, safeParse, parseJsonEnv, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent } = require('./lib/utils');
+const { isBelowMinStake, canonicalSportKey, tipsSportKey, sportEnvAlias, getMaxStakeUnits, log, sendJson, safeParse, parseJsonEnv, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent, toIsoTimestamp } = require('./lib/utils');
 const { runClaudeCli } = require('./lib/claude-cli');
 const dashboard = require('./lib/dashboard');
 const footballData  = require('./lib/football-data');
@@ -12660,7 +12660,7 @@ setInterval(load, 10000);
       const baseCols = `id, sport, team1, team2, league, best_of, market, line, side, label,
         p_model, p_implied, odd, ev_pct, stake_units,
         created_at, settled_at, result, profit_units,
-        close_odd, clv_pct, admin_dm_sent_at, is_live`;
+        close_odd, clv_pct, admin_dm_sent_at, is_live, match_start_at`;
       const buildSelectSql = (extraCol) => {
         if (dedup) {
           return `
@@ -31103,6 +31103,10 @@ load();
                 .run(mr.resolved_at, result.lastInsertRowid);
             }
           } catch (_) {}
+        }
+        const _matchStartIso = toIsoTimestamp(t.matchStartAt);
+        if (result?.lastInsertRowid && _matchStartIso) {
+          db.prepare(`UPDATE tips SET match_start_at = ? WHERE id = ?`).run(_matchStartIso, result.lastInsertRowid);
         }
         // Vetor 3 — Line shopping: se bot passou oddsObj com alternativas, persiste best book/odd + Pinnacle anchor
         if (result?.lastInsertRowid && t.lineShopOdds && t.pickSide) {

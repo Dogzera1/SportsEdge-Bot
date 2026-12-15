@@ -3788,6 +3788,14 @@ const migrations = [
       `);
     },
   },
+  {
+    id: '142_tips_match_start_at',
+    up(db) {
+      // Kickoff time per tip (ISO UTC), shown on the dashboard next to the tip. Mirrors mig 115
+      // on market_tips_shadow. Older tips never recorded it and stay NULL.
+      addColumnIfMissing(db, 'tips', 'match_start_at', 'match_start_at TEXT');
+    },
+  },
 ];
 
 function applyMigrations(db) {
