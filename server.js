@@ -7433,12 +7433,14 @@ const server = http.createServer(async (req, res) => {
       // de pricing handicapGames com line do virtual SETS (Pinnacle pre-game cedo
       // ou matches com cobertura parcial expõem só virtual Sets).
       const isTennisPath = !parsed.query.game;
+      // Football: only the match's own markets — its '(Corners)' matchup comes back from /related too.
+      const own = parsed.query.game === 'football' ? { onlyMatchupId: matchupId } : {};
       const [handicapsRaw, totals, moneyline, allTotalGroups] = await Promise.all([
         isTennisPath
           ? pinnacle.getMatchupHandicaps(matchupId, period, { groupByVirtual: true }).catch(() => ({ sets: [], games: [] }))
-          : pinnacle.getMatchupHandicaps(matchupId, period).catch(() => []),
-        pinnacle.getMatchupTotals(matchupId, period).catch(() => []),
-        pinnacle.getMatchupMoneylineByPeriod(matchupId, period).catch(() => null),
+          : pinnacle.getMatchupHandicaps(matchupId, period, own).catch(() => []),
+        pinnacle.getMatchupTotals(matchupId, period, own).catch(() => []),
+        pinnacle.getMatchupMoneylineByPeriod(matchupId, period, own).catch(() => null),
         wantSeparateAces ? pinnacle.getMatchupTotals(matchupId, period, { groupByMatchup: true }).catch(() => []) : Promise.resolve(null),
       ]);
       // Tennis: handicaps fica = games (backward compat de scanner antigo); sets/games separados
