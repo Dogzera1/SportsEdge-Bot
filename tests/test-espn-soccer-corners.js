@@ -1,6 +1,6 @@
 'use strict';
 
-const { parseEvent } = require('../lib/espn-soccer');
+const { parseEvent, hasResultSource, LEAGUES } = require('../lib/espn-soccer');
 
 const team = (homeAway, name, score, stats) => ({ homeAway, score: String(score), team: { displayName: name },
   statistics: Object.entries(stats).map(([n, v]) => ({ name: n, displayValue: String(v) })) });
@@ -24,5 +24,14 @@ module.exports = function (t) {
     ev.competitions[0].status.type.name = 'STATUS_FINAL_AET';
     const m = parseEvent(ev, 'esp.1');
     t.assert(m && m.corners === null, JSON.stringify(m && m.corners));
+  });
+
+  t.test('leagues the ESPN sync now reads count as settleable; their 2nd tiers and women\'s leagues do not', () => {
+    const yes = ['Japan - J League', 'Greece - Super League', 'Austria - Bundesliga', 'Scotland - Championship',
+      'Saudi Arabia - Pro League', 'Chile - Primera Division', 'Australia - A League', 'India - Super League',
+      'Netherlands - Eerste Divisie', 'Mexico - Liga MX', 'Colombia - Primera A', 'South Africa - PSL'];
+    const no = ['Japan - J2 League', 'Greece - Super League 2', 'Australia - A League Women', 'Mexico - Liga MX Women'];
+    const wrong = [...yes.filter(l => !hasResultSource(l)), ...no.filter(l => hasResultSource(l))];
+    t.assert(!wrong.length && LEAGUES.includes('jpn.1') && LEAGUES.includes('rsa.1'), JSON.stringify(wrong));
   });
 };
