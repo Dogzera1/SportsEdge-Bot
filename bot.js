@@ -21631,6 +21631,15 @@ async function pollFootball(runOnce = false) {
                 const _oUnder = _sn(o?.ou25?.under);
                 const _oYes   = _sn(o?.btts?.yes);
                 const _oNo    = _sn(o?.btts?.no);
+                // Same Pinnacle anchor as the 1X2 above: raw OU/BTTS beat the anchored 1X2 for bestEv
+                // (avg EV 15%, max 28% on 4 tips, 2026-12).
+                const { anchorTwoWay } = require('./lib/edge-shrink');
+                if (Number.isFinite(mlScore.over25Prob)) {
+                  mlScore.over25Prob = +(anchorTwoWay('football', 'totals', mlScore.over25Prob / 100, _oOver, _oUnder) * 100).toFixed(1);
+                }
+                if (Number.isFinite(mlScore.bttsProb)) {
+                  mlScore.bttsProb = +(anchorTwoWay('football', 'btts', mlScore.bttsProb / 100, _oYes, _oNo) * 100).toFixed(1);
+                }
                 const pOv = Number.isFinite(mlScore.over25Prob) ? mlScore.over25Prob / 100 : null;
                 const pBt = Number.isFinite(mlScore.bttsProb)   ? mlScore.bttsProb   / 100 : null;
                 const cands = [];

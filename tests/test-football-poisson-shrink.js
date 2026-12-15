@@ -37,4 +37,29 @@ module.exports = async function (t) {
     t.assert(_findLeague(leagues, 'Germany - Bundesliga')?.key === 'Bundesliga');
     t.assert(_findLeague(leagues, 'Germany - 2. Bundesliga')?.key === 'Germany 2.Bundesliga');
   });
+
+  await t.test('football poisson: reserve/women/youth teams never borrow the senior club ratings', () => {
+    const { _findTeam } = require('../lib/football-poisson-trained');
+    const teams = { Benfica: {}, Sociedad: {}, 'Sociedad B': {}, Ajax: {}, Chelsea: {}, Juventus: {} };
+    for (const n of ['Benfica B', 'Jong Ajax', 'Chelsea Women', 'Juventus U23', 'Benfica II'])
+      t.assert(_findTeam(teams, n) === null, `${n} → ${_findTeam(teams, n)?.key}`);
+    t.assert(_findTeam(teams, 'Real Sociedad B')?.key === 'Sociedad B');
+    t.assert(_findTeam(teams, 'Real Sociedad')?.key === 'Sociedad');
+  });
+
+  await t.test('football poisson: another country, women or a lower division never resolves to a top league', () => {
+    const { _findLeague } = require('../lib/football-poisson-trained');
+    const leagues = { 'Serie A': {}, 'Premier League': {}, Bundesliga: {}, 'Greece Super League': {},
+      'Belgium Pro League': {}, 'Ligue 1': {} };
+    for (const q of ['Brazil - Serie A', 'Ecuador - Serie A', 'Italy - Serie A Women', 'Austria - Bundesliga',
+      'England - Premier League 2', 'Russia - Premier League', 'France - Ligue 1 Women', 'Turkey - 1. Lig',
+      'Greece - Super League 2', 'Belgium - Challenger Pro League', 'England - Premier League U21'])
+      t.assert(_findLeague(leagues, q) === null, `${q} → ${_findLeague(leagues, q)?.key}`);
+    t.assert(_findLeague(leagues, 'Italy - Serie A')?.key === 'Serie A');
+    t.assert(_findLeague(leagues, 'England - Premier League')?.key === 'Premier League');
+    t.assert(_findLeague(leagues, 'France - Ligue 1')?.key === 'Ligue 1');
+    t.assert(_findLeague(leagues, 'Belgium - Jupiler Pro League')?.key === 'Belgium Pro League');
+    t.assert(_findLeague(leagues, 'Premier League')?.key === 'Premier League', 'bare name still resolves');
+    t.assert(_findLeague(leagues, 'Serie A')?.key === 'Serie A');
+  });
 };
