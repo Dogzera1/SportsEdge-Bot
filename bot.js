@@ -10771,6 +10771,15 @@ async function _runAiShadow(sport, ctx, opts = {}) {
         log('INFO', TAG, `AI_REAL → shadow (${priced.reason}) [${match.team1} vs ${match.team2}]`);
       }
     }
+    // Shadow too: the odd is the offered price of the pick, not the one the LLM wrote (it can invent one,
+    // and shadow ROI/CLV would then score a price nobody offered); EV from the anchored model P.
+    if (!_aiReal) {
+      const offered = parseFloat(oddsToUse?.[pickSide]);
+      if (Number.isFinite(offered) && offered > 1) {
+        recOdd = offered;
+        if (Number.isFinite(modelPPick) && modelPPick > 0 && modelPPick < 1) recEv = (modelPPick * offered - 1) * 100;
+      }
+    }
     const _emissionTag = _aiReal ? `${sport}_ai_real` : `${sport}_ai_shadow`;
     const _reasonTag = _aiReal ? `AI ML ${displayName} real (DeepSeek)` : `AI shadow POC (${sportU}_AI_SHADOW)`;
     const tipResp = await serverPost('/record-tip', {
@@ -11047,7 +11056,8 @@ async function autoAnalyzeMatch(token, match) {
         // Se odds são por mapa (oddsToUse.mapMarket), comparamos contra mapP1.
         const bo = lolModel.bestOf || 1;
         if (bo >= 3) {
-          lolModel.mapP1 = mapProbFromSeries(lolModel.modelP1, bo);
+          lolModel.mapP1 = mapProbFromSeries(lolModel.modelP1, bo,
+            { momentum: require('./lib/lol-series-model').lolMapMomentum(match.league) });
           lolModel.mapP2 = 1 - lolModel.mapP1;
         } else {
           lolModel.mapP1 = lolModel.modelP1;
@@ -11258,7 +11268,7 @@ async function autoAnalyzeMatch(token, match) {
               // Env override hierarquia (mais específico → mais geral):
               //   LOL_MOMENTUM_<TIER>  — tier1 (LCK/LPL/LEC/LCS/Worlds/MSI/EWC) ou tier2 (CBLOL/LFL/etc)
               //   LOL_MOMENTUM         — global override
-              //   default 0.03
+              //   default LOL_MOMENTUM_DEFAULT (0.10, refit May-2026)
               //
               // Re-fit recomendado: node scripts/calibrate-lol-momentum.js (re-fita c/
               // dados recent — current 662 sample expandiu pra ~1000+ Apr-May).
@@ -11272,15 +11282,8 @@ async function autoAnalyzeMatch(token, match) {
                 const t = _leagueTierLib.getLeagueTier('lol', match.league || '');
                 return t === 1 ? 'tier1' : t === 2 ? 'tier2' : 'other';
               })();
-              const _lolMomentumEnvKey = `LOL_MOMENTUM_${_lolTier.toUpperCase()}`;
-              const _lolMomentumTier = parseFloat(process.env[_lolMomentumEnvKey]);
-              const _lolMomentumGlobal = parseFloat(process.env.LOL_MOMENTUM);
-              // 2026-05-22 refit: 0.03 (Apr 662 séries) → 0.10 (May 878 séries, sample 7542)
-              // best fit=0.15 LRT χ²=96.32 p<0.001. 0.10 é midpoint conservador.
-              // Tier2/3 sem env override agora usam 0.10 (era 0.03 underfit).
-              const _lolMomentum = Number.isFinite(_lolMomentumTier) ? _lolMomentumTier
-                : Number.isFinite(_lolMomentumGlobal) ? _lolMomentumGlobal
-                : 0.10; // default refitted May-2026 (878 séries OOS, χ²=96.32)
+              // Env hierarchy and the May-2026 refit default (0.10) live in lib/lol-series-model.
+              const _lolMomentum = require('./lib/lol-series-model').lolMapMomentum(match.league);
               // 2026-05-12: live-aware pricing quando isLiveLoL E score parcial.
               // Mesmo pattern do CS (lib cs-live-pricing é sport-agnostic, reusable).
               // Score 0-0 cai em lol-markets (legacy pre-game behavior).
@@ -20461,7 +20464,9 @@ async function pollTennis(runOnce = false) {
           // heurísticos legados (method != 'trained' e ausência de calib).
           const _isTennisTrainedPath = String(tennisModelResult.method || '').includes('trained');
           if (!_isTennisTrainedPath && eloResult && eloResult.found1 && eloResult.found2 && eloResult.score > 0) {
-            mlResultTennis.modelP1 = mlResultTennis.modelP1 * 0.6 + eloResult.modelP1 * 0.4;
+            // Raw Elo in the 40% leg undid ~40% of the Pinnacle anchor above: anchor it too.
+            const _eloA = require('./lib/edge-shrink').anchorTwoWay('tennis', 'ml', eloResult.modelP1, o.t1, o.t2);
+            mlResultTennis.modelP1 = mlResultTennis.modelP1 * 0.6 + _eloA * 0.4;
             mlResultTennis.modelP2 = 1 - mlResultTennis.modelP1;
             const blendEdge = Math.max(
               (mlResultTennis.modelP1 - (r1 / totalVig)) * 100,
@@ -20491,6 +20496,16 @@ async function pollTennis(runOnce = false) {
           } else {
             mlResultTennis.pass = true;
           }
+        }
+
+        // Elo and ranking fallbacks priced the raw model too: same Pinnacle anchor as the trained path.
+        const _tennisFallback = !(tennisModelResult && tennisModelResult.confidence >= 0.4);
+        if (_tennisFallback && mlResultTennis.factorCount >= 1 && Number.isFinite(mlResultTennis.modelP1)) {
+          const _pA = require('./lib/edge-shrink').anchorTwoWay('tennis', 'ml', mlResultTennis.modelP1, o.t1, o.t2);
+          mlResultTennis.modelP1 = _pA;
+          mlResultTennis.modelP2 = 1 - _pA;
+          mlResultTennis.score = Math.max((_pA - (r1 / totalVig)) * 100, ((1 - _pA) - (r2 / totalVig)) * 100);
+          mlResultTennis.pass = mlResultTennis.score >= envScoreBase;
         }
 
         if (!isLiveTennis && _prematchMlOff('tennis')) continue;
@@ -30645,7 +30660,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
             const velEvt = pin
               ? vel.checkVelocity(slDet._ringBuf, { sport: 'football', team1: m.team1, team2: m.team2, side })
               : vel.checkVelocityCrossBook(slDet._ringBuf, { sport: 'football', team1: m.team1, team2: m.team2, side, books: allBooksSide });
-            if (velEvt && vel.shouldDm(velEvt.sport, velEvt.matchKey, velEvt.side, undefined, db)) {
+            if (velEvt && vel.shouldDm(velEvt.sport, velEvt.matchKey, velEvt.side, undefined, db, velEvt.matchLabel)) {
               vel.persistEvent(db, velEvt);
               velocities++;
               const sideLabel = side === 'h' ? velEvt.matchLabel.split(' vs ')[0] : side === 'a' ? velEvt.matchLabel.split(' vs ')[1] : 'Empate';
@@ -30748,7 +30763,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
             const evt = checkStaleLines({ sport: 'lol', team1: m.team1, team2: m.team2, side, pinOdd, brBooks });
             // Velocity LoL (silent — só count, accumula data)
             const velEvtLol = vel.checkVelocity(slDet._ringBuf, { sport: 'lol', team1: m.team1, team2: m.team2, side });
-            if (velEvtLol && vel.shouldDm(velEvtLol.sport, velEvtLol.matchKey, velEvtLol.side, undefined, db)) {
+            if (velEvtLol && vel.shouldDm(velEvtLol.sport, velEvtLol.matchKey, velEvtLol.side, undefined, db, velEvtLol.matchLabel)) {
               vel.persistEvent(db, velEvtLol);
               velocities++;
               // Pinnacle drop follower (#4)

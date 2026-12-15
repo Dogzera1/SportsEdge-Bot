@@ -2344,12 +2344,15 @@ async function runLiveFairCycle(sport) {
   }
   for (const id of state.mapPeriod.keys()) if (!liveMatchupIds.has(id)) state.mapPeriod.delete(id);
   state.quotes = quotes;
+  const moves = [];
   for (const q of quotes) {
     const key = `${q.matchupId}|${q.market === 'map' ? `map${q.period}` : 'series'}`;
     if (!q.alertable) { state.tracker.rebase(key, q.matchupId, q.fairP1); continue; }
     const move = state.tracker.observe(key, q.matchupId, q.fairP1,
       side => (side === 1 ? q.minOdd1 : q.minOdd2) != null);
-    if (!move) continue;
+    if (move) moves.push({ q, move });
+  }
+  for (const { q, move } of LF.pickCycleAlerts(moves)) {
     await _recordLiveFairTip(sport, q, move)
       .catch(err => log('WARN', cfg.tag, `alert ${q.team1} vs ${q.team2}: ${err.message}`));
   }

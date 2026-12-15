@@ -215,4 +215,10 @@ module.exports = function (t) {
     assert.strictEqual(pre, 'cs_ps_77_MAP3::livefair::');
   });
 
+  t.test('pickCycleAlerts: series and map on the same team in one cycle → only the map is recorded', () => {
+    const c = (matchupId, market, side) => ({ q: { matchupId, market }, move: { side } });
+    const out = L.pickCycleAlerts([c('m', 'series', 1), c('m', 'map', 1), c('k', 'series', 1), c('k', 'map', 2)]);
+    assert.deepStrictEqual(out.map(x => `${x.q.matchupId}:${x.q.market}`), ['m:map', 'k:series', 'k:map']);
+  });
+
 };
