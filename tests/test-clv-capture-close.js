@@ -81,4 +81,38 @@ module.exports = function (t) {
     await C.captureMarketTipsClv(db, async () => { called++; return { totals: [{ line: 57.5, oddsOver: 3, oddsUnder: 1.3 }] }; });
     assert.strictEqual(called, 0);
   });
+  const mkTipsDb = () => {
+    const db = require('better-sqlite3')(':memory:');
+    db.exec(`CREATE TABLE tips (id INTEGER PRIMARY KEY, sport TEXT, match_id TEXT, participant1 TEXT, participant2 TEXT,
+      tip_participant TEXT, odds REAL, open_odds REAL, sent_at TEXT, market_type TEXT, result TEXT, archived INTEGER,
+      clv_odds REAL, clv_pct REAL, clv_captured_at TEXT, match_start_at TEXT)`);
+    return db;
+  };
+  const insTip = (db, o) => db.prepare(`INSERT INTO tips (sport, match_id, participant1, participant2, odds, sent_at,
+    match_start_at, clv_odds) VALUES ('football', 'pin_fb_1::mt::handicap::away::lnP1.5', 'A', 'B', 1.8, ?, ?, ?)`)
+    .run(o.sent_at, o.match_start_at, o.clv_odds == null ? null : o.clv_odds).lastInsertRowid;
+  const promoted = (db, oddsAway) => C.capturePromotedMtTipsClv(db, async () => ({ handicaps: [H(1.5, 1.7, oddsAway)] }));
+
+  t.test('capturePromotedMtTipsClv: a known future kickoff keeps re-capturing so the last pre-start odd is the close', async () => {
+    const db = mkTipsDb();
+    const id = insTip(db, { sent_at: sql(-3 * 86400e3), match_start_at: iso(2 * 3600e3), clv_odds: 1.9 });
+    await promoted(db, 1.7);
+    const r = db.prepare('SELECT clv_odds, clv_captured_at FROM tips WHERE id=?').get(id);
+    assert.strictEqual(r.clv_odds, 1.7);
+    assert.ok(r.clv_captured_at, 'clv_captured_at must be stamped');
+  });
+
+  t.test('capturePromotedMtTipsClv: a started match is never re-captured', async () => {
+    const db = mkTipsDb();
+    const id = insTip(db, { sent_at: sql(-3600e3), match_start_at: iso(-10 * 60e3), clv_odds: 1.9 });
+    await promoted(db, 1.5);
+    assert.strictEqual(db.prepare('SELECT clv_odds FROM tips WHERE id=?').get(id).clv_odds, 1.9);
+  });
+
+  t.test('capturePromotedMtTipsClv: without a kickoff the first capture still locks', async () => {
+    const db = mkTipsDb();
+    const id = insTip(db, { sent_at: sql(-3600e3), match_start_at: null, clv_odds: 1.9 });
+    await promoted(db, 1.5);
+    assert.strictEqual(db.prepare('SELECT clv_odds FROM tips WHERE id=?').get(id).clv_odds, 1.9);
+  });
 };
