@@ -33867,7 +33867,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
       const daysRaw = parseInt(parsed.query.days);
       const daysBack = Number.isFinite(daysRaw) ? Math.max(1, Math.min(14, daysRaw)) : 3;
       const { getFinishedMatches } = require('./lib/espn-soccer');
-      const matches = await getFinishedMatches({ daysBack });
+      const matches = await getFinishedMatches({ daysBack, skipSettledDays: true });
       let inserted = 0, skipped = 0;
       const sample = [];
       // 2026-05-01: wrap em transaction. Antes 156 INSERTs sequenciais geravam
