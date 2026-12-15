@@ -31551,6 +31551,12 @@ load();
         h2hQualified++;
       }
 
+      // Opponent-adjusted ratings (lib/football-poisson-fit): goals over what the league average
+      // would give against the opponents actually faced, instead of raw goals/league-avg ratios.
+      const fitted = require('./lib/football-poisson-fit').fitTeamRatings(filtered.map((r) => {
+        const [hg, ag] = String(r.final_score || '').split('-').map(n => parseInt(n));
+        return { home: r.team1, away: r.team2, hg, ag, league: r.league };
+      }), leagueParams);
       const teamParams = {};
       let qualifiedTeams = 0;
       for (const t in teamStats) {
@@ -31592,10 +31598,10 @@ load();
         teamParams[t] = {
           primary_league: primaryLeague,
           home_games: s.home.g, away_games: s.away.g,
-          attack_home: s.home.g > 0 ? +(s.home.gf / s.home.g / leagueHomeAvg).toFixed(4) : 1.0,
-          defense_home: s.home.g > 0 ? +(s.home.ga / s.home.g / leagueAwayAvg).toFixed(4) : 1.0,
-          attack_away: s.away.g > 0 ? +(s.away.gf / s.away.g / leagueAwayAvg).toFixed(4) : 1.0,
-          defense_away: s.away.g > 0 ? +(s.away.ga / s.away.g / leagueHomeAvg).toFixed(4) : 1.0,
+          attack_home: s.home.g > 0 ? +fitted[t].attack_home.toFixed(4) : 1.0,
+          defense_home: s.home.g > 0 ? +fitted[t].defense_home.toFixed(4) : 1.0,
+          attack_away: s.away.g > 0 ? +fitted[t].attack_away.toFixed(4) : 1.0,
+          defense_away: s.away.g > 0 ? +fitted[t].defense_away.toFixed(4) : 1.0,
           form_ppg: +ppgRecent.toFixed(3),        // 0-3, baseline 1.5
           form_gf_avg: +gfRecent.toFixed(3),
           form_ga_avg: +gaRecent.toFixed(3),
