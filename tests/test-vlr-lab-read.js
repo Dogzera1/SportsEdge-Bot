@@ -189,4 +189,25 @@ module.exports = function (t) {
     assert.strictEqual(l.handicap.mu, 0);
     assert.ok(l.total.mu > 0 && l.total.sigma > 0 && l.handicap.sigma > 0);
   });
+t.test('mapStrength: an upcoming match with a veto gives the map order and each team\'s record on those maps', () => {
+    const db = freshDb();
+    seedStats(db, 1, [game('Haven', '2026-12-01', 'A'), game('Haven', '2026-11-25', 'B'),
+      game('Bind', '2026-11-20', 'C', { roundsFor: 5, roundsAgainst: 13 })]);
+    seedStats(db, 2, [game('Haven', '2026-12-02', 'D', { roundsFor: 4, roundsAgainst: 13 })]);
+    seedMatch(db, 9, '2026-12-11T18:00:00Z', veto('Lotus'), { status: 'upcoming', maps: [] });
+    // the scanner passes the series' names in the opposite order
+    const s = R.mapStrength(db, 'Team 2', 'Team 1', '2026-12-11T19:00:00Z', { now: NOW });
+    assert.deepStrictEqual(s.maps, ['Haven', 'Sunset', 'Corrode']);
+    assert.deepStrictEqual(s.t2.byMap.Haven, { wins: 2, played: 2 });
+    assert.deepStrictEqual(s.t1.byMap.Haven, { wins: 0, played: 1 });
+    assert.deepStrictEqual(s.t2.overall, { wins: 2, played: 3 });
+  });
+
+  t.test('mapStrength: no veto yet → null', () => {
+    const db = freshDb();
+    seedStats(db, 1, []);
+    seedStats(db, 2, []);
+    seedMatch(db, 9, '2026-12-11T18:00:00Z', [], { status: 'upcoming', maps: [] });
+    assert.strictEqual(R.mapStrength(db, 'Team 1', 'Team 2', '2026-12-11T18:00:00Z', { now: NOW }), null);
+  });
 };

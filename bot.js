@@ -17629,19 +17629,11 @@ async function _pollDotaInner(runOnce = false) {
             try {
               const mapMarkets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&period=1`).catch(() => null);
               if (mapMarkets && (mapMarkets.totals?.length || 0) > 0) {
-                const { scanKills, scanDuration } = require('./lib/dota-extras-scanner');
-                const killTips = scanKills({ totals: mapMarkets.totals, mapNumber: 1, minEv });
-                // BUG FIX (audit 2026-04-25): scanDuration roda no mesmo array de totals
-                // que scanKills, mas Pinnacle não distingue duration/kills via metadata.
-                // Linhas 30-50 podem ser kills (norm μ=50) ou duration (norm μ=38).
-                // Resultado: duplicate scoring com EV inflado (88-109%).
-                // Disable default. Reativar via DOTA_DURATION_SCAN=true.
-                const durTips = /^(1|true|yes)$/i.test(String(process.env.DOTA_DURATION_SCAN || ''))
-                  ? scanDuration({ totals: mapMarkets.totals, mapNumber: 1, minEv })
-                  : [];
-                const extras = [...killTips, ...durTips];
+                // Pinnacle's Dota per-map totals are kills only (49.5-58.5); there is no duration market.
+                const { scanKills } = require('./lib/dota-extras-scanner');
+                const extras = scanKills({ totals: mapMarkets.totals, mapNumber: 1, minEv });
                 if (extras.length) {
-                  log('INFO', 'DOTA-EXTRAS', `${match.team1} vs ${match.team2} map1: ${extras.length} extra(s) (kills=${killTips.length} dur=${durTips.length})`);
+                  log('INFO', 'DOTA-EXTRAS', `${match.team1} vs ${match.team2} map1: ${extras.length} kills tip(s)`);
                   try {
                     const { logShadowTip } = require('./lib/market-tips-shadow');
                     for (const t of extras) logShadowTip(db, { sport: 'dota2', match, bestOf: dotaBo, tip: t, meta: { mapNumber: t.mapNumber }, isLive });
@@ -24514,7 +24506,13 @@ async function pollValorant(runOnce = false) {
         if (_valRoundsEnabled && modelP1 > 0) {
           try {
             const { scanValorantRoundsMarkets } = require('./lib/valorant-rounds-model');
+            const { mapAdjustedPMap } = require('./lib/cs-rounds-model');
             const { mapProbFromSeries } = require('./lib/lol-series-model');
+            // Once the Val Lab has the veto (or VLR live names the current map), map N leans on both teams' record there.
+            let _valMapCtx = null;
+            try {
+              _valMapCtx = require('./lib/vlr-lab-read').mapStrength(db, match.team1, match.team2, match.time);
+            } catch (e) { log('WARN', 'VAL-ROUNDS', `map strength ${match.team1} vs ${match.team2}: ${e.message}`); }
             const _vrMinEv = parseFloat(process.env.VAL_ROUNDS_MIN_EV ?? '4');
             const _vrMaxEv = parseFloat(process.env.VAL_ROUNDS_MAX_EV ?? '30');
             const _vrMinPm = parseFloat(process.env.VAL_ROUNDS_MIN_PMODEL ?? '0.50');
@@ -24529,7 +24527,13 @@ async function pollValorant(runOnce = false) {
               if (!periodMarkets) continue;
               const hasRoundData = (periodMarkets.handicaps?.length || 0) + (periodMarkets.totals?.length || 0);
               if (!hasRoundData) continue;
-              const _pMapPeriod = mapProbFromSeries(modelP1, bo, { momentum: _valMtFor });
+              const _vrPMapSeries = mapProbFromSeries(modelP1, bo, { momentum: _valMtFor });
+              const _vrMapName = _valMapCtx?.maps?.[p - 1] || null;
+              const _pMapPeriod = _vrMapName
+                ? mapAdjustedPMap(_vrPMapSeries,
+                  { map: _valMapCtx.t1.byMap[_vrMapName], overall: _valMapCtx.t1.overall },
+                  { map: _valMapCtx.t2.byMap[_vrMapName], overall: _valMapCtx.t2.overall })
+                : _vrPMapSeries;
               // Live: se mapa em curso, VLR scorebot pode trazer score parcial (vlrLive).
               let _score1Map = 0, _score2Map = 0;
               if (isLiveVal && p === _valCurrentMap && typeof vlrLive === 'object' && vlrLive) {
@@ -24545,7 +24549,7 @@ async function pollValorant(runOnce = false) {
                 isLive: isLiveVal && p === _valCurrentMap,
               });
               if (!_vrTips.length) continue;
-              log('INFO', 'VAL-ROUNDS', `${match.team1} vs ${match.team2} [map${p}${isLiveVal && p === _valCurrentMap ? ` live ${_score1Map}-${_score2Map}` : ''}]: ${_vrTips.length} tip(s) EV ≥${_vrMinEv}% (pMap=${(_pMapPeriod*100).toFixed(1)}%)`);
+              log('INFO', 'VAL-ROUNDS', `${match.team1} vs ${match.team2} [map${p}${_vrMapName ? ` ${_vrMapName}` : ''}${isLiveVal && p === _valCurrentMap ? ` live ${_score1Map}-${_score2Map}` : ''}]: ${_vrTips.length} tip(s) EV ≥${_vrMinEv}% (pMap=${(_pMapPeriod*100).toFixed(1)}% series ${(_vrPMapSeries*100).toFixed(1)}%)`);
               for (const t of _vrTips.slice(0, 5)) {
                 log('INFO', 'VAL-ROUNDS', `  • ${t.label} @ ${t.odd.toFixed(2)} | pModel=${(t.pModel*100).toFixed(1)}% pImpl=${t.pImplied ? (t.pImplied*100).toFixed(1)+'%' : '?'} EV=${t.ev.toFixed(1)}% (map ${p})`);
               }
@@ -24553,7 +24557,8 @@ async function pollValorant(runOnce = false) {
               try {
                 const { logShadowTip } = require('./lib/market-tips-shadow');
                 for (const t of _vrTips) {
-                  const _tipWithPeriod = { ...t, market: `${t.market}_map${p}` };
+                  const _tipWithPeriod = { ...t, market: `${t.market}_map${p}`,
+                    meta: { ...t.meta, map_name: _vrMapName, p_map_series: _vrPMapSeries, p_map: _pMapPeriod } };
                   logShadowTip(db, { sport: 'valorant', match, bestOf: bo, tip: _tipWithPeriod, isLive: isLiveVal && p === _valCurrentMap });
                 }
               } catch (e) { log('WARN', 'MT-SHADOW', `val-rounds logShadowTip: ${e.message}`); }
