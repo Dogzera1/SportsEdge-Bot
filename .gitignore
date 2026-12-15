@@ -35,3 +35,5 @@ logs/
 
 # On-call agents runtime data (state, journal, runs, proposals, MODE/DISABLED)
 /agents/
+dm_cooldowns.json
+dm_cooldowns.json.tmp

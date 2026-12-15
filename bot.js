@@ -613,6 +613,8 @@ Máximo 150 palavras.`;
 
 const DB_PATH = (process.env.DB_PATH || 'sportsedge.db').trim().replace(/^=+/, '');
 const { db, stmts } = initDatabase(DB_PATH);
+// DM cooldowns live next to the DB so a restart does not re-send the same alerts.
+require('./lib/dm-cooldown-store').enable(require('path').dirname(require('path').resolve(DB_PATH)));
 // auge (Betby) research log: store the full pre-match snapshot soft-vs-sharp already downloads.
 require('./lib/betby-odds').onSnapshot((brand, chunks, atMs) => {
   try {
@@ -937,6 +939,7 @@ function sweepAnalyzedMaps() {
   total += _sweepTsMap(_alertedTips, 7 * 24 * 3600 * 1000, now);            // tips alertadas — 7d (settle ciclo já passou)
   total += _sweepTsMap(_preMatchAlerted, 24 * 3600 * 1000, now);            // pre-match alerts — 24h (curtos)
   total += _sweepTsMap(_marketTipReadyAlerted, 7 * 24 * 3600 * 1000, now);  // mt readiness — 7d
+  total += _sweepTsMap(_newsAlerted, 7 * 24 * 3600 * 1000, now);            // news — 7d
   total += _sweepTsMap(_bugReports, 60 * 60 * 1000, now);                   // bug reports — 1h (já dedup 10min interno)
   total += _sweepTsMap(tipUpdateNotifyCache, 4 * 3600 * 1000, now);         // tip updates — 4h (tip live cycle)
   total += _sweepTsMap(_oddsHistoryLogged, 24 * 3600 * 1000, now);          // odds history dedup — 24h
@@ -1666,12 +1669,6 @@ let lastLineCheck = 0;
 
 
 
-// Live notifications (esports)
-const notifiedMatches = new Map();
-let lastLiveCheck = 0;
-const LIVE_CHECK_INTERVAL = 60 * 1000; // 1 minute
-let lastDotaLiveCheck = 0;
-const DOTA_LIVE_CHECK_INTERVAL = 5 * 60 * 1000; // 5 min (evita spam de requests)
 const RE_ANALYZE_INTERVAL = 10 * 60 * 1000; // 10 min between re-analyses of same live match
 // Pré-jogo: intervalo maior para economizar tokens IA (odds pré-jogo mudam pouco).
 // Default 2h (antes 30min). Configurável via LOL_UPCOMING_INTERVAL_MIN.
@@ -1931,6 +1928,10 @@ let _shuttingDown = false;
       if (Date.now() - t0 > 8000) break;
       await new Promise(r => setTimeout(r, 200));
     }
+    // The 5-min cron would lose up to 5 min of analyzed matches and DM cooldowns otherwise.
+    _persistAnalyzedDedup();
+    try { require('./lib/dm-cooldown-store').flush(); }
+    catch (e) { log('WARN', 'BOOT', `dm cooldown flush failed: ${e.message}`); }
     try { _writeBotLastExit(`signal_${sig.toLowerCase()}`, sig); } catch (_) {}
     log('INFO', 'BOOT', `drain done in ${Date.now() - t0}ms — exiting`);
     process.exit(0);
@@ -6530,7 +6531,7 @@ async function runBankrollGuardianCycle() {
 }
 
 // ── News Monitor ──
-const _newsAlerted = new Set(); // dedup por hash titulo+source
+const _newsAlerted = require('./lib/dm-cooldown-store').map('news'); // título+fonte → ts
 const NEWS_DM_COOLDOWN_MS = 30 * 60 * 1000; // 30min cooldown global
 
 let _lastNewsDM = 0;
@@ -6570,7 +6571,7 @@ async function runNewsMonitorCycle() {
   const newAlerts = result.alerts.filter(a => {
     const key = `${a.source}::${a.title.slice(0, 80)}`;
     if (_newsAlerted.has(key)) return false;
-    _newsAlerted.add(key);
+    _newsAlerted.set(key, Date.now());
     return true;
   });
   if (!newAlerts.length) { _hb('ok_seen'); return; }
@@ -6605,7 +6606,7 @@ async function runNewsMonitorCycle() {
 // ── Pre-Match Final Check ──
 // 2026-04-30: Set → Map<key, ts> pra sweep TTL (24h). Antes crescia com cada
 // (tip_id, alert) emitido em pre-match — sem teto.
-const _preMatchAlerted = new Map();
+const _preMatchAlerted = require('./lib/dm-cooldown-store').map('pre_match');
 
 async function runPreMatchFinalCheckCycle() {
   const _t0 = Date.now();
@@ -6845,7 +6846,7 @@ async function runIsotonicRefreshAsync(token) {
 // ── Market Tip Readiness Check (1x/dia) ──
 // Query shadow stats: se (sport, market) atinge N≥30 settled AND ROI>=threshold, DM admin
 // sugerindo ativação. Anti-spam: só notifica 1x por combination.
-const _marketTipReadyAlerted = new Map(); // key: sport|market → ts (sweep TTL 7d)
+const _marketTipReadyAlerted = require('./lib/dm-cooldown-store').map('mt_ready'); // sport|market → ts (sweep TTL 7d)
 async function runMarketTipReadinessCheck() {
   if (!ADMIN_IDS.size) return;
   let stats;
@@ -8525,8 +8526,8 @@ async function runBacktestValidatorCycle() {
 
 // ── Post-Fix Monitor (cron diário) ──
 // Roda /agents/post-fix-monitor com cutoff 2026-04-17 (gate-fix day) e alerta admin se houver alertas.
-let _lastPostFixAlert = 0;
-const _postFixAlertsSeen = new Set(); // `${sport}|${verdict_code}` — pra alertar só mudanças de estado
+const _postFixLastDm = require('./lib/dm-cooldown-store').map('post_fix_last'); // 'dm' → ts
+const _postFixAlertsSeen = require('./lib/dm-cooldown-store').set('post_fix'); // `${sport}|${verdict_code}` — pra alertar só mudanças de estado
 
 async function runPostFixMonitorCycle() {
   if (_isCycleMuted('postfix-monitor')) { return; }
@@ -8548,11 +8549,11 @@ async function runPostFixMonitorCycle() {
   for (const a of newAlerts) _postFixAlertsSeen.add(`${a.sport}|${a.severity}`);
 
   // Cooldown 24h pra DM regular mesmo sem alertas novos
-  const cooldownExpired = Date.now() - _lastPostFixAlert > 24 * 60 * 60 * 1000;
+  const cooldownExpired = Date.now() - (_postFixLastDm.get('dm') || 0) > 24 * 60 * 60 * 1000;
   const hasHighSeverity = alerts.some(a => a.severity === 'high');
   if (!newAlerts.length && !hasHighSeverity && !cooldownExpired) return;
 
-  _lastPostFixAlert = Date.now();
+  _postFixLastDm.set('dm', Date.now());
   const tokenForAlert = resolveAlertsToken();
   if (!tokenForAlert) return;
 
@@ -10000,122 +10001,6 @@ async function checkPatchMetaStale(token) {
 
 // ── Patch Meta: lido do env (LOL_PATCH_META no Railway) — sem auto-detect ──
 
-// Live match notifications for esports — DESATIVADO (user não quer notificações de partida live)
-async function checkLiveNotifications() {
-  return;
-
-  const esportsConfig = SPORTS['esports'];
-  if (!esportsConfig?.enabled || !esportsConfig.token) return;
-  const token = esportsConfig.token;
-
-  try {
-    const now = Date.now();
-    const lolList = await serverGet('/lol-matches').catch(() => []);
-    const allLive = Array.isArray(lolList) ? lolList.filter(m => m.status === 'live') : [];
-    try { _metrics.gauge('live_matches', allLive.length, { sport: 'lol' }); } catch (_) {}
-
-    for (const match of allLive) {
-      // Ao vivo: determinar mapa atual via Riot OU via placar da série (PS-only)
-      const liveIds = await serverGet(`/live-gameids?matchId=${encodeURIComponent(String(match.id))}`).catch(() => []);
-      let currentMap = Array.isArray(liveIds) ? (liveIds.find(x => x.hasLiveData)?.gameNumber || null) : null;
-      // Fallback: mapa = games já decididos + 1 (Bo3/Bo5 com placar 1-0 → mapa 2)
-      if (!currentMap && Number.isFinite(match.score1) && Number.isFinite(match.score2)) {
-        const inferred = (match.score1 || 0) + (match.score2 || 0) + 1;
-        if (inferred >= 1 && inferred <= 5) {
-          currentMap = inferred;
-          log('DEBUG', 'NOTIFY', `Mapa inferido pelo placar ${match.score1}-${match.score2} → mapa ${currentMap}: ${match.team1} vs ${match.team2}`);
-        }
-      }
-
-      const fmt = match.format ? `&format=${encodeURIComponent(String(match.format))}` : '';
-      const s1 = Number.isFinite(match.score1) ? `&score1=${encodeURIComponent(String(match.score1))}` : '';
-      const s2 = Number.isFinite(match.score2) ? `&score2=${encodeURIComponent(String(match.score2))}` : '';
-
-      let mapOdds = null;
-      if (currentMap) {
-        mapOdds = await serverGet(`/odds?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&map=${encodeURIComponent(String(currentMap))}${fmt}${s1}${s2}&force=1&game=lol`).catch(() => null);
-      }
-      // Fallback: odds de série (quando mapa ainda não disponível — Pinnacle per-map retornou vazio)
-      if (!mapOdds?.t1 || parseFloat(mapOdds.t1) <= 1.0) {
-        mapOdds = await serverGet(`/odds?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&game=lol`).catch(() => null);
-      }
-      if (!mapOdds?.t1 || parseFloat(mapOdds.t1) <= 1.0) continue;
-
-      // Dedup por SÉRIE (não por mapa) para não duplicar notificações em cada mapa
-      const matchKey = `${match.game}_${match.id}`;
-      if (!notifiedMatches.has(matchKey)) {
-        notifiedMatches.set(matchKey, now);
-        for (const [userId, prefs] of subscribedUsers) {
-          if (!_shouldDispatchToSubscriber(userId, prefs, 'esports')) continue;
-          try {
-            const o = mapOdds;
-            const gameIcon = '🎮';
-            const isMapMarket = (o.mapMarket === true);
-            const marketLabel = isMapMarket ? 'ML do mapa' : 'ML da série';
-            const mapHeader = currentMap ? `🗺️ *Mapa ${currentMap} (${marketLabel})*\n\n` : '';
-            const mapNote = !isMapMarket
-              ? `⚠️ *Mercado ML do mapa indisponível* — exibindo ML da série\n`
-              : '';
-            const txt = `${gameIcon} 🔴 *PARTIDA AO VIVO (COM MERCADO ABERTO)!*\n` +
-              mapHeader +
-              `*${match.team1}* ${match.score1}-${match.score2} *${match.team2}*\n` +
-              `📋 ${match.league}\n` +
-              mapNote +
-              `💰 ${match.team1}: ${o.t1} | ${match.team2}: ${o.t2}\n\n` +
-              (isMapMarket
-                ? `_A partir de agora: apenas ML do mapa atual. Odds acima são do mapa._`
-                : `_Odds de série disponíveis. Quando mercado do mapa abrir, odds serão do mapa._`);
-
-            await sendDM(token, userId, txt);
-          } catch(e) {
-            if (e.message?.includes('403')) _safeUnsub(userId);
-          }
-        }
-      }
-    }
-
-    // Dota 2: notificar quando odds ao vivo estiverem acessíveis
-    if (now - lastDotaLiveCheck >= DOTA_LIVE_CHECK_INTERVAL) {
-      lastDotaLiveCheck = now;
-      const maxCfg = parseInt(process.env.DOTA_LIVE_NOTIFY_MAX || '4', 10);
-      const maxN = Math.min(10, Math.max(1, Number.isFinite(maxCfg) ? maxCfg : 4));
-      const dotaList = await serverGet('/dota-matches').catch(() => []);
-      const dotaLive = Array.isArray(dotaList) ? dotaList.filter(m => m.status === 'live') : [];
-      let liveWithOdds = 0;
-      for (const match of dotaLive.slice(0, maxN)) {
-        const o = await serverGet(`/odds?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&game=dota2&live=1`).catch(() => null);
-        if (!o?.t1 || !o?.t2 || parseFloat(o.t1) <= 1.0) continue;
-        liveWithOdds++;
-        const matchKey = `dota2_${match.id}`;
-        if (notifiedMatches.has(matchKey)) continue;
-        notifiedMatches.set(matchKey, now);
-        for (const [userId, prefs] of subscribedUsers) {
-          if (!_shouldDispatchToSubscriber(userId, prefs, 'esports')) continue;
-          try {
-            const txt = `🕹️ 🔴 *DOTA 2 AO VIVO (ODDS AO VIVO DISPONÍVEIS)!*\n\n` +
-              `*${match.team1}* ${match.score1||0}-${match.score2||0} *${match.team2}*\n` +
-              `📋 ${match.league || 'Dota 2'} | ${match.format || 'Bo?'}\n` +
-              `💰 ${match.team1}: ${o.t1} | ${match.team2}: ${o.t2}\n` +
-              `_Fonte: ${o.bookmaker || 'odds'}_`;
-            await sendDM(token, userId, txt);
-          } catch(e) {
-            if (e.message?.includes('403')) _safeUnsub(userId);
-          }
-        }
-      }
-      if (dotaLive.length && liveWithOdds === 0) {
-        log('INFO', 'NOTIFY', `Dota 2 ao vivo: ${dotaLive.length} | odds ao vivo: 0 (sem aviso)`);
-      }
-    }
-
-    const cutoff = Date.now() - 2 * 60 * 60 * 1000;
-    for (const [key, ts] of notifiedMatches) {
-      if (ts < cutoff) notifiedMatches.delete(key);
-    }
-  } catch(e) {
-    log('WARN', 'NOTIFY', e.message);
-  }
-}
 
 
 // Collect live game stats for esports analysis
@@ -26189,31 +26074,6 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
 
   await loadExistingTips();
   
-  // Suprime notificações de partidas já ao vivo no boot (restart).
-  // Marca como "já notificada" para não enviar de novo quando o bot reinicia.
-  try {
-    const lolList = await serverGet('/lol-matches').catch(() => []);
-    const allLive = Array.isArray(lolList) ? lolList.filter(m => m.status === 'live') : [];
-    for (const match of allLive.slice(0, 30)) {
-      const liveIds = await serverGet(`/live-gameids?matchId=${encodeURIComponent(String(match.id))}`).catch(() => []);
-      const currentMap = Array.isArray(liveIds) ? (liveIds.find(x => x.hasLiveData)?.gameNumber || null) : null;
-      if (!currentMap) continue;
-      const matchKey = `${match.game}_${match.id}`;
-      if (!notifiedMatches.has(matchKey)) notifiedMatches.set(matchKey, Date.now());
-    }
-    if (allLive.length) log('INFO', 'BOOT', `Live notify suprimido no boot: ${allLive.length} partida(s) ao vivo`);
-  } catch(_) {}
-
-  // Suprime notificações Dota ao vivo no boot
-  try {
-    const dotaList = await serverGet('/dota-matches').catch(() => []);
-    const live = Array.isArray(dotaList) ? dotaList.filter(m => m.status === 'live') : [];
-    for (const match of live.slice(0, 30)) {
-      const k = `dota2_${match.id}`;
-      if (!notifiedMatches.has(k)) notifiedMatches.set(k, Date.now());
-    }
-  } catch(_) {}
-
   // Start polling for each enabled sport
   const polledTokens = new Set();
   for (const [sport, config] of Object.entries(SPORTS)) {
@@ -31364,10 +31224,6 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   // redundante (_wrapCron captura via heartbeat markCronHeartbeat result='error').
   setInterval(_wrapCron('cashout_monitor', runCashoutMonitor), 2 * 60 * 1000);
   setTimeout(_wrapCron('cashout_monitor', runCashoutMonitor), 90 * 1000); // primeiro check 90s pós-boot
-  if (SPORTS.esports?.enabled) {
-    // 2026-05-26 (audit P1-5e): wrap _wrapCron — heartbeat + overlap guard
-    setInterval(_wrapCron('live_notifications', checkLiveNotifications), LIVE_CHECK_INTERVAL);
-  }
   // CLV e Refresh de Tips agora são chamados internamente pelo runAutoAnalysis
 
 
