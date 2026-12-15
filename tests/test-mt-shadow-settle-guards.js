@@ -252,6 +252,26 @@ module.exports = function (t) {
     const r = footballCase('home_total', 'under', 3);
     t.assert(r === 'void', `expected void, got ${r}`);
   });
+
+  t.test('esports MT never settles against the academy match of the same orgs', () => {
+    const db = seedDb();
+    addResult(db, { match_id: 'ps_9', game: 'lol', team1: 'T1 Academy', team2: 'KT Rolster Challengers',
+      winner: 'KT Rolster Challengers', final_score: 'Bo3 0-2', league: 'LCK Challengers League', resolved_at: ts(-1) });
+    const id = addTip(db, { sport: 'lol', team1: 'T1', team2: 'KT Rolster', market: 'ML', side: 'team1',
+      league: 'LCK', created_at: ts(-6), match_start_at: iso(-3) });
+    settleShadowTips(db, { force: true });
+    t.assert(row(db, id).result !== 'loss' && row(db, id).result !== 'win', `settled: ${row(db, id).result}`);
+  });
+
+  t.test('football MT never settles against the B teams of the same clubs', () => {
+    const db = seedDb();
+    addResult(db, { match_id: 'espn_9', game: 'football', team1: 'Benfica B', team2: 'Porto B',
+      winner: 'Porto B', final_score: '0-3', resolved_at: ts(-2) });
+    const id = addTip(db, { sport: 'football', team1: 'Benfica', team2: 'Porto', market: 'totals', line: 2.5,
+      side: 'over', created_at: ts(-6), match_start_at: iso(-3) });
+    settleShadowTips(db, { force: true });
+    t.assert(row(db, id).result !== 'win' && row(db, id).result !== 'loss', `settled: ${row(db, id).result}`);
+  });
 };
 
 module.exports.helpers = { seedDb, ts, iso, addTip, addResult, row };

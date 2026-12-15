@@ -99,4 +99,9 @@ module.exports = function runTests(t) {
     const r = nameMatches('Misa', 'Misa Esports');
     t.assert(r.match && r.method === 'token_prefix', `regression: ${JSON.stringify(r)}`);
   });
+
+  t.test('CS/Valorant reserve rosters (NXT, TQ, .Bee) are different teams', () => {
+    for (const [a, b] of [['MOUZ', 'MOUZ NXT'], ['Fnatic', 'Fnatic TQ'], ['Vitality', 'Vitality.Bee']])
+      t.assert(!nameMatches(a, b).match, `${a} ~ ${b}`);
+  });
 };
