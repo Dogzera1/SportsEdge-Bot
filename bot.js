@@ -24,7 +24,7 @@ try { require('./lib/model-persistence').syncFromPersistentToLib(); }
 catch (e) { console.error('[MODEL-PERSIST] boot sync err:', e.message); }
 const initDatabase = require('./lib/database');
 const { SPORTS, getSportById, getSportByToken, getTokenToSportMap, isLeagueRealOverride } = require('./lib/sports');
-const { log, calcKelly, calcKellyFraction, calcKellyWithP, isBelowMinStake, snapBelowMinStake, canonicalSportKey, getMaxStakeUnits, norm, fmtDate, fmtDateTime, fmtDuration, safeParse, cachedHttpGet, markPollHeartbeat, getPollHeartbeats, logSourceSilent, markCronHeartbeat, getCronHeartbeats, dumpCronHeartbeats, loadCronHeartbeats, checkLiveOddsDrift } = require('./lib/utils');
+const { log, sportEnvAlias, tipsSportKey, calcKelly, calcKellyFraction, calcKellyWithP, isBelowMinStake, snapBelowMinStake, canonicalSportKey, getMaxStakeUnits, norm, fmtDate, fmtDateTime, fmtDuration, safeParse, cachedHttpGet, markPollHeartbeat, getPollHeartbeats, logSourceSilent, markCronHeartbeat, getCronHeartbeats, dumpCronHeartbeats, loadCronHeartbeats, checkLiveOddsDrift } = require('./lib/utils');
 const { adjustStakeUnits } = require('./lib/risk-manager');
 const { esportsPreFilter } = require('./lib/ml');
 const { formatLineShopDM, computeLineShop, checkBookmakerSpread } = require('./lib/line-shopping');
@@ -6467,7 +6467,7 @@ function _loadModelEce() {
       const ece = m?.ece;
       if (Number.isFinite(ece)) {
         // Map game name → sport key
-        const sportKey = g === 'cs2' ? 'cs' : g;
+        const sportKey = tipsSportKey(g);
         _MODEL_ECE_CACHE[sportKey] = ece;
       }
     } catch (_) {}
@@ -7018,7 +7018,7 @@ function _loadMarketTipsRuntimeState() {
 // null, mantém comportamento legacy (any market enabled pra sport).
 function isMarketTipsPromoteEnabled(sport, market = null) {
   const up = String(sport).toUpperCase();
-  const aliasEnv = { DOTA2: 'DOTA', CS2: 'CS' }[up];
+  const aliasEnv = sportEnvAlias(up);
   if (market) {
     if (_mtMarketPromote.isMtMarketPromoted(sport, market)) return true;
     // Alias fallback (DOTA2 → DOTA env-driven legacy)
@@ -7072,7 +7072,7 @@ function _getMtPermanentDisable() {
 // no log o env exato que precisa setar (em vez de "mt_disabled" genérico).
 function describeMtGateSkip(sport, market, side, league, opts = {}) {
   const up = String(sport).toUpperCase();
-  const aliasEnv = { DOTA2: 'DOTA', CS2: 'CS' }[up];
+  const aliasEnv = sportEnvAlias(up);
   const envName = `${up}_MARKET_TIPS_ENABLED`;
   const aliasName = aliasEnv ? `${aliasEnv}_MARKET_TIPS_ENABLED` : null;
   if (process.env.MARKET_TIPS_DM_KILL_SWITCH === 'true') {
@@ -7126,7 +7126,7 @@ function isMarketTipsEnabled(sport, market = null, side = null, league = null) {
   if (market) _refreshMtGateCaches();
   const up = String(sport).toUpperCase();
   // Aceita alias histórico: DOTA_* pra 'dota2', CS_* pra 'cs2'
-  const aliasEnv = { DOTA2: 'DOTA', CS2: 'CS' }[up];
+  const aliasEnv = sportEnvAlias(up);
   // 2026-05-17 — Phase 1 granular. Quando market provided, consulta state DB
   // (isMtMarketPromoted faz 2-layer lookup com legacy env como fallback).
   // Quando market null, mantém legacy check (any market = sport enabled).
@@ -12844,7 +12844,7 @@ async function handleAdmin(token, chatId, command, callerSport = 'esports') {
       const sport = (parts[1] || 'tennis').toLowerCase();
       const days = Math.max(1, Math.min(30, parseInt(parts[2] || '7', 10) || 7));
       const up = sport.toUpperCase();
-      const aliasEnv = { DOTA2: 'DOTA', CS2: 'CS' }[up];
+      const aliasEnv = sportEnvAlias(up);
       const sportEnabled = process.env[`${up}_MARKET_TIPS_ENABLED`] === 'true'
         || (aliasEnv && process.env[`${aliasEnv}_MARKET_TIPS_ENABLED`] === 'true');
       const killSwitch = process.env.MARKET_TIPS_DM_KILL_SWITCH === 'true';
@@ -14530,7 +14530,7 @@ async function handleAdmin(token, chatId, command, callerSport = 'esports') {
         const mtime = fsStat.mtime.toISOString().slice(0, 10);
         const hasIso = fs.existsSync(isoPath);
         // Map game name → sport key usado em getKellyFraction/getEvThreshold
-        const sportKey = g === 'cs2' ? 'cs' : g;
+        const sportKey = tipsSportKey(g);
         const kAlta = getKellyFraction(sportKey, 'ALTA');
         const evMin = getEvThreshold(sportKey);
         txt += `*${g}* (${data.featureNames?.length || 0} feats, trained ${mtime})\n`;
@@ -26394,7 +26394,10 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   // mig 122 result_meta_json). Default ON (opt-out via CS_PERMAP_INGEST_AUTO=false).
   // Cada 30min: bulk ingest últimos 14d sem meta populado (rate-limited 1.5s entre
   // HLTV calls). Roda ~5min pós-boot pra ingestion catch-up imediata.
-  if (!/^(0|false|no)$/i.test(String(process.env.CS_PERMAP_INGEST_AUTO ?? 'true'))) {
+  // Only feeds the settle of the rounds markets: with CS_ROUNDS_SCAN off there is nothing to settle,
+  // and with HLTV unreachable each run was 20 failed requests every 30 min.
+  const _csRoundsScanOn = !/^(0|false|no)$/i.test(String(process.env.CS_ROUNDS_SCAN ?? '1'));
+  if (_csRoundsScanOn && !/^(0|false|no)$/i.test(String(process.env.CS_PERMAP_INGEST_AUTO ?? 'true'))) {
     const _runCsPermapIngest = async () => {
       try {
         const { bulkIngest } = require('./lib/cs-per-map-ingest');

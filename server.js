@@ -21,7 +21,7 @@ catch (e) { console.error('[MODEL-PERSIST] boot sync err:', e.message); }
 const initDatabase = require('./lib/database');
 const { SPORTS, getSportById } = require('./lib/sports');
 const { ML_MARKETS, ML_MARKETS_LIST, isMlMarket } = require('./lib/constants');
-const { isBelowMinStake, canonicalSportKey, getMaxStakeUnits, log, sendJson, safeParse, parseJsonEnv, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent } = require('./lib/utils');
+const { isBelowMinStake, canonicalSportKey, tipsSportKey, sportEnvAlias, getMaxStakeUnits, log, sendJson, safeParse, parseJsonEnv, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent } = require('./lib/utils');
 const { runClaudeCli } = require('./lib/claude-cli');
 const dashboard = require('./lib/dashboard');
 const footballData  = require('./lib/football-data');
@@ -5135,8 +5135,7 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
       return 'lol';
     }
     // match_results stores CS as game='cs2' while tips store sport='cs'.
-    if (tip.sport === 'cs') return 'cs2';
-    return tip.sport;
+    return tip.sport === 'cs' ? canonicalSportKey(tip.sport) : tip.sport;
   };
 
   // 2026-05-06 FIX: separa quarantine_substring de not_found no summary.
@@ -14179,7 +14178,7 @@ setInterval(load, 10000);
             if (mid.startsWith('valorant_') || ev.includes('valorant')) return 'valorant';
             return 'lol';
           }
-          return s === 'cs' ? 'cs2' : s;
+          return s === 'cs' ? canonicalSportKey(s) : s;
         })();
         if (tip.participant1 && tip.participant2 && tip.sent_at) {
           const t1 = `%${tip.participant1}%`;
@@ -18197,7 +18196,7 @@ setInterval(load, 60000);
     out.blocklist = Array.from(require('./lib/mt-permanent-disable').loadSet(db));
     for (const sp of sports) {
       const up = sp.toUpperCase();
-      const aliasEnv = { DOTA2: 'DOTA', CS2: 'CS' }[up];
+      const aliasEnv = sportEnvAlias(up);
       const promoteEnabled = process.env[`${up}_MARKET_TIPS_ENABLED`] === 'true'
         || (aliasEnv && process.env[`${aliasEnv}_MARKET_TIPS_ENABLED`] === 'true');
       const shadowOnly = sp === 'football'
@@ -23078,7 +23077,7 @@ load();
       // `${matchIdBase}::mt::${marketKey}::${sideKey}${lineSuffix}`. matchIdBase
       // é match.id (Pinnacle/PandaScore), mas pode variar entre call e shadow.
       // Sport mapping: shadow cs2 → tips 'cs' (bucket bankroll legacy).
-      const _shadowToTipsSport = (sp) => sp === 'cs2' ? 'cs' : sp;
+      const _shadowToTipsSport = tipsSportKey;
       const out = { ok: true, days, total_dmd_shadow: shadowDmd.length, missing_in_tips: [], present_in_tips: 0, by_sport: {} };
       for (const s of shadowDmd) {
         const sportKey = s.sport;
@@ -26670,7 +26669,7 @@ load();
       const config = {};
       for (const sp of sports) {
         const up = sp.toUpperCase();
-        const aliasEnv = { DOTA2: 'DOTA', CS2: 'CS' }[up];
+        const aliasEnv = sportEnvAlias(up);
         const promoteEnabled = process.env[`${up}_MARKET_TIPS_ENABLED`] === 'true'
           || (aliasEnv && process.env[`${aliasEnv}_MARKET_TIPS_ENABLED`] === 'true');
         const shadowOnlyEnv = process.env[`${up}_MT_SHADOW_ONLY`];
@@ -33474,7 +33473,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
       const sport = String(parsed.query.sport || 'tennis');
       const days = Math.max(1, Math.min(30, parseInt(parsed.query.days || '7', 10) || 7));
       const up = sport.toUpperCase();
-      const aliasEnv = { DOTA2: 'DOTA', CS2: 'CS' }[up];
+      const aliasEnv = sportEnvAlias(up);
 
       // 1. Env flags
       const envState = {
@@ -33642,7 +33641,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
     const days = Math.max(1, Math.min(30, parseInt(parsed.query.days || '7', 10) || 7));
     try {
       const up = sport.toUpperCase();
-      const aliasEnv = { DOTA2: 'DOTA', CS2: 'CS' }[up];
+      const aliasEnv = sportEnvAlias(up);
       const envEnabled = process.env[`${up}_MARKET_TIPS_ENABLED`] === 'true'
         || (aliasEnv && process.env[`${aliasEnv}_MARKET_TIPS_ENABLED`] === 'true');
       const dmFilter = process.env[`${up}_MT_DM_FILTER`] || (sport === 'tennis' ? 'handicapGames:home' : 'all');
