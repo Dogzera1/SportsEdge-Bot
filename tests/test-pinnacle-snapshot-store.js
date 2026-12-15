@@ -74,6 +74,33 @@ module.exports = async function (t) {
     const r = await freshStore().collectPinnacleSnapshot(db, { nowMs: NOW, fetchJson: fakeFetch({ matchups: [corners] }) });
     t.assert(r.inserted === 0 && db.prepare('SELECT COUNT(*) n FROM pinnacle_events').get().n === 0, JSON.stringify(r));
   });
+  // Soccer fake: one total market on matchup `id`, whose metadata has the given participant names.
+  const soccerWith = (id, names, calls) => async (path) => {
+    calls.push(path);
+    if (path.startsWith('/0.1/sports/29/markets')) return [market({ matchupId: id, type: 'total',
+      prices: [{ designation: 'over', points: 9.5, price: -110 }, { designation: 'under', points: 9.5, price: -110 }] })];
+    if (path === `/0.1/matchups/${id}`) return matchup(id, { league: { name: 'Spain - La Liga Corners' },
+      participants: [{ alignment: 'home', name: names[0] }, { alignment: 'away', name: names[1] }] });
+    return [];
+  };
+  await t.test('pinnacle-store: soccer corners matchups are stored with their lines (corners research)', async () => {
+    const db = freshDb();
+    const r = await freshStore().collectPinnacleSnapshot(db, { nowMs: NOW,
+      fetchJson: soccerWith(8, ['Getafe (Corners)', 'Levante (Corners)'], []) });
+    const ev = db.prepare('SELECT home, sport FROM pinnacle_events WHERE matchup_id = 8').get();
+    t.assert(r.inserted === 2 && ev && ev.home === 'Getafe (Corners)' && ev.sport === 'football', JSON.stringify({ r, ev }));
+  });
+  await t.test('pinnacle-store: a soccer derivative we do not keep is not re-fetched every run', async () => {
+    const db = freshDb();
+    const s = freshStore();
+    const c1 = [], c2 = [];
+    await s.collectPinnacleSnapshot(db, { fetchJson: soccerWith(9, ['Getafe (0:0 Excluded)', 'Levante (0:0 Excluded)'], c1),
+      nowMs: NOW });
+    await s.collectPinnacleSnapshot(db, { fetchJson: soccerWith(9, ['Getafe (0:0 Excluded)', 'Levante (0:0 Excluded)'], c2),
+      nowMs: NOW + 900000 });
+    t.assert(c1.includes('/0.1/matchups/9') && !c2.includes('/0.1/matchups/9') && count(db) === 0,
+      `${c1.join(',')} | ${c2.join(',')} | ${count(db)}`);
+  });
   await t.test('pinnacle-store: soccer metadata fetched per new matchup only once', async () => {
     const db = freshDb();
     const s = freshStore();

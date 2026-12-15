@@ -33883,6 +33883,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
               m.home, m.away, m.winner, m.score, league, m.startIso
             );
             if (m.periods) stmts.mergeMatchResultPeriods.run(JSON.stringify(m.periods), matchId, 'football');
+            if (m.corners) stmts.mergeMatchResultCorners.run(JSON.stringify(m.corners), matchId, 'football');
             try { stmts.insertMatchResultSource.run(matchId, 'football', 'espn', m.home, m.away, m.winner, m.score); } catch (_) {}
             inserted++;
             if (sample.length < 8) sample.push({ match_id: matchId, teams: `${m.home} vs ${m.away}`, winner: m.winner, score: m.score, league, at: m.startIso });
