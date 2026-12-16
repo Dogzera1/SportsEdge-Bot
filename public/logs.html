@@ -3,396 +3,285 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>SportsEdge-Bot · Status</title>
+<title>SportsEdge-Bot · Logs</title>
 <style>
+  /* "Gramado à noite": grafite esverdeado, giz, gramado (ok), refletor (atenção), vermelho (erro). */
   :root {
-    --bg: #0b0d10;
-    --panel: #12161c;
-    --panel2: #1a212a;
-    --border: #232b35;
-    --text: #d7dde5;
-    --muted: #7c8693;
-    --ok: #34d399;
-    --warn: #fbbf24;
-    --err: #f87171;
-    --accent: #4aa3ff;
+    --bg: #0F1512;
+    --surface: #161E1A;
+    --surface2: #1C2621;
+    --line: #26322C;
+    --text: #E6ECE7;
+    --muted: #8A978F;
+    --ok: #5FB98E;
+    --warn: #E3B341;
+    --err: #E5534B;
+    --chalk: #F4F7F4;
+    --accent: #9CC9B0;
+    /* aliases used by the agent renderers */
+    --panel: var(--surface); --panel2: var(--surface2); --border: var(--line);
+    --f-display: Bahnschrift, 'DIN Alternate', 'Segoe UI', sans-serif;
+    --f-text: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    --f-mono: 'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; min-height: 100%; }
-  header { display: flex; align-items: center; gap: 14px; padding: 14px 22px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; position: sticky; top: 0; z-index: 10; }
-  header h1 { font-size: 18px; margin: 0; font-weight: 700; }
-  .pulse { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; margin-right: 6px; }
-  .pulse.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); animation: blink 2s infinite; }
-  .pulse.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
-  .pulse.err { background: var(--err); box-shadow: 0 0 8px var(--err); animation: blink 1s infinite; }
-  @keyframes blink { 50% { opacity: .35; } }
-  .global { padding: 4px 12px; border-radius: 999px; font-weight: 700; font-size: 13px; }
-  .global.ok   { background: rgba(52,211,153,.15); color: var(--ok); }
-  .global.warn { background: rgba(251,191,36,.15); color: var(--warn); }
-  .global.err  { background: rgba(248,113,113,.15); color: var(--err); }
-  header .stat { color: var(--muted); font-size: 12px; }
-  header .stat b { color: var(--text); font-weight: 600; }
-  header .grow { flex: 1; }
-  header button { background: var(--panel2); border: 1px solid var(--border); color: var(--text); padding: 6px 12px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 12px; }
-  header button:hover { background: var(--border); }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--f-text); }
+  body { padding: 0 clamp(14px, 3vw, 36px) 48px; max-width: 1680px; margin: 0 auto; }
+  h1, h2, h3 { font-family: var(--f-display); font-weight: 600; margin: 0; letter-spacing: .01em; }
+  h2 { font-size: 17px; }
+  h3 { font-size: 14px; color: var(--muted); font-weight: 500; }
+  button, input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .num { font-family: var(--f-display); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  [hidden] { display: none !important; }
 
-  /* ── Tabs ── */
-  .tab-bar { display: flex; gap: 0; padding: 0 18px; background: var(--panel); border-bottom: 1px solid var(--border); }
-  .tab-btn { padding: 10px 20px; font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; border: none; background: none; border-bottom: 2px solid transparent; transition: all .15s; user-select: none; }
-  .tab-btn:hover { color: var(--text); }
-  .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
-  .tab-btn .tab-count { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; margin-left: 5px; }
-  .tab-btn .tab-count.ok { background: rgba(52,211,153,.18); color: var(--ok); }
-  .tab-btn .tab-count.err { background: rgba(248,113,113,.18); color: var(--err); }
-  .tab-btn .tab-count.live { background: rgba(248,113,113,.25); color: var(--err); animation: blink 1.2s infinite; }
-  .tab-pane { display: none; }
-  .tab-pane.active { display: block; }
+  /* ── Estado (topo) ── */
+  .top { display: flex; align-items: flex-end; gap: 20px; padding: 26px 0 20px; flex-wrap: wrap; }
+  .state { display: grid; grid-template-columns: auto 1fr; column-gap: 14px; align-items: center; flex: 1; min-width: 280px; }
+  .state .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--muted); grid-row: span 2; }
+  .state[data-s="ok"] .dot { background: var(--ok); box-shadow: 0 0 0 5px rgba(95,185,142,.16); }
+  .state[data-s="warn"] .dot { background: var(--warn); box-shadow: 0 0 0 5px rgba(227,179,65,.16); }
+  .state[data-s="error"] .dot, .state[data-s="down"] .dot { background: var(--err); box-shadow: 0 0 0 5px rgba(229,83,75,.18); }
+  .state h1 { font-size: 28px; line-height: 1.15; }
+  .state p { margin: 2px 0 0; color: var(--muted); }
+  .controls { display: flex; gap: 8px; }
+  .btn { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 7px 14px; cursor: pointer; }
+  .btn:hover { border-color: var(--muted); }
+  .btn[aria-pressed="true"] { background: var(--warn); color: #1b1606; border-color: var(--warn); }
 
-  /* ── Cards grid ── */
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; padding: 18px; }
-  .card { background: var(--panel); border: 1px solid var(--border); border-left: 4px solid var(--border); border-radius: 10px; padding: 16px 18px; transition: transform .12s; }
-  .card.ok   { border-left-color: var(--ok); }
-  .card.warn { border-left-color: var(--warn); }
-  .card.err  { border-left-color: var(--err); }
-  .card .title { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 700; margin-bottom: 8px; }
-  .card .title .emoji { font-size: 22px; }
-  .card .badge { margin-left: auto; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; }
-  .badge.ok   { background: rgba(52,211,153,.18); color: var(--ok); }
-  .badge.warn { background: rgba(251,191,36,.18); color: var(--warn); }
-  .badge.err  { background: rgba(248,113,113,.18); color: var(--err); }
-  .card .summary { color: var(--text); font-size: 13px; margin-bottom: 10px; line-height: 1.5; }
-  .card .issues { list-style: none; padding: 0; margin: 0 0 10px; }
-  .card .issues li { font-size: 12.5px; padding: 6px 10px; border-radius: 6px; margin-top: 4px; background: rgba(248,113,113,.08); border-left: 2px solid var(--err); color: #fbb; }
-  .card.warn .issues li { background: rgba(251,191,36,.08); border-left-color: var(--warn); color: #ffd97a; }
-  .card .meta { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; padding-top: 8px; border-top: 1px dashed var(--border); }
-  .card .more { margin-top: 8px; }
-  .card .more summary { cursor: pointer; color: var(--muted); font-size: 11.5px; user-select: none; }
-  .card .more summary:hover { color: var(--accent); }
-  .card .more pre { background: #06080b; border: 1px solid var(--border); border-radius: 6px; padding: 8px; font-size: 11px; max-height: 240px; overflow: auto; margin: 8px 0 0; white-space: pre-wrap; word-break: break-word; color: var(--muted); font-family: ui-monospace, Menlo, Consolas, monospace; }
-  .empty { color: var(--muted); padding: 40px; text-align: center; }
-  .card.has-live { box-shadow: 0 0 0 1px rgba(248,113,113,.3), 0 4px 18px rgba(248,113,113,.08); }
-  .card.has-live .title::after { content: 'LIVE'; margin-left: auto; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: .5px; background: var(--err); color: #1a0000; animation: blink 1.2s infinite; }
+  /* ── Pulso: uma faixa por esporte ── */
+  .pulse { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 14px 0 10px; }
+  .pulse-head { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; margin-bottom: 8px; }
+  .pulse-head .clear { margin-left: auto; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 2px 4px; }
+  .pgrid { display: grid; grid-template-columns: 112px minmax(180px, 1fr) 72px 72px 60px 92px; column-gap: 14px; align-items: center; }
+  .pgrid.cols { color: var(--muted); font-size: 12px; padding: 0 8px 4px; }
+  .pgrid.cols span:nth-child(n+3) { text-align: right; }
+  .axis { display: flex; justify-content: space-between; }
+  .prow { width: 100%; background: none; border: 0; border-radius: 6px; padding: 5px 8px; text-align: left; cursor: pointer; }
+  .prow:hover { background: var(--surface); }
+  .prow[aria-pressed="true"] { background: var(--surface2); box-shadow: inset 3px 0 0 var(--accent); }
+  .pname { font-family: var(--f-display); font-size: 15px; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .pname::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
+  .prow[data-s="ok"] .pname::before { background: var(--ok); }
+  .prow[data-s="warn"] .pname::before { background: var(--warn); }
+  .prow[data-s="error"] .pname::before { background: var(--err); }
+  .strip { display: flex; align-items: flex-end; gap: 2px; height: 22px; }
+  .strip i { flex: 1; min-height: 2px; background: #2E5A45; border-radius: 1px; }
+  .strip i.hot { background: #4E9B77; }
+  .strip i.e { background: var(--err); }
+  .prow .n { text-align: right; font-family: var(--f-display); font-variant-numeric: tabular-nums; font-size: 15px; }
+  .prow .n.zero { color: #4A5750; }
+  .prow .n.sent:not(.zero) { color: var(--chalk); font-weight: 700; }
+  .prow .n.err:not(.zero) { color: var(--err); }
+  .prow .ago { text-align: right; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .pissue { margin: 0 8px 6px 134px; font-size: 13px; color: var(--warn); }
+  .pissue.e { color: var(--err); }
 
-  /* ── Tips ── */
-  .tips-section { padding: 18px; }
-  .tips-section h2 { font-size: 14px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin: 0 0 10px; }
+  /* ── Área de trabalho: log + lateral ── */
+  .work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); gap: 28px; margin-top: 22px; }
+  .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .bar h2 { margin-right: 4px; }
+  .search { flex: 1; min-width: 180px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
+  .search::placeholder { color: #5E6B64; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { background: none; border: 0; padding: 6px 11px; cursor: pointer; color: var(--muted); }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--surface2); color: var(--text); }
+  .filter-note { font-size: 13px; color: var(--accent); }
+  .filter-note button { background: none; border: 0; color: var(--muted); cursor: pointer; text-decoration: underline; }
 
-  /* Summary bar acima das colunas */
-  .tips-summary { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
-  .tips-summary .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; background: var(--panel2); border-radius: 999px; font-size: 12px; }
-  .tips-summary .chip b { font-size: 13px; font-weight: 700; }
-  .tips-summary .chip.ok b   { color: var(--ok); }
-  .tips-summary .chip.err b  { color: var(--err); }
-  .tips-summary .chip.live b { color: var(--err); }
-  .tips-summary .chip.acc b  { color: var(--accent); }
-  .tips-summary .spark { display: inline-flex; align-items: end; gap: 1px; height: 18px; margin-left: 4px; }
-  .tips-summary .spark span { display: inline-block; width: 3px; background: var(--accent); border-radius: 1px; min-height: 2px; opacity: .65; }
-  .tips-summary .grow { flex: 1; }
-  .tips-summary .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
+  .loglist { list-style: none; margin: 0; padding: 0; font: 400 12.5px/1.55 var(--f-mono); color: #D3DCD6; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; max-height: 72vh; overflow: auto; }
+  .loglist li { display: grid; grid-template-columns: 64px 46px minmax(0, 1fr); gap: 10px; padding: 3px 12px; border-bottom: 1px solid rgba(38,50,44,.55); }
+  .loglist li:hover { background: var(--surface2); }
+  .loglist li.empty { display: block; font-family: var(--f-text); }
+  .loglist time { color: #66746C; }
+  .loglist .lb { color: var(--accent); }
+  .loglist .lt { overflow-wrap: anywhere; }
+  .loglist .tag { color: var(--muted); }
+  .loglist li.warn { box-shadow: inset 3px 0 0 var(--warn); }
+  .loglist li.warn .lt { color: #EFD89A; }
+  .loglist li.error { box-shadow: inset 3px 0 0 var(--err); background: rgba(229,83,75,.06); }
+  .loglist li.error .lt { color: #F3B1AC; }
+  .loglist li.fresh { animation: fresh 1.6s ease-out; }
+  @keyframes fresh { from { background: rgba(156,201,176,.16); } to { background: transparent; } }
+  .loglist mark { background: rgba(227,179,65,.35); color: inherit; border-radius: 2px; }
+  .log-foot { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .empty { color: var(--muted); padding: 22px 14px; }
+  .empty b { color: var(--text); font-weight: 600; }
 
-  .tips-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-  @media (max-width: 900px) { .tips-cols { grid-template-columns: 1fr; } }
-  .tips-col { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; max-height: 480px; overflow: auto; }
-  .tips-col.sent   { border-left: 4px solid var(--ok); }
-  .tips-col.denied { border-left: 4px solid var(--err); }
-  .tips-col h3 { margin: 0 0 8px; font-size: 13px; display: flex; align-items: center; gap: 8px; position: sticky; top: -12px; background: var(--panel); padding: 8px 0 6px; z-index: 2; }
-  .tips-col h3 .count { background: var(--panel2); padding: 1px 8px; border-radius: 999px; font-size: 11px; color: var(--muted); }
-  .tips-col.sent h3   { color: var(--ok); }
-  .tips-col.denied h3 { color: var(--err); }
+  .side { display: flex; flex-direction: column; gap: 26px; min-width: 0; }
+  .side section { border-top: 1px solid var(--line); padding-top: 12px; }
+  .side section:first-child { border-top: 0; padding-top: 0; }
+  .figures { display: flex; gap: 22px; margin: 8px 0 10px; }
+  .figures div { display: flex; flex-direction: column; }
+  .figures b { font: 600 26px/1.1 var(--f-display); font-variant-numeric: tabular-nums; }
+  .figures span { color: var(--muted); font-size: 12px; }
+  .figures .sent b { color: var(--chalk); }
+  .check { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; cursor: pointer; }
+  .side h3 { margin: 14px 0 6px; display: flex; gap: 8px; align-items: baseline; }
+  .side h3 .num { color: var(--text); }
+  .reasons { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .reasons button { background: none; border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .reasons button[aria-pressed="true"] { border-color: var(--accent); color: var(--text); }
+  .reasons .rc { font-family: var(--f-display); margin-left: 4px; color: var(--text); }
+  .tiplist { max-height: 340px; overflow: auto; }
+  .tip-row { display: grid; grid-template-columns: 58px 1fr; gap: 2px 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .tip-row .tt { color: var(--muted); font: 12px var(--f-mono); grid-row: span 2; padding-top: 1px; }
+  .tip-row .label { overflow-wrap: anywhere; }
+  .tip-row .meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--muted); }
+  .tip-row .meta .sp { color: var(--accent); }
+  .tip-row .meta .ev-pos { color: var(--ok); }
+  .tip-row .meta .ev-neg { color: var(--err); }
+  .tip-row .meta .live { color: var(--err); font-weight: 700; }
+  .tip-row .meta .reason { color: var(--warn); }
 
-  /* Reason filter pills (Negadas only) */
-  .reason-filters { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 8px; position: sticky; top: 24px; background: var(--panel); padding: 4px 0; z-index: 2; }
-  .reason-filters .rpill { display: inline-flex; align-items: center; gap: 5px; background: var(--panel2); border: 1px solid var(--border); padding: 2px 8px; border-radius: 999px; font-size: 10.5px; cursor: pointer; user-select: none; color: var(--text); text-transform: uppercase; letter-spacing: .3px; }
-  .reason-filters .rpill .rc { background: rgba(124,134,147,.2); color: var(--muted); padding: 0 6px; border-radius: 999px; font-size: 9.5px; font-weight: 700; }
-  .reason-filters .rpill.active { background: var(--accent); color: #051119; border-color: var(--accent); font-weight: 700; }
-  .reason-filters .rpill.active .rc { background: rgba(0,0,0,.18); color: #051119; }
-  .reason-filters .rpill[data-r="risk"].active,
-  .reason-filters .rpill[data-r="ev-sanity"].active,
-  .reason-filters .rpill[data-r="mt-leak-guard"].active,
-  .reason-filters .rpill[data-r="invalid"].active { background: var(--err); color: #1a0000; border-color: var(--err); }
-  .reason-filters .rpill[data-r="mt-ev-cap"].active,
-  .reason-filters .rpill[data-r="baixa-gate"].active,
-  .reason-filters .rpill[data-r="gate"].active { background: var(--warn); color: #2a1900; border-color: var(--warn); }
+  .err-group { border-bottom: 1px solid var(--line); }
+  .err-group > button { width: 100%; background: none; border: 0; text-align: left; display: grid; grid-template-columns: 44px 1fr; gap: 10px; padding: 8px 0; cursor: pointer; }
+  .err-group .count { font: 600 16px var(--f-display); color: var(--err); text-align: right; }
+  .err-group .sig { font: 12px/1.45 var(--f-mono); overflow-wrap: anywhere; }
+  .err-group .gm { grid-column: 2; font-size: 12px; color: var(--muted); }
+  .err-group .samples { display: none; padding: 0 0 10px 54px; }
+  .err-group.expanded .samples { display: block; }
+  .err-row { font: 12px/1.45 var(--f-mono); padding: 3px 0; overflow-wrap: anywhere; }
+  .err-row .tt { color: var(--muted); margin-right: 8px; }
 
-  /* Tip rows v2 — richer layout */
-  .tip-row { display: grid; grid-template-columns: 56px 56px 1fr auto; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 12px; align-items: center; transition: background .12s; }
-  .tip-row + .tip-row { border-top: 1px solid var(--border); }
-  .tip-row:hover { background: rgba(74,163,255,.06); }
-  .tip-row .tt { color: var(--muted); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 10.5px; }
-  .tip-row .bb { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-weight: 600; font-size: 11px; text-transform: uppercase; }
-  .tip-row .bb .se { font-size: 14px; line-height: 1; }
-  .tip-row .label { color: var(--text); font-size: 12px; line-height: 1.35; word-break: break-word; overflow: hidden; }
-  .tip-row .label .conf { display: inline-block; padding: 0 5px; border-radius: 3px; font-size: 9.5px; font-weight: 700; margin-right: 4px; letter-spacing: .3px; vertical-align: middle; }
-  .tip-row .label .conf.ALTA  { background: rgba(52,211,153,.18); color: var(--ok); }
-  .tip-row .label .conf.MEDIA { background: rgba(251,191,36,.18); color: var(--warn); }
-  .tip-row .label .conf.BAIXA { background: rgba(124,134,147,.2); color: var(--muted); }
-  .tip-row .stats { display: inline-flex; gap: 4px; align-items: center; flex-shrink: 0; }
-  .tip-row .stats .s { padding: 1px 5px; border-radius: 3px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 10.5px; font-weight: 600; }
-  .tip-row .stats .s.odd { background: rgba(74,163,255,.12); color: var(--accent); }
-  .tip-row .stats .s.ev-pos { background: rgba(52,211,153,.14); color: var(--ok); }
-  .tip-row .stats .s.ev-neg { background: rgba(248,113,113,.14); color: var(--err); }
-  .tip-row .stats .s.stake { background: var(--panel2); color: var(--text); }
-  .tip-row .stats .s.kind-ml { background: rgba(74,163,255,.12); color: var(--accent); text-transform: uppercase; font-size: 9.5px; letter-spacing: .3px; }
-  .tip-row .stats .s.kind-mt { background: rgba(124,58,237,.18); color: #a78bfa; text-transform: uppercase; font-size: 9.5px; letter-spacing: .3px; }
-  .tip-row .stats .s.kind-mt-record { background: rgba(167,139,250,.14); color: #a78bfa; text-transform: uppercase; font-size: 9.5px; letter-spacing: .3px; }
-  .tip-row .reason { display: inline-block; padding: 1px 6px; border-radius: 4px; background: var(--panel2); color: var(--muted); font-size: 10px; margin-right: 4px; text-transform: uppercase; letter-spacing: .5px; font-weight: 600; flex-shrink: 0; }
-  .tip-row.r-risk          .reason,
-  .tip-row.r-mt-leak-guard .reason,
-  .tip-row.r-ev-sanity     .reason,
-  .tip-row.r-invalid       .reason { background: rgba(248,113,113,.18); color: var(--err); }
-  .tip-row.r-baixa-gate    .reason,
-  .tip-row.r-mt-ev-cap     .reason,
-  .tip-row.r-gate          .reason { background: rgba(251,191,36,.15); color: var(--warn); }
-  .tip-row.r-sem-dados     .reason,
-  .tip-row.r-sem-edge      .reason { background: rgba(124,134,147,.2); color: var(--muted); }
-  .tip-row.r-mt-dedup      .reason { background: rgba(96,165,250,.15); color: #60a5fa; }
-  .tip-row.r-mt-filter     .reason,
-  .tip-row.r-fallback      .reason { background: rgba(168,85,247,.15); color: #c084fc; }
-  .tips-empty { color: var(--muted); font-size: 12px; padding: 20px; text-align: center; font-style: italic; }
-  .tip-filters { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }
-  .tip-filters .pill { background: var(--panel2); border: 1px solid var(--border); padding: 2px 8px; border-radius: 999px; font-size: 11px; cursor: pointer; user-select: none; color: var(--text); }
-  .tip-filters .pill.active { background: var(--accent); color: #051119; border-color: var(--accent); font-weight: 600; }
-  .tip-filters .pill.live { background: rgba(248,113,113,.15); border-color: rgba(248,113,113,.4); color: #ff9a9a; }
-  .tip-filters .pill.live.active { background: var(--err); border-color: var(--err); color: #1a0000; }
-  .live-badge { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; padding: 0 6px; border-radius: 4px; background: rgba(248,113,113,.18); color: var(--err); font-size: 9.5px; font-weight: 700; letter-spacing: .5px; }
-  .live-badge::before { content: ''; width: 6px; height: 6px; background: var(--err); border-radius: 50%; animation: blink 1.2s infinite; }
-  .tip-row.live { background: rgba(248,113,113,.05); border-left: 2px solid var(--err); padding-left: 6px; }
+  /* ── Gavetas: cobertura ao vivo e agentes ── */
+  .drawer { margin-top: 30px; border-top: 1px solid var(--line); }
+  .drawer > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 14px; padding: 16px 0 12px; }
+  .drawer > summary::-webkit-details-marker { display: none; }
+  .drawer > summary::before { content: '▸'; color: var(--muted); width: 12px; }
+  .drawer[open] > summary::before { content: '▾'; }
+  .drawer > summary span { color: var(--muted); font-size: 13px; }
+  .live-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .live-table th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  .live-table td { padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  .live-table tr.row-live td:first-child { box-shadow: inset 3px 0 0 var(--err); }
+  .live-table .act { font-size: 12px; color: var(--muted); }
+  .live-table .act.tip_sent { color: var(--chalk); font-weight: 700; }
+  .live-table .act.blocked, .live-table .act.stale_odds { color: var(--warn); }
 
-  /* ── Live Matches ── */
-  .live-section { padding: 18px; }
-  .live-table { width: 100%; border-collapse: collapse; margin-top: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
-  .live-table th { background: var(--panel2); color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--border); }
-  .live-table td { padding: 8px 12px; font-size: 13px; border-bottom: 1px solid var(--border); }
-  .live-table tr:last-child td { border-bottom: none; }
-  .live-table tr.row-live { background: rgba(248,113,113,.06); }
-  .live-table tr.row-draft { background: rgba(251,191,36,.06); }
-  .sport-tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; }
-  .sport-tag.lol { background: rgba(74,163,255,.15); color: var(--accent); }
-  .sport-tag.dota { background: rgba(248,113,113,.15); color: #ff9a9a; }
-  .sport-tag.cs { background: rgba(251,191,36,.15); color: var(--warn); }
-  .sport-tag.tennis { background: rgba(52,211,153,.15); color: var(--ok); }
-  .sport-tag.tabletennis { background: rgba(52,211,153,.12); color: #76c9a5; }
-  .sport-tag.mma { background: rgba(255,150,100,.15); color: #ffaa80; }
-
-  /* ── Agents ── */
-  .agent-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
-  .agent-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--panel2); border-bottom: 1px solid var(--border); cursor: pointer; user-select: none; }
-  .agent-head:hover { background: rgba(96,165,250,0.08); }
-  .agent-toggle { display: inline-block; transition: transform .2s; color: var(--muted); font-size: 12px; width: 14px; }
+  .agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 560px), 1fr)); gap: 14px; padding-bottom: 10px; }
+  .agent-card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; min-width: 0; }
+  .agent-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; user-select: none; }
+  .agent-head:hover { background: var(--surface2); }
+  .agent-toggle { color: var(--muted); font-size: 12px; width: 14px; transition: transform .15s; }
   .agent-card.collapsed .agent-toggle { transform: rotate(-90deg); }
   .agent-card.collapsed .agent-body { display: none; }
-  .agent-card.collapsed .agent-head { border-bottom: none; }
-  .agent-title { font-size: 14px; font-weight: 700; }
-  .agent-meta { color: var(--muted); font-size: 11px; margin-left: auto; font-family: ui-monospace, Menlo, Consolas, monospace; }
-  .agent-refresh { background: var(--panel); border: 1px solid var(--border); color: var(--text); padding: 4px 10px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px; }
-  .agent-refresh:hover { background: var(--border); }
+  .agent-title { font: 600 14px var(--f-display); }
+  .agent-meta { color: var(--muted); font-size: 12px; margin-left: auto; text-align: right; }
+  .agent-refresh { background: var(--surface2); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
   .agent-refresh.loading { opacity: .4; pointer-events: none; }
-  .agent-body { padding: 12px 14px; }
+  .agent-body { padding: 4px 14px 14px; overflow-x: auto; }
   .agent-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  .agent-table th { background: var(--panel2); color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .5px; padding: 6px 8px; text-align: left; }
-  .agent-table td { padding: 6px 8px; border-top: 1px solid var(--border); font-family: ui-monospace, Menlo, Consolas, monospace; }
-  .agent-table tr.has-flag td { background: rgba(248,113,113,.06); }
-  .flag-pill { display: inline-block; background: rgba(248,113,113,.18); color: var(--err); padding: 1px 6px; border-radius: 4px; font-size: 10px; margin-right: 3px; }
+  .agent-table th { color: var(--muted); font-weight: 500; padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--line); }
+  .agent-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .agent-table tr.has-flag td { background: rgba(229,83,75,.06); }
+  .flag-pill { display: inline-block; background: rgba(229,83,75,.16); color: var(--err); padding: 1px 6px; border-radius: 4px; font-size: 11px; margin-right: 3px; }
   .num-pos { color: var(--ok); }
   .num-neg { color: var(--err); }
-  .feed-ok   { color: var(--ok);   font-weight: 700; }
+  .feed-ok { color: var(--ok); font-weight: 700; }
   .feed-warn { color: var(--warn); font-weight: 700; }
-  .feed-err  { color: var(--err);  font-weight: 700; }
-  .gold-bar { display: inline-block; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; width: 80px; vertical-align: middle; margin-left: 4px; position: relative; }
-  .gold-bar .fill { height: 100%; background: var(--accent); }
-  .sport-tag.football { background: rgba(100,255,100,.12); color: #7adb7a; }
-  .sport-tag.snooker { background: rgba(160,120,255,.15); color: #c4a8ff; }
-  .sport-tag.darts { background: rgba(255,200,80,.15); color: #ffd060; }
-  .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
-  .status-dot.live { background: var(--err); box-shadow: 0 0 6px var(--err); animation: blink 1.2s infinite; }
-  .status-dot.draft { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
-  .status-dot.upcoming { background: var(--muted); }
-  .activity-tag { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; text-transform: uppercase; letter-spacing: .3px; }
-  .activity-tag.tip_sent { background: rgba(52,211,153,.18); color: var(--ok); }
-  .activity-tag.deep_analysis { background: rgba(74,163,255,.15); color: var(--accent); }
-  .activity-tag.live_stats { background: rgba(248,113,113,.15); color: #ff9a9a; }
-  .activity-tag.analyzing { background: rgba(124,134,147,.15); color: var(--muted); }
-  .activity-tag.no_edge { background: rgba(124,134,147,.12); color: var(--muted); }
-  .activity-tag.stale_odds { background: rgba(251,191,36,.12); color: var(--warn); }
-  .activity-tag.blocked { background: rgba(248,113,113,.1); color: #ff8080; }
-  .live-empty { color: var(--muted); font-size: 13px; padding: 20px; text-align: center; }
-  .live-filters { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 8px; }
-  .live-filters .lpill { background: var(--panel2); border: 1px solid var(--border); padding: 2px 8px; border-radius: 999px; font-size: 11px; cursor: pointer; user-select: none; color: var(--text); }
-  .live-filters .lpill.active { background: var(--accent); color: #051119; border-color: var(--accent); font-weight: 600; }
+  .feed-err { color: var(--err); font-weight: 700; }
 
-  /* ── Errors ── */
-  .errors-section { padding: 18px; }
-  .err-toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
-  .err-toolbar .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
-  .err-toolbar .err-filters { display: flex; gap: 4px; flex-wrap: wrap; }
-  .err-toolbar .epill { background: var(--panel2); border: 1px solid var(--border); padding: 2px 8px; border-radius: 999px; font-size: 11px; cursor: pointer; user-select: none; color: var(--text); }
-  .err-toolbar .epill.active { background: var(--err); color: #1a0000; border-color: var(--err); font-weight: 600; }
-  .err-toolbar .err-mode { display: flex; gap: 2px; background: var(--panel2); border-radius: 6px; padding: 2px; }
-  .err-toolbar .err-mode button { background: none; border: none; color: var(--muted); padding: 3px 10px; font-size: 11px; font-weight: 600; border-radius: 4px; cursor: pointer; font-family: inherit; }
-  .err-toolbar .err-mode button.active { background: var(--accent); color: #051119; }
-  .err-toolbar .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; background: var(--panel2); border-radius: 999px; font-size: 12px; }
-  .err-toolbar .chip b { font-size: 13px; font-weight: 700; color: var(--err); }
-  .err-toolbar .chip.acc b { color: var(--accent); }
-  .err-toolbar .grow { flex: 1; }
-
-  .err-log { background: var(--panel); border: 1px solid var(--border); border-left: 4px solid var(--err); border-radius: 10px; max-height: 580px; overflow: auto; font-size: 12px; padding: 10px 14px; }
-  .err-row { display: grid; grid-template-columns: 60px 70px 1fr; gap: 8px; padding: 6px 6px; border-bottom: 1px solid var(--border); align-items: baseline; line-height: 1.4; font-family: ui-monospace, Menlo, Consolas, monospace; }
-  .err-row:last-child { border-bottom: none; }
-  .err-row:hover { background: rgba(248,113,113,.05); }
-  .err-row .tt { color: var(--muted); font-size: 10.5px; }
-  .err-row .bb { color: var(--accent); font-weight: 600; font-size: 11px; text-transform: uppercase; }
-  .err-row .txt { color: var(--err); word-break: break-word; }
-  .err-row .txt .sigtag { display: inline-block; padding: 1px 6px; border-radius: 4px; background: rgba(248,113,113,.15); color: var(--err); font-size: 10px; font-weight: 700; margin-right: 6px; text-transform: uppercase; letter-spacing: .3px; }
-
-  /* Grouped (signature) view */
-  .err-group { background: var(--panel2); border-left: 2px solid var(--err); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
-  .err-group .gh { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
-  .err-group .gh .count { background: rgba(248,113,113,.2); color: var(--err); padding: 1px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; }
-  .err-group .gh .sig { flex: 1; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--err); word-break: break-word; }
-  .err-group .gh .last { color: var(--muted); font-size: 10.5px; font-family: ui-monospace, Menlo, Consolas, monospace; }
-  .err-group .gh .bots { display: inline-flex; gap: 3px; flex-wrap: wrap; }
-  .err-group .gh .bots .bt { background: rgba(74,163,255,.12); color: var(--accent); padding: 0 6px; border-radius: 3px; font-size: 9.5px; font-weight: 600; text-transform: uppercase; }
-  .err-group.expanded .samples { display: block; }
-  .err-group .samples { display: none; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border); }
-  .err-group .samples .err-row { background: transparent; padding: 4px 6px; }
-  .err-group .toggle { color: var(--muted); font-size: 11px; }
-  .err-group.expanded .toggle { color: var(--accent); }
+  @media (max-width: 1100px) {
+    .work { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 720px) {
+    .pgrid { grid-template-columns: 84px minmax(90px, 1fr) 44px 44px; }
+    .pgrid > :nth-child(5), .pgrid > :nth-child(6) { display: none; }
+    .pissue { margin-left: 8px; }
+    .loglist li { grid-template-columns: 58px minmax(0, 1fr); }
+    .loglist .lb { display: none; }
+    .state h1 { font-size: 22px; }
+    .pname { white-space: normal; font-size: 13px; line-height: 1.2; }
+    .search { min-width: 0; flex-basis: 100%; order: 3; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .loglist li.fresh { animation: none; }
+    .agent-toggle { transition: none; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <h1>SportsEdge-Bot</h1>
-  <span class="global" id="global"><span class="pulse"></span><span id="globalText">aguardando...</span></span>
-  <span class="stat">atualizado <b id="ts">-</b></span>
-  <span class="stat">subprocess <b id="subp">-</b></span>
-  <span class="stat">buffer <b id="buf">0</b></span>
-  <span class="grow"></span>
-  <label class="stat" style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="auto" checked />auto-refresh 5s</label>
-  <button id="refresh">atualizar</button>
+<header class="top">
+  <div class="state" id="state" data-s="">
+    <span class="dot" aria-hidden="true"></span>
+    <h1 id="stateText" aria-live="polite">Lendo o estado do bot…</h1>
+    <p id="stateSub">Conectando ao servidor local.</p>
+  </div>
+  <div class="controls">
+    <button class="btn" id="pauseBtn" aria-pressed="false">Pausar atualização</button>
+    <button class="btn" id="refresh">Atualizar agora</button>
+  </div>
 </header>
 
-<div class="tab-bar">
-  <button class="tab-btn active" data-tab="tips">Tips <span class="tab-count ok" id="tabTipCount">0</span></button>
-  <button class="tab-btn" data-tab="live">Cobertura ao Vivo <span class="tab-count live" id="tabLiveCount">0</span></button>
-  <button class="tab-btn" data-tab="errors">Erros <span class="tab-count err" id="tabErrCount">0</span></button>
-  <button class="tab-btn" data-tab="status">Status dos Bots</button>
-  <button class="tab-btn" data-tab="agents">Agentes <span class="tab-count" id="tabAgentsCount">–</span></button>
-</div>
-
-<!-- ═══ Tab: Tips ═══ -->
-<div class="tab-pane active" id="pane-tips">
-  <div class="tips-section">
-    <div class="tips-summary" id="tipsSummary">
-      <span class="chip ok"><b id="sumSent">0</b><span class="label">enviadas</span></span>
-      <span class="chip err"><b id="sumDenied">0</b><span class="label">negadas</span></span>
-      <span class="chip live"><b id="sumLive">0</b><span class="label">live</span></span>
-      <span class="chip acc"><b id="sumRate">—</b><span class="label">aprov %</span></span>
-      <span class="chip"><b id="sumTopReason">—</b><span class="label">top razão</span></span>
-      <span class="grow"></span>
-      <span class="label">distribuição</span><span class="spark" id="sumSpark"></span>
-    </div>
-    <div class="tip-filters" id="tipFilters">
-      <span class="pill live" data-live="1">so LIVE</span>
-      <span class="pill active" data-bot="all">todos</span>
-      <span class="pill" data-bot="lol">lol</span>
-      <span class="pill" data-bot="dota">dota</span>
-      <span class="pill" data-bot="cs">cs2</span>
-      <span class="pill" data-bot="valorant">valorant</span>
-      <span class="pill" data-bot="tennis">tennis</span>
-      <span class="pill" data-bot="tabletennis">tt</span>
-      <span class="pill" data-bot="mma">mma</span>
-      <span class="pill" data-bot="football">football</span>
-      <span class="pill" data-bot="basket">basket</span>
-      <span class="pill" data-bot="snooker">snooker</span>
-      <span class="pill" data-bot="darts">darts</span>
-    </div>
-    <div class="tips-cols">
-      <div class="tips-col sent">
-        <h3>Enviadas <span class="count" id="cntSent">0</span></h3>
-        <div id="listSent"><div class="tips-empty">aguardando...</div></div>
-      </div>
-      <div class="tips-col denied">
-        <h3>Negadas <span class="count" id="cntDenied">0</span></h3>
-        <div class="reason-filters" id="reasonFilters"></div>
-        <div id="listDenied"><div class="tips-empty">aguardando...</div></div>
-      </div>
-    </div>
+<section class="pulse" aria-labelledby="pulseTitle">
+  <div class="pulse-head">
+    <h2 id="pulseTitle">Atividade nas últimas 3 horas</h2>
+    <span class="muted">Clique num esporte para filtrar o log, as tips e os erros.</span>
+    <button class="clear" id="clearSport" hidden>Mostrar todos os esportes</button>
   </div>
-</div>
-
-<!-- ═══ Tab: Cobertura ao Vivo ═══ -->
-<div class="tab-pane" id="pane-live">
-  <div class="live-section">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">
-      <span class="status-dot live"></span>
-      <span style="font-size:14px;font-weight:700;color:var(--ok);">
-        <span id="liveMatchCount">0</span> ao vivo
-      </span>
-      <span style="font-size:12px;color:var(--muted);">/ <span id="liveTrackedCount">0</span> cobertas (janela <span id="liveWindow">20</span>min)</span>
-    </div>
-    <div class="live-filters" id="liveFilters">
-      <span class="lpill active" data-lf="all">todos</span>
-      <span class="lpill" data-lf="lol">lol</span>
-      <span class="lpill" data-lf="dota">dota</span>
-      <span class="lpill" data-lf="cs">cs2</span>
-      <span class="lpill" data-lf="valorant">valorant</span>
-      <span class="lpill" data-lf="tennis">tennis</span>
-      <span class="lpill" data-lf="football">football</span>
-      <span class="lpill" data-lf="mma">mma</span>
-      <span class="lpill" data-lf="tabletennis">tt</span>
-      <span class="lpill" data-lf="snooker">snooker</span>
-      <span class="lpill" data-lf="darts">darts</span>
-    </div>
-    <div id="liveBody"><div class="live-empty">carregando partidas...</div></div>
+  <div class="pgrid cols" aria-hidden="true">
+    <span>Esporte</span>
+    <span class="axis"><span>3 h atrás</span><span>agora</span></span>
+    <span>Enviadas</span><span>Negadas</span><span>Erros</span><span>Último sinal</span>
   </div>
-</div>
+  <div id="pulseRows"><p class="empty">Carregando atividade…</p></div>
+</section>
 
-<!-- ═══ Tab: Erros ═══ -->
-<div class="tab-pane" id="pane-errors">
-  <div class="errors-section">
-    <div class="err-toolbar">
-      <span class="chip"><b id="errCountTotal">0</b><span class="label">total</span></span>
-      <span class="chip acc"><b id="errCountRecent">0</b><span class="label">últimos 5min</span></span>
-      <span class="chip"><b id="errUniqueSig">0</b><span class="label">assinaturas</span></span>
-      <span class="grow"></span>
-      <div class="err-mode" id="errMode">
-        <button data-em="grouped" class="active">agrupado</button>
-        <button data-em="flat">linha-a-linha</button>
+<div class="work">
+  <section aria-labelledby="logTitle">
+    <div class="bar">
+      <h2 id="logTitle">Log</h2>
+      <input class="search" id="logSearch" type="search" placeholder="Filtrar texto: Pinnacle, timeout, nome de um time…" aria-label="Filtrar linhas do log" />
+      <div class="seg" id="levelSeg" role="group" aria-label="Nível">
+        <button data-lv="all" aria-pressed="true">Tudo</button>
+        <button data-lv="warn" aria-pressed="false">Avisos e erros</button>
+        <button data-lv="error" aria-pressed="false">Só erros</button>
       </div>
     </div>
-    <div class="err-toolbar">
-      <span class="label">bot</span>
-      <div class="err-filters" id="errFilters">
-        <span class="epill active" data-ef="all">todos</span>
-        <span class="epill" data-ef="lol">lol</span>
-        <span class="epill" data-ef="dota">dota</span>
-        <span class="epill" data-ef="cs">cs</span>
-        <span class="epill" data-ef="valorant">valorant</span>
-        <span class="epill" data-ef="tennis">tennis</span>
-        <span class="epill" data-ef="mma">mma</span>
-        <span class="epill" data-ef="football">football</span>
-        <span class="epill" data-ef="basket">basket</span>
-        <span class="epill" data-ef="tabletennis">tt</span>
-        <span class="epill" data-ef="snooker">snooker</span>
-        <span class="epill" data-ef="darts">darts</span>
-        <span class="epill" data-ef="system">system</span>
+    <p class="filter-note" id="sportNote" hidden></p>
+    <ol class="loglist" id="logList" aria-live="off"><li class="empty">Carregando o log…</li></ol>
+    <p class="log-foot" id="logFoot"></p>
+  </section>
+
+  <aside class="side">
+    <section aria-labelledby="tipsTitle">
+      <div class="bar"><h2 id="tipsTitle">Tips</h2>
+        <label class="check"><input type="checkbox" id="liveOnly" /> só ao vivo</label></div>
+      <div class="figures">
+        <div class="sent"><b id="sumSent">0</b><span>enviadas</span></div>
+        <div><b id="sumDenied">0</b><span>negadas</span></div>
+        <div><b id="sumRate">—</b><span>aprovadas</span></div>
       </div>
-    </div>
-    <div class="err-log" id="errLog">
-      <div class="tips-empty" id="errEmpty">sem erros no buffer</div>
+      <h3>Enviadas <span class="num" id="cntSent">0</span></h3>
+      <div class="tiplist" id="listSent"></div>
+      <h3>Negadas <span class="num" id="cntDenied">0</span></h3>
+      <div class="reasons" id="reasonFilters" role="group" aria-label="Motivo da negativa"></div>
+      <div class="tiplist" id="listDenied"></div>
+    </section>
+
+    <section aria-labelledby="errTitle">
+      <div class="bar"><h2 id="errTitle">Erros</h2>
+        <div class="seg" id="errMode" role="group" aria-label="Visualização dos erros">
+          <button data-em="grouped" aria-pressed="true">Agrupados</button>
+          <button data-em="flat" aria-pressed="false">Linha a linha</button>
+        </div></div>
+      <p class="muted" id="errSummary"></p>
       <div id="errList"></div>
-    </div>
-  </div>
+    </section>
+  </aside>
 </div>
 
-<!-- ═══ Tab: Status dos Bots ═══ -->
-<div class="tab-pane" id="pane-status">
-  <div class="grid" id="grid"><div class="empty">carregando status...</div></div>
-</div>
+<details class="drawer" id="liveDrawer">
+  <summary><h2>Cobertura ao vivo</h2><span id="liveSummary">Partidas vistas no log nos últimos 20 min.</span></summary>
+  <div id="liveBody"><p class="empty">Abra para carregar.</p></div>
+</details>
 
-<!-- ═══ Tab: Agentes ═══ -->
-<div class="tab-pane" id="pane-agents">
-  <div class="agents-section" style="padding:18px;display:grid;grid-template-columns:1fr;gap:14px;">
+<details class="drawer" id="agentsDrawer">
+  <summary><h2>Agentes de diagnóstico</h2><span>ROI, calibração, fontes, banca. Rodam ao abrir esta seção e a cada 30 s enquanto aberta.</span><span id="tabAgentsCount" hidden></span></summary>
+  <div class="agents">
     <!-- Post-Fix Monitor -->
     <div class="agent-card" id="agent-post-fix-monitor">
       <div class="agent-head">
@@ -560,22 +449,11 @@
       <div class="agent-body" id="feedMedicBody"><div class="empty" style="padding:20px;">clique em ↻ pra rodar</div></div>
     </div>
   </div>
-</div>
+</details>
 
 <script>
 (function(){
-  const $grid = document.getElementById('grid');
-  const $global = document.getElementById('global');
-  const $ts = document.getElementById('ts');
-  const $subp = document.getElementById('subp');
-  const $buf = document.getElementById('buf');
-  const $refresh = document.getElementById('refresh');
-  const $auto = document.getElementById('auto');
-
-  const STATUS_LABEL = { ok: 'TUDO OK', warn: 'ATENCAO', err: 'PROBLEMA' };
-
-  // ── Admin key: só pedida se o server exigir (401/403). Server em modo aberto
-  // (sem ADMIN_KEY, localhost) não pede nada. Guardada em sessionStorage. ──
+  // ── Admin key: só pedida se o server exigir (401/403). Guardada em sessionStorage. ──
   let _keyPrompted = false;
   function _fetchWithKey(path, opts, key) {
     const headers = Object.assign({}, opts.headers || {}, key ? { 'x-admin-key': key } : {});
@@ -593,516 +471,320 @@
     }
     if (r.status === 401 || r.status === 403) {
       sessionStorage.removeItem('ADMIN_KEY');
-      throw new Error('Admin key inválida/ausente (recarregue a página)');
+      throw new Error('Admin key inválida ou ausente. Recarregue a página.');
     }
     return r;
   }
+  const getJson = (path) => apiFetch(path).then(r => r.json());
 
-  // 2026-05-07 (audit P2): EventSource cleanup helper antes de adicionar SSE.
-  // Pattern: trackedEventSource(url) retorna EventSource registrado em
-  // _ssEventSources Set. Auto-close em pagehide (page unmount), visibilitychange
-  // (tab background — opcional via opts.closeOnHide), e fail-fast em error.
-  // Uso futuro:
-  //   const es = trackedEventSource('/logs/stream');
-  //   es.addEventListener('message', handler);
-  // Cleanup automático no unload — sem leak de connections HTTP zombie.
-  const _ssEventSources = new Set();
-  function trackedEventSource(url, opts = {}) {
-    const closeOnHide = opts.closeOnHide ?? false;
-    let es;
-    try { es = new EventSource(url); }
-    catch (e) {
-      console.warn('[ssEventSource]', url, 'failed:', e?.message || e);
-      return null;
-    }
-    _ssEventSources.add(es);
-    es.addEventListener('error', (ev) => {
-      // Failed connection — readyState=2 means closed; remove from set
-      if (es.readyState === 2) _ssEventSources.delete(es);
-    });
-    if (closeOnHide) {
-      const onHide = () => {
-        if (document.hidden) { try { es.close(); } catch (_) {} _ssEventSources.delete(es); }
-      };
-      document.addEventListener('visibilitychange', onHide);
-    }
-    return es;
-  }
-  // Auto-cleanup on unload — best effort (browser pode não rodar)
-  window.addEventListener('pagehide', () => {
-    for (const es of _ssEventSources) { try { es.close(); } catch (_) {} }
-    _ssEventSources.clear();
-  });
+  const $ = (id) => document.getElementById(id);
+  const PULSE_HOURS = 3, PULSE_BUCKETS = 36, HISTORY_CAP = 6000, LOG_ROWS = 300;
+  const SPORT_ORDER = ['lol','cs','dota','valorant','football','basket','tennis','tabletennis','mma','snooker','darts','system'];
+  const SPORT_NAME = { lol:'LoL', cs:'CS2', dota:'Dota 2', valorant:'Valorant', football:'Futebol', basket:'Basquete',
+    tennis:'Tênis', tabletennis:'Tênis de mesa', mma:'MMA', snooker:'Snooker', darts:'Darts', system:'Sistema' };
+  const SPORT_SHORT = { lol:'LoL', cs:'CS2', dota:'Dota', valorant:'Val', football:'Fut', basket:'Basq',
+    tennis:'Tênis', tabletennis:'TT', mma:'MMA', snooker:'Snk', darts:'Darts', system:'Sist' };
+  const REASON_LABELS = { 'sem-edge':'Sem edge', 'mt-dedup':'Já registrada', 'mt-filter':'Filtro MT', 'mt-leak-guard':'Leak guard',
+    'mt-ev-cap':'Teto de EV', 'gate':'Gate ML', 'sem-dados':'Sem dados', 'ev-sanity':'EV implausível', 'risk':'Risco',
+    'baixa-gate':'Confiança baixa', 'fallback':'Fallback', 'invalid':'Inválida' };
+  const isErrorLine = (e) => e.level === 'error' || /\[stderr\]|ECONN|ETIMEDOUT|ENOTFOUND|exception|panic|fatal/i.test(e.text);
 
-  // ── Tab switching ──
-  let activeTab = 'tips';
-  document.querySelectorAll('.tab-btn').forEach(btn => btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
-    btn.classList.add('active');
-    activeTab = btn.dataset.tab;
-    document.getElementById('pane-' + activeTab).classList.add('active');
-    if (activeTab === 'live') refreshLiveMatches();
-    if (activeTab === 'errors') refreshErrors();
-    if (activeTab === 'agents') refreshAgents();
-  }));
+  // ── Estado ──
+  let history = [], lastT = 0, freshSince = 0;
+  let status = null, tipsData = null, statusFailedAt = null;
+  let sport = null, level = 'all', query = '', liveOnly = false, reasonFilter = 'all', errMode = 'grouped';
+  let paused = false;
 
-  function statusKey(s) { return s === 'error' ? 'err' : s; }
-
+  function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   function fmtTime(ms) {
-    const d = new Date(ms);
-    const p = n => String(n).padStart(2,'0');
+    const d = new Date(ms), p = n => String(n).padStart(2, '0');
     return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
   }
+  function fmtAgo(ms) {
+    if (ms == null) return '—';
+    const s = Math.max(0, Math.round(ms / 1000));
+    if (s < 60) return `há ${s} s`;
+    const m = Math.floor(s / 60);
+    return m < 60 ? `há ${m} min` : `há ${Math.floor(m / 60)} h ${m % 60} min`;
+  }
+  const sportName = (b) => SPORT_NAME[b] || b;
+  const inSport = (b) => !sport || (b || 'system') === sport;
 
-  function metricsLine(m) {
-    if (!m) return '';
-    const pairs = [];
-    for (const [k, v] of Object.entries(m)) {
-      if (v === 0 || v == null) continue;
-      pairs.push(`<b>${k}</b>=${v}`);
+  // ── Dados ──
+  async function loadHistory() {
+    const fresh = await getJson(lastT ? `/logs/history?since=${lastT}` : '/logs/history');
+    if (!Array.isArray(fresh) || !fresh.length) return;
+    freshSince = history.length ? fresh[0].t : 0;
+    history = history.concat(fresh);
+    if (history.length > HISTORY_CAP) history = history.slice(-HISTORY_CAP);
+    lastT = history[history.length - 1].t;
+  }
+  async function loadStatus() {
+    try { status = await getJson('/logs/status'); statusFailedAt = null; }
+    catch (_) { statusFailedAt = Date.now(); }
+  }
+  async function loadTips() { tipsData = await getJson('/logs/tips?limit=120').catch(() => tipsData); }
+
+  // ── Topo: uma frase sobre o estado ──
+  function renderState() {
+    const $s = $('state');
+    if (statusFailedAt) {
+      $s.dataset.s = 'down';
+      $('stateText').textContent = 'Sem resposta do servidor';
+      $('stateSub').textContent = `A consulta das ${fmtTime(statusFailedAt)} falhou. Confira se o server local está ligado na porta 3000.`;
+      return;
     }
-    return pairs.join(' &middot; ');
+    if (!status) return;
+    const bad = status.sports.filter(s => s.status === 'error');
+    const warn = status.sports.filter(s => s.status === 'warn');
+    const lastSignal = Math.max(...status.sports.map(s => s.lastActivity || 0), lastT);
+    const tail = `${status.sports.length} esportes monitorados, último sinal ${fmtAgo(Date.now() - lastSignal)}.`
+      + (paused ? ' Atualização pausada.' : '');
+    $s.dataset.s = bad.length ? 'error' : warn.length ? 'warn' : 'ok';
+    if (bad.length) {
+      $('stateText').textContent = `Problema em ${bad.map(s => sportName(s.bot)).join(', ')}`;
+      $('stateSub').textContent = `${bad[0].issues[0] || bad[0].summary}. ${tail}`;
+    } else if (warn.length) {
+      $('stateText').textContent = `Atenção em ${warn.map(s => sportName(s.bot)).join(', ')}`;
+      $('stateSub').textContent = `${warn[0].issues[0] || warn[0].summary}. ${tail}`;
+    } else {
+      $('stateText').textContent = 'Tudo rodando';
+      $('stateSub').textContent = tail;
+    }
   }
 
-  function renderCard(s) {
-    const k = statusKey(s.status);
-    const issues = s.issues.length
-      ? `<ul class="issues">${s.issues.map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul>`
-      : '';
-    const metrics = metricsLine(s.metrics);
-    const liveCls = s.hasLive ? ' has-live' : '';
-    return `
-      <div class="card ${k}${liveCls}">
-        <div class="title">
-          <span class="emoji">${s.emoji}</span>
-          <span>${s.label}</span>
-          <span class="badge ${k}">${STATUS_LABEL[k]}</span>
-        </div>
-        <div class="summary">${escapeHtml(s.summary)}</div>
-        ${issues}
-        ${metrics ? `<details class="more"><summary>metricas (janela ${s.windowMin}min)</summary><pre>${metrics.replace(/<\/?b>/g,'')}</pre></details>` : ''}
-        <details class="more"><summary>ultimas linhas no buffer</summary><pre data-bot="${s.bot}">carregando...</pre></details>
-        <div class="meta">
-          <span>ultima atividade: ${escapeHtml(s.lastActivityAgo)}</span>
-          <span>janela: ${s.windowMin}min</span>
-        </div>
-      </div>`;
+  // ── Pulso ──
+  function renderPulse() {
+    const now = Date.now(), span = PULSE_HOURS * 3600e3, step = span / PULSE_BUCKETS, start = now - span;
+    const rows = {};
+    for (const b of SPORT_ORDER) rows[b] = { n: new Array(PULSE_BUCKETS).fill(0), e: new Array(PULSE_BUCKETS).fill(0), errs: 0 };
+    for (const e of history) {
+      if (e.t < start) continue;
+      const r = rows[e.bot || 'system'] || rows.system;
+      const i = Math.min(PULSE_BUCKETS - 1, Math.floor((e.t - start) / step));
+      r.n[i]++;
+      if (isErrorLine(e)) { r.e[i]++; r.errs++; }
+    }
+    const byBot = Object.fromEntries((status?.sports || []).map(s => [s.bot, s]));
+    const counts = tipsData?.countsByBot || {};
+    const html = SPORT_ORDER.map(b => {
+      const r = rows[b], st = byBot[b], c = counts[b] || { sent: 0, denied: 0 };
+      if (!st && b !== 'system' && !r.n.some(Boolean)) return '';
+      const max = Math.max(1, ...r.n);
+      const bars = r.n.map((v, i) => {
+        const cls = r.e[i] ? 'e' : v ? 'hot' : '';
+        return `<i class="${cls}" style="height:${v ? Math.max(12, Math.sqrt(v / max) * 100) : 8}%"></i>`;
+      }).join('');
+      const last = st?.lastActivity ?? [...history].reverse().find(e => (e.bot || 'system') === b)?.t;
+      const issue = st && st.status !== 'ok' && st.issues.length
+        ? `<p class="pissue ${st.status === 'error' ? 'e' : ''}">${escapeHtml(st.issues.join(' · '))}</p>` : '';
+      const n = (v, cls) => `<span class="n ${cls}${v ? '' : ' zero'}">${v}</span>`;
+      return `<button class="prow pgrid" data-bot="${b}" data-s="${st?.status || ''}" aria-pressed="${sport === b}"
+          title="${escapeHtml(st?.summary || 'linhas do sistema (boot, crons, rede)')}">
+          <span class="pname">${sportName(b)}</span><span class="strip">${bars}</span>
+          ${n(c.sent, 'sent')}${n(c.denied, 'den')}${n(r.errs, 'err')}<span class="ago">${fmtAgo(last ? now - last : null)}</span>
+        </button>${issue}`;
+    }).join('');
+    $('pulseRows').innerHTML = html || '<p class="empty">Nenhuma atividade nas últimas 3 horas. O bot está ligado? Veja o topo da página.</p>';
+    $('clearSport').hidden = !sport;
   }
-
-  // 2026-05-07 (audit P2): in-flight dedup. Antes 10+ cards chamando getHistory()
-  // simultaneamente todos viam cache stale → 10 fetches paralelos pra /logs/history,
-  // último a resolver vencia (race). _historyInFlight retorna a MESMA promise pros
-  // callers concorrentes — 1 fetch real, todos esperam.
-  let historyCache = null;
-  let historyAt = 0;
-  let _historyInFlight = null;
-  async function getHistory() {
-    if (historyCache && Date.now() - historyAt <= 4000) return historyCache;
-    if (_historyInFlight) return _historyInFlight; // outra call já fetching — reuse
-    _historyInFlight = (async () => {
-      try {
-        const r = await apiFetch('/logs/history');
-        const j = r ? await r.json().catch(() => []) : [];
-        historyCache = Array.isArray(j) ? j : [];
-        historyAt = Date.now();
-        return historyCache;
-      } catch (_) {
-        return historyCache || [];
-      } finally {
-        _historyInFlight = null;
-      }
-    })();
-    return _historyInFlight;
+  $('pulseRows').addEventListener('click', (ev) => {
+    const row = ev.target.closest('.prow');
+    if (!row) return;
+    setSport(sport === row.dataset.bot ? null : row.dataset.bot);
+  });
+  function setSport(b) {
+    sport = b; reasonFilter = 'all';
+    renderPulse(); renderLog(); renderTips(); renderErrors(); renderLive();
   }
+  $('clearSport').addEventListener('click', () => setSport(null));
 
-  async function fillBotLogs(pre) {
-    const bot = pre.dataset.bot;
-    const hist = await getHistory();
-    const lines = hist.filter(e => e.bot === bot).slice(-15);
-    pre.textContent = lines.length
-      ? lines.map(e => `${fmtTime(e.t)} [${e.level}] ${e.text}`).join('\n')
-      : '(nenhuma linha do bot no buffer)';
+  // ── Log ──
+  function renderLog() {
+    const q = query.toLowerCase();
+    const out = [];
+    for (let i = history.length - 1; i >= 0 && out.length < LOG_ROWS; i--) {
+      const e = history[i];
+      if (!inSport(e.bot)) continue;
+      const err = isErrorLine(e);
+      if (level === 'error' && !err) continue;
+      if (level === 'warn' && !err && e.level !== 'warn') continue;
+      if (q && !e.text.toLowerCase().includes(q)) continue;
+      out.push({ e, err });
+    }
+    const note = $('sportNote');
+    note.hidden = !sport;
+    if (sport) note.innerHTML = `Mostrando só ${escapeHtml(sportName(sport))}. <button id="noteClear">Ver todos</button>`;
+    if (!out.length) {
+      const why = q ? `Nenhuma linha contém <b>${escapeHtml(query)}</b>. Apague o filtro de texto para ver tudo.`
+        : level !== 'all' ? 'Nenhum aviso ou erro com esses filtros. Bom sinal.'
+        : history.length ? 'Nenhuma linha deste esporte no log carregado.'
+        : 'O log ainda está vazio. Ele é preenchido pelo arquivo do dia quando o server sobe e cresce a cada ciclo do bot.';
+      $('logList').innerHTML = `<li class="empty">${why}</li>`;
+      $('logFoot').textContent = '';
+      return;
+    }
+    const hl = (s) => {
+      let h = escapeHtml(s).replace(/^(\[[^\]]+\])/, '<span class="tag">$1</span>');
+      if (q) h = h.replace(new RegExp(escapeHtml(query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark>${m}</mark>`);
+      return h;
+    };
+    $('logList').innerHTML = out.map(({ e, err }) => {
+      const text = e.text.replace(/^\[\d{2}:\d{2}:\d{2}\]\s*\[[A-Z]+\]\s*/, '');
+      const cls = (err ? 'error' : e.level === 'warn' ? 'warn' : '') + (freshSince && e.t >= freshSince ? ' fresh' : '');
+      return `<li class="${cls}"><time>${fmtTime(e.t)}</time><span class="lb">${SPORT_SHORT[e.bot] || e.bot}</span><span class="lt">${hl(text)}</span></li>`;
+    }).join('');
+    freshSince = 0;
+    const first = history.length ? fmtTime(history[0].t) : '';
+    $('logFoot').textContent = `${out.length === LOG_ROWS ? `As ${LOG_ROWS} linhas mais recentes` : `${out.length} linhas`} de ${history.length} carregadas (desde ${first}). Mais nova no topo.`;
   }
-
-  document.addEventListener('toggle', ev => {
-    const det = ev.target;
-    if (!(det instanceof HTMLDetailsElement) || !det.open) return;
-    const pre = det.querySelector('pre[data-bot]');
-    if (pre && pre.textContent.startsWith('carregando')) fillBotLogs(pre);
-  }, true);
+  document.addEventListener('click', (ev) => { if (ev.target.id === 'noteClear') setSport(null); });
+  let _qTimer = null;
+  $('logSearch').addEventListener('input', (ev) => {
+    clearTimeout(_qTimer);
+    _qTimer = setTimeout(() => { query = ev.target.value.trim(); renderLog(); }, 150);
+  });
+  function bindSeg(id, attr, onPick) {
+    $(id).addEventListener('click', (ev) => {
+      const b = ev.target.closest('button');
+      if (!b) return;
+      $(id).querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      onPick(b.dataset[attr]);
+    });
+  }
+  bindSeg('levelSeg', 'lv', (v) => { level = v; renderLog(); });
+  bindSeg('errMode', 'em', (v) => { errMode = v; renderErrors(); });
 
   // ── Tips ──
-  let tipFilter = 'all';
-  let liveOnly = false;
-  document.querySelectorAll('#tipFilters .pill').forEach(p => p.addEventListener('click', () => {
-    if (p.dataset.live) {
-      liveOnly = !liveOnly;
-      p.classList.toggle('active', liveOnly);
-    } else {
-      document.querySelectorAll('#tipFilters .pill[data-bot]').forEach(x => x.classList.remove('active'));
-      p.classList.add('active');
-      tipFilter = p.dataset.bot;
-    }
-    reasonFilter = 'all'; // reset razão ao trocar bot/live — evita lista vazia
-    refreshTips();
-  }));
-
-  let lastTipsData = null;
-  let reasonFilter = 'all';
-
-  // Sport icon per bot — escolha curta + visualmente distinguível
-  const BOT_EMOJI = { lol:'🟦', dota:'🟥', cs:'🔫', cs2:'🔫', valorant:'🎯', tennis:'🎾', tabletennis:'🏓', mma:'🥊', football:'⚽', basket:'🏀', snooker:'🎱', darts:'🎯', system:'⚙️' };
-
-  // Labels curtos por código de razão (usados nos filtros)
-  const REASON_LABELS = {
-    'sem-edge':       'Sem edge',
-    'mt-dedup':       'Dedup',
-    'mt-filter':      'MT filter',
-    'mt-leak-guard':  'Leak guard',
-    'mt-ev-cap':      'EV cap',
-    'gate':           'Gate ML',
-    'sem-dados':      'Sem dados',
-    'ev-sanity':      'EV sanity',
-    'risk':           'Risk',
-    'baixa-gate':     'Baixa',
-    'fallback':       'Fallback',
-    'invalid':        'Inválida',
-  };
-
-  // Extrai odd / EV / stake / confidence do texto de tip — best-effort regex.
   function parseTipFields(text) {
     const out = { odd: null, ev: null, stake: null, conf: null };
-    const oddM = text.match(/@\s*([0-9]+(?:\.[0-9]+)?)/);
-    if (oddM) out.odd = oddM[1];
-    const evM = text.match(/EV\s*([+\-]?[0-9]+(?:\.[0-9]+)?)\s*%/i);
-    if (evM) out.ev = parseFloat(evM[1]);
-    const stkM = text.match(/stake\s*([0-9]+(?:\.[0-9]+)?)\s*u/i);
-    if (stkM) out.stake = stkM[1];
-    const cfM = text.match(/\b(ALTA|M[ÉE]DIA|BAIXA)\b/);
-    if (cfM) out.conf = cfM[1].replace('É','E').toUpperCase();
+    const oddM = text.match(/@\s*([0-9]+(?:\.[0-9]+)?)/); if (oddM) out.odd = oddM[1];
+    const evM = text.match(/EV\s*=?\s*([+\-]?[0-9]+(?:\.[0-9]+)?)\s*%/i); if (evM) out.ev = parseFloat(evM[1]);
+    const stkM = text.match(/stake\s*([0-9]+(?:\.[0-9]+)?)\s*u/i); if (stkM) out.stake = stkM[1];
+    const cfM = text.match(/\b(ALTA|M[ÉE]DIA|BAIXA)\b/); if (cfM) out.conf = cfM[1].replace('É', 'E');
     return out;
   }
-
   function tipRowHTML(i, denied) {
-    const parsed = parseTipFields(i.text || '');
-    const liveTag = i.isLive ? `<span class="live-badge">LIVE</span>` : '';
-    const emoji = BOT_EMOJI[i.bot] || '·';
-
-    // Stats coluna direita: odd + EV + stake + kind
-    const stats = [];
-    if (!denied && i.kind && i.kind !== 'ML') {
-      const klass = 'kind-' + i.kind.toLowerCase();
-      stats.push(`<span class="s ${klass}">${i.kind}</span>`);
-    }
-    if (parsed.odd) stats.push(`<span class="s odd">@${parsed.odd}</span>`);
-    if (parsed.ev != null) {
-      const cls = parsed.ev >= 0 ? 'ev-pos' : 'ev-neg';
-      const sign = parsed.ev >= 0 ? '+' : '';
-      stats.push(`<span class="s ${cls}">EV ${sign}${parsed.ev.toFixed(1)}%</span>`);
-    }
-    if (parsed.stake) stats.push(`<span class="s stake">${parsed.stake}u</span>`);
-
-    // Label: limpa EV/stake/conf do texto pra reduzir ruído visual
-    let label = String(i.text || '');
-    label = label
-      .replace(/\b(ALTA|M[ÉE]DIA|BAIXA)\b\s*/i, '')
-      .replace(/EV\s*[+\-]?[0-9]+(?:\.[0-9]+)?\s*%\s*/i, '')
-      .replace(/stake\s*[0-9]+(?:\.[0-9]+)?\s*u\s*/i, '')
-      .trim();
-    const confTag = parsed.conf ? `<span class="conf ${parsed.conf}">${parsed.conf}</span>` : '';
-
-    const reasonTag = denied && i.reason
-      ? `<span class="reason">${REASON_LABELS[i.reason] || i.reason}</span>`
-      : '';
-
-    const cls = (denied ? `tip-row r-${i.reason || ''}` : 'tip-row') + (i.isLive ? ' live' : '');
-    return `<div class="${cls}">`
-      + `<span class="tt">${fmtTime(i.t)}</span>`
-      + `<span class="bb"><span class="se">${emoji}</span>${i.bot}</span>`
-      + `<span class="label">${reasonTag}${confTag}${escapeHtml(label)}${liveTag}</span>`
-      + `<span class="stats">${stats.join('')}</span>`
-      + `</div>`;
+    const f = parseTipFields(i.text || '');
+    const meta = [`<span class="sp">${escapeHtml(sportName(i.bot))}</span>`];
+    if (i.isLive) meta.push('<span class="live">ao vivo</span>');
+    if (denied && i.reason) meta.push(`<span class="reason">${escapeHtml(REASON_LABELS[i.reason] || i.reason)}</span>`);
+    if (!denied && i.kind && i.kind !== 'ML') meta.push(`<span>${escapeHtml(i.kind)}</span>`);
+    if (f.odd) meta.push(`<span>@${f.odd}</span>`);
+    if (f.ev != null) meta.push(`<span class="${f.ev >= 0 ? 'ev-pos' : 'ev-neg'}">EV ${f.ev >= 0 ? '+' : ''}${f.ev.toFixed(1)}%</span>`);
+    if (f.stake) meta.push(`<span>${f.stake}u</span>`);
+    if (f.conf) meta.push(`<span>${f.conf}</span>`);
+    return `<div class="tip-row"><span class="tt">${fmtTime(i.t)}</span><span class="label">${escapeHtml(i.text || '')}</span><span class="meta">${meta.join('')}</span></div>`;
   }
+  function renderTips() {
+    if (!tipsData) return;
+    const c = tipsData.countsTotal || {};
+    const scoped = sport ? (tipsData.countsByBot || {})[sport] || { sent: 0, denied: 0 } : { sent: c.sent || 0, denied: c.denied || 0 };
+    $('sumSent').textContent = scoped.sent;
+    $('sumDenied').textContent = scoped.denied;
+    const tot = scoped.sent + scoped.denied;
+    $('sumRate').textContent = tot ? `${Math.round(scoped.sent / tot * 100)}%` : '—';
 
-  function renderTipsList(items, container, denied) {
-    let filt = tipFilter === 'all' ? items : items.filter(i => i.bot === tipFilter);
-    if (liveOnly) filt = filt.filter(i => i.isLive);
-    if (denied && reasonFilter !== 'all') filt = filt.filter(i => i.reason === reasonFilter);
-    if (!filt.length) {
-      let msg;
-      if (liveOnly) msg = 'sem live no momento';
-      else if (denied && reasonFilter !== 'all') msg = `nenhuma "${REASON_LABELS[reasonFilter] || reasonFilter}"`;
-      else if (tipFilter === 'all') msg = denied ? 'nenhuma tip negada no buffer' : 'nenhuma tip enviada no buffer';
-      else msg = `nenhuma deste bot`;
-      container.innerHTML = `<div class="tips-empty">${msg}</div>`;
-      return;
-    }
-    container.innerHTML = filt.map(i => tipRowHTML(i, denied)).join('');
-  }
+    const pick = (list) => (list || []).filter(i => inSport(i.bot) && (!liveOnly || i.isLive));
+    const sent = pick(tipsData.sent);
+    let denied = pick(tipsData.denied);
+    $('cntSent').textContent = sent.length;
+    $('cntDenied').textContent = denied.length;
 
-  function renderReasonFilters(denied) {
-    const $rf = document.getElementById('reasonFilters');
-    if (!$rf) return;
-    // Sempre limita ao set filtrado por bot+live (mesma lente da lista)
-    let src = denied;
-    if (tipFilter !== 'all') src = src.filter(i => i.bot === tipFilter);
-    if (liveOnly) src = src.filter(i => i.isLive);
     const counts = {};
-    for (const x of src) counts[x.reason] = (counts[x.reason] || 0) + 1;
-    const reasons = Object.keys(counts).sort((a,b) => counts[b] - counts[a]);
-    const pills = [`<span class="rpill ${reasonFilter==='all'?'active':''}" data-r="all">todas <span class="rc">${src.length}</span></span>`];
-    for (const r of reasons) {
-      const lbl = REASON_LABELS[r] || r;
-      pills.push(`<span class="rpill r-${r} ${reasonFilter===r?'active':''}" data-r="${r}">${lbl} <span class="rc">${counts[r]}</span></span>`);
-    }
-    $rf.innerHTML = pills.join('');
-    $rf.querySelectorAll('.rpill').forEach(p => p.addEventListener('click', () => {
-      reasonFilter = p.dataset.r;
-      renderReasonFilters(denied);
-      renderTipsList(lastTipsData.denied, document.getElementById('listDenied'), true);
-    }));
+    for (const x of denied) counts[x.reason] = (counts[x.reason] || 0) + 1;
+    if (reasonFilter !== 'all' && !counts[reasonFilter]) reasonFilter = 'all';
+    const reasons = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+    $('reasonFilters').innerHTML = reasons.length > 1
+      ? [`<button data-r="all" aria-pressed="${reasonFilter === 'all'}">Todos<span class="rc">${denied.length}</span></button>`]
+        .concat(reasons.map(r => `<button data-r="${r}" aria-pressed="${reasonFilter === r}">${escapeHtml(REASON_LABELS[r] || r)}<span class="rc">${counts[r]}</span></button>`)).join('')
+      : '';
+    if (reasonFilter !== 'all') denied = denied.filter(i => i.reason === reasonFilter);
+
+    const scope = sport ? ` de ${sportName(sport)}` : '';
+    $('listSent').innerHTML = sent.length ? sent.map(i => tipRowHTML(i, false)).join('')
+      : `<p class="empty">Nenhuma tip${scope} enviada no período do log${liveOnly ? ' ao vivo' : ''}.</p>`;
+    $('listDenied').innerHTML = denied.length ? denied.map(i => tipRowHTML(i, true)).join('')
+      : `<p class="empty">Nenhuma tip${scope} negada no período do log${liveOnly ? ' ao vivo' : ''}.</p>`;
   }
+  $('reasonFilters').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button');
+    if (b) { reasonFilter = b.dataset.r; renderTips(); }
+  });
+  $('liveOnly').addEventListener('change', (ev) => { liveOnly = ev.target.checked; reasonFilter = 'all'; renderTips(); });
 
-  function renderTipsSummary(data) {
-    const c = data.countsTotal || {};
-    const sent = c.sent || 0, denied = c.denied || 0;
-    document.getElementById('sumSent').textContent = c.sentLive ? `${sent} (${c.sentLive}L)` : sent;
-    document.getElementById('sumDenied').textContent = c.deniedLive ? `${denied} (${c.deniedLive}L)` : denied;
-    document.getElementById('sumLive').textContent = (c.sentLive || 0) + (c.deniedLive || 0);
-    const tot = sent + denied;
-    document.getElementById('sumRate').textContent = tot ? `${Math.round((sent/tot)*100)}%` : '—';
-
-    // Top reason
-    const cnt = {};
-    for (const d of (data.denied || [])) cnt[d.reason] = (cnt[d.reason] || 0) + 1;
-    const top = Object.entries(cnt).sort((a,b) => b[1]-a[1])[0];
-    document.getElementById('sumTopReason').textContent = top ? `${REASON_LABELS[top[0]] || top[0]} ·${top[1]}` : '—';
-
-    // Sparkline: distribution por bot (sent)
-    const byBot = {};
-    for (const s of (data.sent || [])) byBot[s.bot] = (byBot[s.bot] || 0) + 1;
-    const maxV = Math.max(1, ...Object.values(byBot));
-    const order = ['lol','dota','cs','valorant','tennis','football','basket','mma','tabletennis','snooker','darts'];
-    const bars = order
-      .filter(b => byBot[b])
-      .map(b => `<span title="${b}: ${byBot[b]}" style="height:${Math.max(2, (byBot[b]/maxV)*18)}px"></span>`)
-      .join('');
-    document.getElementById('sumSpark').innerHTML = bars || '<span style="height:2px;opacity:.3"></span>';
-  }
-
-  async function refreshTips() {
-    if (!lastTipsData) {
-      lastTipsData = await apiFetch('/logs/tips?limit=80').then(r => r.json()).catch(() => null);
-    }
-    if (!lastTipsData) return;
-    const c = lastTipsData.countsTotal;
-    document.getElementById('cntSent').textContent = c.sentLive ? `${c.sent} (${c.sentLive} live)` : c.sent;
-    document.getElementById('cntDenied').textContent = c.deniedLive ? `${c.denied} (${c.deniedLive} live)` : c.denied;
-    document.getElementById('tabTipCount').textContent = c.sent;
-    renderTipsSummary(lastTipsData);
-    renderReasonFilters(lastTipsData.denied || []);
-    renderTipsList(lastTipsData.sent, document.getElementById('listSent'), false);
-    renderTipsList(lastTipsData.denied, document.getElementById('listDenied'), true);
-  }
-
-  // ── Live Matches ──
-  const SPORT_EMOJI = { lol: '🟦', dota: '🟥', cs: '🔫', valorant: '🎯', tennis: '🎾', tabletennis: '🏓', mma: '🥊', football: '⚽', snooker: '🎱', darts: '🎯' };
-  const SPORT_LABEL_MAP = { lol: 'LoL', dota: 'Dota 2', cs: 'CS2', valorant: 'Valorant', tennis: 'Tennis', tabletennis: 'TT', mma: 'MMA', football: 'Futebol', snooker: 'Snooker', darts: 'Darts' };
-  const ACTIVITY_LABEL = { tip_sent: 'TIP ENVIADA', deep_analysis: 'ANALISANDO IA', live_stats: 'LIVE STATS', analyzing: 'MONITORANDO', no_edge: 'SEM EDGE', stale_odds: 'ODDS STALE', blocked: 'BLOQUEADA' };
-  const STATUS_LABEL_LIVE = { live: 'AO VIVO', draft: 'DRAFT', upcoming: 'PROXIMA', finished: 'ENCERRADA' };
-
-  let liveFilter = 'all';
-  document.querySelectorAll('#liveFilters .lpill').forEach(p => p.addEventListener('click', () => {
-    document.querySelectorAll('#liveFilters .lpill').forEach(x => x.classList.remove('active'));
-    p.classList.add('active');
-    liveFilter = p.dataset.lf;
-    renderLiveMatches(lastLiveData);
-  }));
-
-  let lastLiveData = null;
-
-  function renderLiveMatches(data) {
-    lastLiveData = data;
-    const $body = document.getElementById('liveBody');
-    if (!data || !data.matches) {
-      $body.innerHTML = '<div class="live-empty">sem dados</div>';
-      return;
-    }
-    document.getElementById('liveMatchCount').textContent = data.liveCount;
-    document.getElementById('liveTrackedCount').textContent = data.totalTracked;
-    document.getElementById('liveWindow').textContent = data.windowMin;
-    document.getElementById('tabLiveCount').textContent = data.liveCount;
-
-    let items = data.matches;
-    if (liveFilter !== 'all') items = items.filter(m => m.sport === liveFilter);
-
-    if (!items.length) {
-      $body.innerHTML = `<div class="live-empty">${liveFilter === 'all' ? 'nenhuma partida detectada nos ultimos ' + data.windowMin + ' min' : 'nenhuma partida de ' + (SPORT_LABEL_MAP[liveFilter] || liveFilter)}</div>`;
-      return;
-    }
-
-    let html = '<table class="live-table"><thead><tr><th>Esporte</th><th>Status</th><th>Partida</th><th>Atividade</th><th>Hora</th></tr></thead><tbody>';
-    for (const m of items) {
-      const rowCls = m.status === 'live' ? 'row-live' : (m.status === 'draft' ? 'row-draft' : '');
-      const sportTag = `<span class="sport-tag ${m.sport}">${SPORT_EMOJI[m.sport] || ''} ${SPORT_LABEL_MAP[m.sport] || m.sport}</span>`;
-      const statusDot = `<span class="status-dot ${m.status}"></span>${STATUS_LABEL_LIVE[m.status] || m.status}`;
-      const actTag = `<span class="activity-tag ${m.activity}">${ACTIVITY_LABEL[m.activity] || m.activity}</span>`;
-      const tipBadge = m.tipSent ? ' <span style="color:var(--ok);font-size:10px;font-weight:700;">TIP</span>' : '';
-      const lsBadge = m.liveStats ? ' <span style="color:#ff9a9a;font-size:10px;">STATS</span>' : '';
-      const matchText = `<b>${escapeHtml(m.team1)}</b> vs <b>${escapeHtml(m.team2)}</b>${tipBadge}${lsBadge}`;
-      html += `<tr class="${rowCls}"><td>${sportTag}</td><td style="font-size:12px;">${statusDot}</td><td>${matchText}</td><td>${actTag}</td><td style="color:var(--muted);font-size:12px;">${fmtTime(m.lastSeen)}</td></tr>`;
-    }
-    html += '</tbody></table>';
-    $body.innerHTML = html;
-  }
-
-  async function refreshLiveMatches() {
-    try {
-      const data = await apiFetch('/logs/live-matches').then(r => r.json());
-      renderLiveMatches(data);
-    } catch (_) {}
-  }
-
-  // ── Errors ──
-  let errBotFilter = 'all';
-  let errMode = 'grouped'; // 'grouped' | 'flat'
-
-  document.querySelectorAll('#errFilters .epill').forEach(p => p.addEventListener('click', () => {
-    document.querySelectorAll('#errFilters .epill').forEach(x => x.classList.remove('active'));
-    p.classList.add('active');
-    errBotFilter = p.dataset.ef;
-    refreshErrors();
-  }));
-  document.querySelectorAll('#errMode button').forEach(b => b.addEventListener('click', () => {
-    document.querySelectorAll('#errMode button').forEach(x => x.classList.remove('active'));
-    b.classList.add('active');
-    errMode = b.dataset.em;
-    refreshErrors();
-  }));
-
-  // Normaliza linha de erro pra detectar duplicatas: substitui números, ids hex,
-  // timestamps e URLs por placeholders. Mantém o estilo da mensagem.
+  // ── Erros (agrupados por assinatura: números, ids e URLs viram marcadores) ──
   function errSignature(text) {
     return String(text || '')
+      .replace(/^\[\d{2}:\d{2}:\d{2}\]\s*\[[A-Z]+\]\s*/, '')
       .replace(/https?:\/\/\S+/g, 'URL')
       .replace(/\b[0-9a-f]{8,}\b/gi, 'HEX')
       .replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[^\s]*/g, 'TS')
       .replace(/\b\d+(?:\.\d+)?\b/g, 'N')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 160);
+      .replace(/\s+/g, ' ').trim().slice(0, 160);
   }
-
-  function shortSig(sig) {
-    return sig.length > 110 ? sig.slice(0, 107) + '...' : sig;
-  }
-
-  async function refreshErrors() {
-    const hist = await getHistory();
-    let errs = hist.filter(e =>
-      e.level === 'error' ||
-      /\[stderr\]|ECONN|ETIMEDOUT|ENOTFOUND|exception|panic|fatal/i.test(e.text)
-    );
-    if (errBotFilter !== 'all') errs = errs.filter(e => (e.bot || 'system') === errBotFilter);
-    errs = errs.slice(-200);
-
-    document.getElementById('tabErrCount').textContent = errs.length;
-    document.getElementById('errCountTotal').textContent = errs.length;
-
-    const cutoff = Date.now() - 5 * 60 * 1000;
-    document.getElementById('errCountRecent').textContent = errs.filter(e => e.t >= cutoff).length;
-
-    const $errList = document.getElementById('errList');
-    const $errEmpty = document.getElementById('errEmpty');
+  function renderErrors() {
+    const errs = history.filter(e => inSport(e.bot) && isErrorLine(e)).slice(-300);
+    const recent = errs.filter(e => e.t >= Date.now() - 5 * 60e3).length;
+    const $list = $('errList');
     if (!errs.length) {
-      $errEmpty.style.display = 'block';
-      $errEmpty.textContent = errBotFilter === 'all' ? 'sem erros no buffer' : `sem erros para ${errBotFilter}`;
-      $errList.innerHTML = '';
-      document.getElementById('errUniqueSig').textContent = 0;
+      $('errSummary').textContent = '';
+      $list.innerHTML = `<p class="empty">Nenhum erro${sport ? ` de ${sportName(sport)}` : ''} no log carregado.</p>`;
       return;
     }
-    $errEmpty.style.display = 'none';
-
-    // Agrupa por assinatura — útil quando mesma stack/erro repete N vezes
-    const sigMap = new Map();
+    const groups = new Map();
     for (const e of errs) {
       const sig = errSignature(e.text);
-      if (!sigMap.has(sig)) sigMap.set(sig, { sig, count: 0, last: e, first: e, samples: [], bots: new Set() });
-      const g = sigMap.get(sig);
-      g.count++;
-      g.samples.push(e);
-      g.bots.add(e.bot || 'system');
-      if (e.t > g.last.t) g.last = e;
-      if (e.t < g.first.t) g.first = e;
+      const g = groups.get(sig) || { sig, count: 0, last: e, samples: [], bots: new Set() };
+      g.count++; g.samples.push(e); g.bots.add(e.bot || 'system');
+      if (e.t >= g.last.t) g.last = e;
+      groups.set(sig, g);
     }
-    document.getElementById('errUniqueSig').textContent = sigMap.size;
-
+    $('errSummary').textContent = `${errs.length} no log, ${recent} nos últimos 5 min, ${groups.size} tipos diferentes.`;
     if (errMode === 'flat') {
-      // Linha-a-linha simples, mas com grid e cor por bot
-      const rows = errs.slice(-100).reverse().map(e => {
-        const bot = e.bot && e.bot !== 'system' ? e.bot : 'system';
-        return `<div class="err-row">`
-          + `<span class="tt">${fmtTime(e.t)}</span>`
-          + `<span class="bb">${bot}</span>`
-          + `<span class="txt">${escapeHtml(e.text)}</span>`
-          + `</div>`;
-      }).join('');
-      $errList.innerHTML = rows;
+      $list.innerHTML = errs.slice(-120).reverse().map(e =>
+        `<div class="err-row"><span class="tt">${fmtTime(e.t)}</span>${escapeHtml(e.text)}</div>`).join('');
       return;
     }
-
-    // Grouped view (default): card per signature, sorted by last seen
-    const groups = [...sigMap.values()].sort((a, b) => b.last.t - a.last.t);
-    $errList.innerHTML = groups.map((g, idx) => {
-      const botPills = [...g.bots].slice(0, 5).map(b => `<span class="bt">${b}</span>`).join('');
-      const samples = g.samples.slice(-5).reverse().map(e => `<div class="err-row">`
-        + `<span class="tt">${fmtTime(e.t)}</span>`
-        + `<span class="bb">${(e.bot || 'system')}</span>`
-        + `<span class="txt">${escapeHtml(e.text)}</span>`
-        + `</div>`).join('');
-      return `<div class="err-group" data-gi="${idx}">`
-        + `<div class="gh">`
-        + `<span class="count">×${g.count}</span>`
-        + `<span class="sig">${escapeHtml(shortSig(g.sig))}</span>`
-        + `<span class="bots">${botPills}</span>`
-        + `<span class="last">último ${fmtTime(g.last.t)}</span>`
-        + `<span class="toggle">▾</span>`
-        + `</div>`
-        + `<div class="samples">${samples}</div>`
-        + `</div>`;
-    }).join('');
-    $errList.querySelectorAll('.err-group .gh').forEach(gh => gh.addEventListener('click', () => {
-      gh.parentElement.classList.toggle('expanded');
-    }));
+    $list.innerHTML = [...groups.values()].sort((a, b) => b.last.t - a.last.t).map(g => `
+      <div class="err-group"><button aria-expanded="false"><span class="count">${g.count}×</span>
+        <span class="sig">${escapeHtml(g.sig.length > 140 ? g.sig.slice(0, 137) + '…' : g.sig)}</span>
+        <span class="gm">${[...g.bots].map(sportName).join(', ')}, último às ${fmtTime(g.last.t)}</span></button>
+        <div class="samples">${g.samples.slice(-5).reverse().map(e =>
+          `<div class="err-row"><span class="tt">${fmtTime(e.t)}</span>${escapeHtml(e.text)}</div>`).join('')}</div></div>`).join('');
   }
+  $('errList').addEventListener('click', (ev) => {
+    const b = ev.target.closest('.err-group > button');
+    if (!b) return;
+    const open = b.parentElement.classList.toggle('expanded');
+    b.setAttribute('aria-expanded', String(open));
+  });
 
-  // ── Main refresh ──
-  async function refresh() {
-    try {
-      const [s, tips] = await Promise.all([
-        apiFetch('/logs/status').then(r => r.json()),
-        apiFetch('/logs/tips?limit=80').then(r => r.json()),
-      ]);
-      lastTipsData = tips;
-      refreshTips();
-      const k = statusKey(s.overall);
-      $global.className = `global ${k}`;
-      $global.innerHTML = `<span class="pulse ${k}"></span>${STATUS_LABEL[k]}`;
-      $ts.textContent = fmtTime(s.now);
-      $subp.textContent = s.subprocess.running ? 'on' : 'OFF';
-      $subp.style.color = s.subprocess.running ? 'var(--ok)' : 'var(--err)';
-      $buf.textContent = s.subprocess.bufferSize;
-      $grid.innerHTML = s.sports.map(renderCard).join('');
-      historyCache = null;
-    } catch (e) {
-      $global.className = 'global err';
-      $global.innerHTML = `<span class="pulse err"></span>FALHA AO CONSULTAR /status`;
+  // ── Cobertura ao vivo (só quando a gaveta está aberta) ──
+  const ACTIVITY_LABEL = { tip_sent: 'Tip enviada', deep_analysis: 'Analisando com IA', live_stats: 'Lendo stats ao vivo',
+    analyzing: 'Monitorando', no_edge: 'Sem edge', stale_odds: 'Odds paradas', blocked: 'Bloqueada' };
+  const STATUS_LIVE = { live: 'Ao vivo', draft: 'Draft', upcoming: 'Em breve', finished: 'Encerrada' };
+  let liveData = null;
+  async function loadLive() { liveData = await getJson('/logs/live-matches').catch(() => liveData); }
+  function renderLive() {
+    if (!$('liveDrawer').open || !liveData) return;
+    $('liveSummary').textContent = `${liveData.liveCount} ao vivo de ${liveData.totalTracked} partidas vistas no log nos últimos ${liveData.windowMin} min.`;
+    const items = (liveData.matches || []).filter(m => inSport(m.sport));
+    if (!items.length) {
+      $('liveBody').innerHTML = `<p class="empty">Nenhuma partida${sport ? ` de ${sportName(sport)}` : ''} apareceu no log nos últimos ${liveData.windowMin} min.</p>`;
+      return;
     }
+    $('liveBody').innerHTML = `<table class="live-table"><thead><tr><th>Esporte</th><th>Partida</th><th>Situação</th><th>O que o bot fez</th><th>Visto às</th></tr></thead><tbody>${
+      items.map(m => `<tr class="${m.status === 'live' ? 'row-live' : ''}"><td>${escapeHtml(sportName(m.sport))}</td>
+        <td><b>${escapeHtml(m.team1)}</b> × <b>${escapeHtml(m.team2)}</b>${m.tipSent ? ' · tip' : ''}${m.liveStats ? ' · stats' : ''}</td>
+        <td>${STATUS_LIVE[m.status] || escapeHtml(m.status)}</td>
+        <td class="act ${escapeHtml(m.activity)}">${ACTIVITY_LABEL[m.activity] || escapeHtml(m.activity)}</td>
+        <td class="muted">${fmtTime(m.lastSeen)}</td></tr>`).join('')}</tbody></table>`;
   }
+  $('liveDrawer').addEventListener('toggle', async () => { if ($('liveDrawer').open) { await loadLive(); renderLive(); } });
 
   // ─────────────────────────────────────────────────────────
-  // Agents tab
+  // Agentes (renderers inalterados; rodam com a gaveta aberta)
   // ─────────────────────────────────────────────────────────
   function fmtPct(x, digits = 1) {
     if (x == null || !isFinite(x)) return '—';
@@ -1110,7 +792,6 @@
     return `<span class="${x >= 0 ? 'num-pos' : 'num-neg'}">${x >= 0 ? '+' : ''}${s}</span>`;
   }
   function fmtNum(x) { return x == null ? '—' : Number(x).toFixed(2); }
-  function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
   function renderLiveScout(data) {
     const meta = document.getElementById('liveScoutMeta');
@@ -1545,7 +1226,7 @@
       .join('');
 
     body.innerHTML = `
-      <div style="padding:10px;background:#0f1729;border-radius:6px;margin-bottom:10px;font-size:12px">
+      <div style="padding:10px;background:var(--panel2);border-radius:6px;margin-bottom:10px;font-size:12px">
         <div style="font-weight:700;font-size:14px;margin-bottom:6px">${v.label}</div>
         <div style="color:#9ca3af">n=${o.n} | ROI ${o.roi >= 0 ? '+' : ''}${o.roi}% | Brier ${o.brier ?? '-'} vs baseline ${o.baseline_brier ?? '-'} (edge ${o.brier_edge != null ? (o.brier_edge >= 0 ? '+' : '') + o.brier_edge : '-'})</div>
         <div style="color:#9ca3af;margin-top:4px">Gates: ${o.gates_blocked} bloqueadas | Net R$${o.gates_net_reais >= 0 ? '+' : ''}${o.gates_net_reais}</div>
@@ -1565,7 +1246,7 @@
     const sevColor = { ok: '#34d399', info: '#fde68a', warning: '#fbbf24', critical: '#fca5a5' };
     const sportsHtml = (data.sports || []).map(s => `<tr style="border-left:3px solid ${sevColor[s.severity] || '#374151'};"><td><b>${escapeHtml(s.sport)}</b></td><td style="text-align:right">R$${s.initial_banca.toFixed(2)}</td><td style="text-align:right">R$${s.current_banca.toFixed(2)}</td><td style="text-align:right">${s.growth_pct >= 0 ? '+' : ''}${s.growth_pct.toFixed(1)}%</td><td style="text-align:right">${s.drawdown_pct.toFixed(1)}%</td><td style="color:${sevColor[s.severity]}">${s.severity}</td><td style="font-size:10px;color:#9ca3af">${s.action_recommended || ''}</td></tr>`).join('');
     body.innerHTML = `
-      <div style="padding:10px;background:#0f1729;border-radius:6px;margin-bottom:10px;font-size:12px">
+      <div style="padding:10px;background:var(--panel2);border-radius:6px;margin-bottom:10px;font-size:12px">
         <b>Total:</b> R$${o.total_initial?.toFixed(2)} → <b style="color:${o.overall_growth_pct >= 0 ? '#34d399' : '#fca5a5'}">R$${o.total_current?.toFixed(2)}</b> (${o.overall_growth_pct >= 0 ? '+' : ''}${o.overall_growth_pct?.toFixed(2)}% | DD ${o.overall_drawdown_pct?.toFixed(2)}%) | Pico R$${o.total_peak?.toFixed(2)}
       </div>
       <table class="agent-table" style="font-size:11px"><thead><tr><th>Sport</th><th style="text-align:right">Inicial</th><th style="text-align:right">Atual</th><th style="text-align:right">Growth</th><th style="text-align:right">DD</th><th>Sev</th><th>Ação</th></tr></thead><tbody>${sportsHtml}</tbody></table>`;
@@ -1634,9 +1315,9 @@
     const alertsHtml = (data.alerts || []).map(a => `<div style="padding:8px;background:rgba(239,68,68,0.10);border-left:3px solid #ef4444;border-radius:4px;margin-bottom:6px;font-size:11px"><b>${a.severity.toUpperCase()}</b> — ${escapeHtml(a.message)}<br><span style="color:#86efac;font-size:10px">💡 ${escapeHtml(a.suggestion || '')}</span></div>`).join('');
     body.innerHTML = `
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px;font-size:12px">
-        <div style="background:#0f1729;padding:8px;border-radius:4px"><div style="color:#6b7280;font-size:10px">Parse failure 24h</div><div style="font-weight:700">${s.parse_failure_rate_24h ?? '-'}%</div></div>
-        <div style="background:#0f1729;padding:8px;border-radius:4px"><div style="color:#6b7280;font-size:10px">IA errors 1h</div><div style="font-weight:700">${s.ia_errors_1h ?? '-'}</div></div>
-        <div style="background:#0f1729;padding:8px;border-radius:4px"><div style="color:#6b7280;font-size:10px">Backoff</div><div style="font-weight:700">${s.backoff_active ? '🚨 ON' : '✅ OFF'}</div></div>
+        <div style="background:var(--panel2);padding:8px;border-radius:4px"><div style="color:#6b7280;font-size:10px">Parse failure 24h</div><div style="font-weight:700">${s.parse_failure_rate_24h ?? '-'}%</div></div>
+        <div style="background:var(--panel2);padding:8px;border-radius:4px"><div style="color:#6b7280;font-size:10px">IA errors 1h</div><div style="font-weight:700">${s.ia_errors_1h ?? '-'}</div></div>
+        <div style="background:var(--panel2);padding:8px;border-radius:4px"><div style="color:#6b7280;font-size:10px">Backoff</div><div style="font-weight:700">${s.backoff_active ? '🚨 ON' : '✅ OFF'}</div></div>
       </div>
       ${alertsHtml || '<div class="empty" style="color:#86efac;padding:12px">✅ IA saudável.</div>'}`;
   }
@@ -1647,7 +1328,7 @@
     if (!body) return;
     if (!data || !data.ok) { body.innerHTML = `<div class="empty" style="color:var(--err);">${escapeHtml(data?.error || 'sem dados')}</div>`; return; }
     meta.innerHTML = `${data.live_total} live ${data.storm_active ? '⚡ STORM' : '🟢 normal'} (threshold ${data.storm_threshold})`;
-    const sportsHtml = Object.entries(data.by_sport || {}).map(([s, n]) => `<span style="background:#1f2937;padding:3px 8px;border-radius:4px;font-size:11px;margin-right:6px">${escapeHtml(s)}: ${n}</span>`).join('');
+    const sportsHtml = Object.entries(data.by_sport || {}).map(([s, n]) => `<span style="background:var(--panel2);padding:3px 8px;border-radius:4px;font-size:11px;margin-right:6px">${escapeHtml(s)}: ${n}</span>`).join('');
     body.innerHTML = `
       <div style="margin-bottom:10px;font-size:12px">${sportsHtml}</div>
       <ul style="font-size:11px;color:#9ca3af;line-height:1.6">${(data.recommendations || []).map(r => `<li>${escapeHtml(r)}</li>`).join('')}</ul>`;
@@ -1781,36 +1462,37 @@
   });
   document.getElementById('roiDaysSel')?.addEventListener('change', () => fetchAgent('roi-analyst', '?days=' + document.getElementById('roiDaysSel').value));
 
-  $refresh.addEventListener('click', () => { refresh(); refreshLiveMatches(); refreshErrors(); if (activeTab === 'agents') refreshAgents(); });
 
-  // Auto-refresh agentes em ritmo próprio (30s) só quando a aba está ativa
-  let agentsTimer = null;
-  function ensureAgentsTimer() {
-    if (agentsTimer) clearInterval(agentsTimer);
-    agentsTimer = setInterval(() => {
-      if (activeTab === 'agents' && $auto.checked) refreshAgents();
-    }, 30000);
-  }
-
-  let timer = setInterval(() => {
-    refresh();
-    if (activeTab === 'live') refreshLiveMatches();
-    if (activeTab === 'errors') refreshErrors();
-  }, 5000);
-  $auto.addEventListener('change', () => {
-    clearInterval(timer);
-    if ($auto.checked) timer = setInterval(() => {
-      refresh();
-      if (activeTab === 'live') refreshLiveMatches();
-      if (activeTab === 'errors') refreshErrors();
-    }, 5000);
-    ensureAgentsTimer();
+  // ── Ciclo de atualização: o histórico vem incremental (?since=), nunca o buffer inteiro de novo ──
+  let agentsLoaded = false;
+  $('agentsDrawer').addEventListener('toggle', () => {
+    if ($('agentsDrawer').open && !agentsLoaded) { agentsLoaded = true; refreshAgents(); }
   });
-  ensureAgentsTimer();
 
-  refresh();
-  refreshLiveMatches();
-  refreshErrors();
+  let busy = false;
+  async function tick(force) {
+    if (busy || (!force && (paused || document.hidden))) return;
+    busy = true;
+    try {
+      await Promise.all([loadStatus(), loadTips(), loadHistory().catch(() => {}),
+        $('liveDrawer').open ? loadLive() : null]);
+      renderState(); renderPulse(); renderLog(); renderTips(); renderErrors(); renderLive();
+    } finally { busy = false; }
+  }
+  $('refresh').addEventListener('click', () => {
+    tick(true);
+    if ($('agentsDrawer').open) refreshAgents();
+  });
+  $('pauseBtn').addEventListener('click', () => {
+    paused = !paused;
+    $('pauseBtn').setAttribute('aria-pressed', String(paused));
+    $('pauseBtn').textContent = paused ? 'Retomar atualização' : 'Pausar atualização';
+    renderState();
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+  setInterval(tick, 5000);
+  setInterval(() => { if ($('agentsDrawer').open && !paused && !document.hidden) refreshAgents(); }, 30000);
+  tick(true);
 })();
 </script>
 </body>
