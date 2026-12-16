@@ -2633,18 +2633,18 @@ function getLeagueEdgeBonus(sport, league) {
   }
 }
 
-// The CLV stake guard could not be read: the tip goes out at the unadjusted stake, so say so (log + admin DM,
-// one per sport per 30 min).
+// The CLV stake guard could not be read: the tip is blocked (error in the bet flow = no bet), so say so
+// (log + admin DM, one per sport per 30 min).
 const _clvKellyFailAlertAt = new Map();
 function _clvKellyFetchFailed(sport, why) {
-  log('WARN', 'CLV-KELLY', `${sport}: /clv-kelly-multiplier failed (${why}) — stake not CLV-adjusted`);
+  log('WARN', 'CLV-KELLY', `${sport}: /clv-kelly-multiplier failed (${why}) — tip blocked`);
   const now = Date.now();
   if (now - (_clvKellyFailAlertAt.get(sport) || 0) < 30 * 60e3) return;
   _clvKellyFailAlertAt.set(sport, now);
   const tk = resolveTipsToken(_SETTLE_NOTIFY_SPORT_PREF[sport] || sport);
   if (!tk) return;
   for (const adminId of ADMIN_IDS) {
-    sendDM(tk, adminId, `⚠️ *CLV-KELLY* — ${sport}: guard de CLV indisponível (${why}). Tips saem sem o ajuste de stake.`)
+    sendDM(tk, adminId, `⚠️ *CLV-KELLY* — ${sport}: guard de CLV indisponível (${why}). Tips bloqueadas até voltar.`)
       .catch((e) => log('WARN', 'CLV-KELLY', `admin DM failed: ${e.message}`));
   }
 }
@@ -2661,19 +2661,19 @@ async function fetchClvMultiplier(sport, league) {
   try {
     const leagueQ = league ? `&league=${encodeURIComponent(league)}` : '';
     const r = await serverGet(`/clv-kelly-multiplier?sport=${encodeURIComponent(sport)}${leagueQ}`);
-    if (r?.ok) {
-      // 0 is a real answer (severe negative CLV → stake 0u → callers skip); `|| 1.0` used to turn it into full stake.
-      const m = Number(r.multiplier);
-      const out = { ts: now, mult: Number.isFinite(m) ? m : 1.0, reason: r.reason, n: r.n, avgClv: r.avg_clv_pct };
+    // 0 is a real answer (severe negative CLV → stake 0u → callers skip); a missing multiplier is a failure.
+    const m = r?.multiplier == null ? NaN : Number(r.multiplier);
+    if (r?.ok && Number.isFinite(m)) {
+      const out = { ts: now, mult: m, reason: r.reason, n: r.n, avgClv: r.avg_clv_pct };
       _clvKellyCache.set(key, out);
       return out;
     }
-    _clvKellyFetchFailed(sport, r?.error || `HTTP ${r?.__status ?? '?'}`);
+    _clvKellyFetchFailed(sport, r?.error || (r?.ok ? 'no multiplier' : `HTTP ${r?.__status ?? '?'}`));
   } catch (e) {
     _clvKellyFetchFailed(sport, e.message);
   }
-  // Not cached: a cached fetch_error would hold full stake for the whole TTL where the guard expects 0x.
-  return { ts: now, mult: 1.0, reason: 'fetch_error', n: 0, avgClv: null };
+  // 0x blocks the tip: an unread guard must not mean full stake. Not cached, so the next cycle retries.
+  return { ts: now, mult: 0, reason: 'fetch_error', n: 0, avgClv: null };
 }
 
 // 2026-05-12: Steam BOOST helper — espelho inverso do CLV pre-dispatch gate.
