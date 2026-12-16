@@ -21463,7 +21463,8 @@ async function pollFootball(runOnce = false) {
                 const _thOk = _leagueFound ? !!_fp._findTeam(_params?.teams || {}, match.team1) : false;
                 const _taOk = _leagueFound ? !!_fp._findTeam(_params?.teams || {}, match.team2) : false;
                 const _reason = !_leagueFound ? 'league' : (!_thOk || !_taOk ? 'team' : 'unknown');
-                const keyForLog = `${simpleName}|${match.team1}|${match.team2}|${_reason}`;
+                // A missing league is one fact per league; a missing team is worth one line per pair.
+                const keyForLog = _reason === 'league' ? `${simpleName}|league` : `${simpleName}|${match.team1}|${match.team2}|${_reason}`;
                 global._fbUnknownLeagues = global._fbUnknownLeagues || new Set();
                 if (!global._fbUnknownLeagues.has(keyForLog)) {
                   global._fbUnknownLeagues.add(keyForLog);
