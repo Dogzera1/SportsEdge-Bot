@@ -30399,8 +30399,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       if (sport === 'football' && isFootballLeagueUnsettleable(match.league)) return;
       if (sport === 'tennis' && isTennisLeagueUnsettleable(match)) return;
       const svs = require('./lib/soft-vs-sharp');
+      const tier = require('./lib/league-tier').getLeagueTierKey(sport, match.league);
       // Cheap screen on the cached anchor first; the decision below uses a fresh Pinnacle read.
-      if (!svs.pickSoftVsSharp({ sport, pinOdds, sideIdx, legs, pinFetchedAt, books: allBooksSide }).ok) return;
+      if (!svs.pickSoftVsSharp({ sport, tier, pinOdds, sideIdx, legs, pinFetchedAt, books: allBooksSide }).ok) return;
       if (svs.timingBlock(sport, Date.parse(match.time) - Date.now())) return;
       // Anchor read now (the cached one can be 10 min old while lines move) and its value 30 min ago:
       // a soft price above a Pinnacle line that is moving away from the pick is adverse selection.
@@ -30419,7 +30420,8 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         freshPin = [freshPin[1], freshPin[0]];
         if (pinBefore) pinBefore = [pinBefore[1], pinBefore[0]];
       }
-      const verdict = svs.pickSoftVsSharp({ sport, pinOdds: freshPin, sideIdx, legs, pinFetchedAt: Date.now(), books: allBooksSide });
+      const verdict = svs.pickSoftVsSharp({ sport, tier, pinOdds: freshPin, sideIdx, legs, pinFetchedAt: Date.now(),
+        books: allBooksSide });
       if (!verdict.ok) return;
       const move = svs.sharpMove({ before: pinBefore, now: freshPin, sideIdx });
       if (!move.ok) return;

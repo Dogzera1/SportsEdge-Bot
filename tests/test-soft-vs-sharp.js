@@ -93,4 +93,20 @@ module.exports = function (t) {
     t.assert(toward.ok && toward.movePp > 0, JSON.stringify(toward));
     t.assert(sharpMove({ before: null, now: [1.9, 2.0], sideIdx: 0 }).reason === 'sharp_no_history', 'no history');
   });
+  // Price gap cap: PIN 1.95 → auge 2.5 is a 28% gap (EV +25% vs fair 0.5).
+  t.test('gap above 20% below tier 1 → gap_too_wide; tier 1 uncapped', () => {
+    const books = [{ bookmaker: 'auge', odd: 2.5, _capturedAt: iso(1) }];
+    const t2 = run(books, { tier: 'tier2' });
+    t.assert(!t2.ok && t2.rejected.gap_too_wide === 1, JSON.stringify(t2));
+    t.assert(run(books, { tier: 'tier1' }).ok, 'tier1 uncapped');
+  });
+  t.test('gap within the cap still emits', () => {
+    t.assert(run([{ bookmaker: 'auge', odd: 2.2, _capturedAt: iso(1) }], { tier: 'tier3' }).ok, '12.8% gap');
+  });
+  t.test('gap cap env: sport+tier override beats the generic one', () => {
+    const books = [{ bookmaker: 'auge', odd: 2.5, _capturedAt: iso(1) }];
+    const env = { ...ENV, SOFT_VS_SHARP_MAX_GAP_PCT: '10', SOFT_VS_SHARP_MAX_GAP_PCT_TENNIS_TIER2: '30' };
+    t.assert(run(books, { tier: 'tier2', env }).ok, 'tennis tier2 = 30%');
+    t.assert(!run(books, { tier: 'tier1', env }).ok, 'generic 10% applies to tier1 when set');
+  });
 };
