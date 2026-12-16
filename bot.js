@@ -20499,6 +20499,18 @@ async function pollTennis(runOnce = false) {
           logRejection('tennis', `${match.team1} vs ${match.team2}`, 'ml_prefilter_edge', { edge: +mlResultTennis.score.toFixed(2) });
           await new Promise(r => setTimeout(r, 500)); continue;
         }
+        // Both sides outside the odds gate: whichever side the AI picks fails the same gate after the call, so
+        // skip the AI call (~7s). One side inside → the AI still runs and the post-AI gate decides.
+        const _o1Tn = parseFloat(o.t1); const _o2Tn = parseFloat(o.t2);
+        const _outGateTn = (x) => x < TENNIS_GATE_MIN_ODDS || x > TENNIS_GATE_MAX_ODDS;
+        // The AI shadow A/B (TENNIS_AI_SHADOW/REAL) samples every match that reaches the AI: keep feeding it.
+        const _tennisAiAbOn = /^(1|true|yes)$/i.test(String(process.env.TENNIS_AI_SHADOW || ''))
+          || /^(1|true|yes)$/i.test(String(process.env.TENNIS_AI_REAL || ''));
+        if (!_tennisAiAbOn && _outGateTn(_o1Tn) && _outGateTn(_o2Tn)) {
+          log('INFO', 'AUTO-TENNIS', `Gate odds pré-IA: ${_o1Tn}/${_o2Tn} fora do range ${TENNIS_GATE_MIN_ODDS}-${TENNIS_GATE_MAX_ODDS} — ${match.team1} vs ${match.team2}`);
+          logRejection('tennis', `${match.team1} vs ${match.team2}`, 'odds_out_of_range', { odd1: _o1Tn, odd2: _o2Tn, min: TENNIS_GATE_MIN_ODDS, max: TENNIS_GATE_MAX_ODDS });
+          await new Promise(r => setTimeout(r, 500)); continue;
+        }
 
         const hasModelDataTennis = mlResultTennis.factorCount > 0;
         const usingEloModel = !!(eloResult && eloResult.found1 && eloResult.found2);
