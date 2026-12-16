@@ -30334,10 +30334,6 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   }
 
   // Pinnacle matchup id behind a feed match id (pin_fb_N, pin_cs_N, tennis_pin_N); LoL feed ids carry none.
-  function _svsPinMatchupId(match) {
-    const m = String(match.id || '').match(/(?:^|_)pin_(?:[a-z]+_)?(\d+)$/);
-    return m ? Number(m[1]) : null;
-  }
   const _svsLegOrder = (legs) => (legs === 3 ? ['home', 'draw', 'away'] : ['home', 'away']);
   // Period-0 moneyline straight from Pinnacle (no cache), in the caller's leg order.
   async function _svsFreshPinnacle(matchupId, legs) {
@@ -30356,13 +30352,6 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     const odds = _svsLegOrder(legs).map((side) => q.get(matchupId, side, atIso)?.odd);
     return odds.every((o) => o > 1) ? odds : null;
   }
-  // Feed team1 is normally Pinnacle's home; if the fresh pair fits the cached one reversed, the feed is flipped.
-  function _svsLegsSwapped(fresh, cached) {
-    const c = (cached || []).map(Number);
-    if (!(c[0] > 1 && c[1] > 1)) return false;
-    return Math.abs(fresh[0] - c[1]) + Math.abs(fresh[1] - c[0]) < Math.abs(fresh[0] - c[0]) + Math.abs(fresh[1] - c[1]);
-  }
-
   async function _tryEmitSoftVsSharpTip({ sport, match, side, pinOdds, sideIdx, legs = 2, pinFetchedAt, allBooksSide, sideLabel }) {
     try {
       if (_matchStartedOrLive(match)) return;
@@ -30374,12 +30363,18 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       if (svs.timingBlock(sport, Date.parse(match.time) - Date.now())) return;
       // Anchor read now (the cached one can be 10 min old while lines move) and its value 30 min ago:
       // a soft price above a Pinnacle line that is moving away from the pick is adverse selection.
-      const matchupId = _svsPinMatchupId(match);
-      if (!matchupId) return;
+      const idMatch = String(match.id || '').match(/(?:^|_)pin_(?:[a-z]+_)?(\d+)$/);
+      if (!idMatch) return;
+      const matchupId = Number(idMatch[1]);
       let freshPin = await _svsFreshPinnacle(matchupId, legs);
       if (!freshPin) return;
       let pinBefore = _svsPinnacleAt(matchupId, legs, new Date(Date.now() - svs.MOVE_LOOKBACK_MS).toISOString());
-      if (legs === 2 && _svsLegsSwapped(freshPin, pinOdds)) {
+      // Feed team1 is normally Pinnacle's home; if the fresh pair fits the cached one reversed, the feed is flipped.
+      const c = (pinOdds || []).map(Number);
+      const swapped = legs === 2 && c[0] > 1 && c[1] > 1
+        && Math.abs(freshPin[0] - c[1]) + Math.abs(freshPin[1] - c[0])
+          < Math.abs(freshPin[0] - c[0]) + Math.abs(freshPin[1] - c[1]);
+      if (swapped) {
         freshPin = [freshPin[1], freshPin[0]];
         if (pinBefore) pinBefore = [pinBefore[1], pinBefore[0]];
       }
