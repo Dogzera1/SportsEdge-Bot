@@ -2579,11 +2579,13 @@ function scheduleLiveClvCapture(sport, match, tipParticipant, matchId, tipOdds, 
       if (!clvOdds) return;
       // 2026-05-03 FIX: passar tipParticipant pro server escopar UPDATE só nessa tip
       // (evita escrever clv_odds no lado oposto quando há ML em ambas pernas).
-      await serverPost('/update-clv', { matchId, clvOdds, tipParticipant }, sport).catch(() => {});
+      await serverPost('/update-clv', { matchId, clvOdds, tipParticipant }, sport);
       const tipN = parseFloat(tipOdds);
       const delta = tipN > 0 ? ((tipN / clvOdds - 1) * 100).toFixed(2) : '?';
       log('INFO', 'CLV-DELAYED', `${sport}: ${match.team1} vs ${match.team2} → CLV ${clvOdds} (vs tip @${tipOdds}, delta ${delta}%)`);
-    } catch (_) {}
+    } catch (e) {
+      log('WARN', 'CLV-DELAYED', `${sport}: ${match.team1} vs ${match.team2} CLV not recorded: ${e.message}`);
+    }
   }, delayMs);
 }
 
