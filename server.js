@@ -38610,7 +38610,8 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
           }
         });
         txInsertSofaTennis(matches);
-        log('INFO', 'TENNIS-SYNC', `sofascore: ${inserted} matches upserted em ${daysBack}d (${skipped} skip)`);
+        // Sofascore is blocked locally: an empty pull every shadow-settle cycle is not news.
+        log(inserted || skipped ? 'INFO' : 'DEBUG', 'TENNIS-SYNC', `sofascore: ${inserted} matches upserted em ${daysBack}d (${skipped} skip)`);
         sendJson(res, { ok: true, source: 'sofascore', days_back: daysBack, inserted, skipped, total_fetched: matches.length, sample,
           hint: !process.env.SOFASCORE_PROXY_BASE && !/^(1|true|yes)$/i.test(String(process.env.SOFASCORE_DIRECT || ''))
             ? 'Nem SOFASCORE_PROXY_BASE nem SOFASCORE_DIRECT=true configurados. Resultados vazios esperados.'
