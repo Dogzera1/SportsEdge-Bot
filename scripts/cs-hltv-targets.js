@@ -14,6 +14,7 @@ const { findPinnacle } = require('../lib/cs-odds-pairing');
 const { findMatchOdds, listUpcomingPairs } = require('../lib/betby-odds');
 
 const { nameMatches } = require('../lib/name-match');
+const { pendingRoundsMatches } = require('../lib/cs-per-map-ingest');
 const { CS_ALIASES } = require('../lib/esports-aliases');
 
 const WINDOW_MS = 7 * 86400000;
@@ -60,16 +61,13 @@ function historyStarts(db, teams, today) {
  * an opponent's slug is built from its name. Teams never seen go to `unknown` (need a search first).
  */
 function settleTargets(db) {
-  const pending = db.prepare(`
-    SELECT DISTINCT mr.team1, mr.team2, date(mr.resolved_at) AS day
-    FROM market_tips_shadow s
-    JOIN match_results mr ON mr.game IN ('cs', 'cs2') AND mr.winner IS NOT NULL
-      AND (mr.result_meta_json IS NULL OR mr.result_meta_json NOT LIKE '%"maps":%')
-      AND ((lower(mr.team1) = lower(s.team1) AND lower(mr.team2) = lower(s.team2))
-        OR (lower(mr.team1) = lower(s.team2) AND lower(mr.team2) = lower(s.team1)))
-      AND ABS(julianday(mr.resolved_at) - julianday(s.created_at)) < 3
-    WHERE s.sport IN ('cs', 'cs2') AND s.result IS NULL
-      AND (s.market LIKE 'handicap_rounds_map%' OR s.market LIKE 'total_rounds_map%')`).all();
+  const pending = [];
+  for (const r of pendingRoundsMatches(db, '2000-01-01')) {
+    const day = String(r.resolved_at).slice(0, 10);
+    if (!pending.some(p => p.team1 === r.team1 && p.team2 === r.team2 && p.day === day)) {
+      pending.push({ team1: r.team1, team2: r.team2, day });
+    }
+  }
   const known = db.prepare('SELECT team_id AS id, name, slug FROM hltv_teams').all();
   const seen = db.prepare(`SELECT team_a_id AS id, team_a_name AS name FROM hltv_map_results
     UNION SELECT team_b_id, team_b_name FROM hltv_map_results`).all().filter(r => r.id);

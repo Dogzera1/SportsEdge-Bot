@@ -23,7 +23,7 @@ function settleDb() {
   const db = new Database(':memory:');
   db.exec(`
     CREATE TABLE market_tips_shadow (id INTEGER PRIMARY KEY, sport TEXT, team1 TEXT, team2 TEXT, market TEXT,
-      result TEXT, created_at TEXT);
+      result TEXT, created_at TEXT, archived INTEGER DEFAULT 0);
     CREATE TABLE match_results (match_id TEXT, game TEXT, team1 TEXT, team2 TEXT, winner TEXT, final_score TEXT,
       resolved_at TEXT, result_meta_json TEXT);
     CREATE TABLE hltv_teams (team_id INTEGER, name TEXT, slug TEXT, name_norm TEXT, collected_at TEXT, history_until TEXT);
@@ -48,6 +48,16 @@ module.exports = function (t) {
     const [team, ...rest] = r.teams;
     t.assert(rest.length === 0 && [13355, 11861].includes(team?.id) && team.historyStart === '2026-12-07'
       && r.unknown.length === 0, JSON.stringify(r));
+  });
+
+  t.test('settleTargets: pairs the odds feed\'s team names with the result\'s (Fire Flux = Fire Flux Esports)', () => {
+    const db = settleDb();
+    db.prepare(`INSERT INTO market_tips_shadow (sport, team1, team2, market, result, created_at)
+      VALUES ('cs', 'PCIFIC', 'Spectre', 'total_rounds_map2', NULL, '2026-12-15 19:17:05')`).run();
+    db.prepare(`INSERT INTO match_results (match_id, game, team1, team2, winner, final_score, resolved_at)
+      VALUES ('cs2_ps_9', 'cs2', 'WRAITH PCIFIC', 'Spectre Esports', 'WRAITH PCIFIC', 'Bo3 2-1', '2026-12-15 21:13:55')`).run();
+    const r = settleTargets(db);
+    t.assert(r.matches.some(m => m.team1 === 'WRAITH PCIFIC' && m.day === '2026-12-15'), JSON.stringify(r.matches));
   });
 
   t.test('prefilterSlugs: keeps only slugs whose two teams are on a book (aliases apply)', () => {
