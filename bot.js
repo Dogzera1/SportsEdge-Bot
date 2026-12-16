@@ -2352,7 +2352,28 @@ function checkSharpLine(odds, tipParticipant, team1, team2) {
   return { ok: true, sharpOdd, betOdd };
 }
 
-function serverPost(path, body, sport, extraHeaders) {
+// A server restart drops the bot's open AI request (read ECONNRESET) and refuses new ones until it listens
+// again: the match then lost its AI analysis for the cycle. /claude only is retried: it is idempotent, while
+// a retried /record-tip could record the same tip twice.
+const SERVER_POST_RETRY_PATHS = new Set(['/claude']);
+const SERVER_POST_RETRY_WAIT_MS = 15000;
+const SERVER_POST_RETRIES = 3; // 45 s covers a local restart (server listens ~20-40 s after start)
+async function serverPost(path, body, sport, extraHeaders) {
+  const retryable = SERVER_POST_RETRY_PATHS.has(path.split('?')[0]);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await _serverPostOnce(path, body, sport, extraHeaders);
+    } catch (e) {
+      const dropped = /ECONNRESET|ECONNREFUSED|socket hang up/i.test(e?.code || e?.message || '');
+      if (!retryable || !dropped || attempt >= SERVER_POST_RETRIES) throw e;
+      // Plain words, not the error code: /logs counts any ECONN* line as an error.
+      log('INFO', 'SERVER-POST', `${path}: server connection dropped (restart?), retry ${attempt + 1}/${SERVER_POST_RETRIES} in ${SERVER_POST_RETRY_WAIT_MS / 1000}s`);
+      await new Promise(r => setTimeout(r, SERVER_POST_RETRY_WAIT_MS));
+    }
+  }
+}
+
+function _serverPostOnce(path, body, sport, extraHeaders) {
   return new Promise((resolve, reject) => {
     const s = JSON.stringify(body);
     const sportParam = sport ? `?sport=${sport}` : '';
