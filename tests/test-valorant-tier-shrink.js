@@ -3,6 +3,7 @@
 
 const Database = require('better-sqlite3');
 const V = require('../lib/valorant-ml');
+const { classifyTier } = require('../lib/mt-tier-classifier');
 
 function makeDb() {
   const db = new Database(':memory:');
@@ -25,6 +26,7 @@ module.exports = function (t) {
     const raw = V.getValorantElo(db, 'Alpha', 'Beta', imp1, imp2).modelP1;
     V.invalidateEloCache();
     const vct = V.getValorantModel(db, 'Alpha', 'Beta', imp1, imp2, { league: 'VCT 2026: EMEA Stage 2', bo: 3 });
+    t.assert(vct.tierShrink.target === 'market' && vct.tierShrink.alpha === 0.4, JSON.stringify(vct.tierShrink));
     const expected = raw * 0.6 + imp1 * 0.4;
     t.assert(Math.abs(eloOnly(vct) - expected) < 1e-9, `eloOnly ${eloOnly(vct)} vs ${expected} (raw ${raw})`);
   });
@@ -34,6 +36,15 @@ module.exports = function (t) {
     const raw = V.getValorantElo(db, 'Alpha', 'Beta', 0.6, 0.4).modelP1;
     V.invalidateEloCache();
     const ch = V.getValorantModel(db, 'Alpha', 'Beta', 0.6, 0.4, { league: 'Challengers 2026: Brazil', bo: 3 });
+    t.assert(ch.tierShrink.target === 'coin', JSON.stringify(ch.tierShrink));
     t.assert(Math.abs(eloOnly(ch) - (raw * 0.5 + 0.25)) < 1e-9, `eloOnly ${eloOnly(ch)}`);
+  });
+  t.test('classifyTier: Masters / Champions events are tier1_intl, franchised leagues tier2', () => {
+    for (const l of ['Champions Tour 2026: Masters Toronto', 'Valorant Champions 2026', 'Valorant - Masters Toronto']) {
+      t.assert(classifyTier('valorant', l) === 'tier1_intl', l);
+    }
+    for (const l of ['Valorant Champions Tour 2026: Pacific Stage 1', 'VCT 2026: Americas Stage 2']) {
+      t.assert(classifyTier('valorant', l) === 'tier2_franchised', l);
+    }
   });
 };
