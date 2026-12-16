@@ -5794,10 +5794,11 @@ async function runAutoHealerCycle() {
       valorant: pollValorant,
       tennis: pollTennis,
       mma: pollMma,
-      darts: runAutoDarts,
-      snooker: runAutoSnooker,
+      // Off sports expose no poll fn, so the healer does not "fix" their (expected) silence every cycle.
+      darts: SPORTS['darts']?.enabled ? runAutoDarts : undefined,
+      snooker: SPORTS['snooker']?.enabled ? runAutoSnooker : undefined,
       basket: runAutoBasket,
-      tt: pollTableTennis,
+      tt: SPORTS['tabletennis']?.enabled ? pollTableTennis : undefined,
       football: pollFootball,
     },
     runningFlags: { dota: typeof _pollDotaRunning !== 'undefined' ? _pollDotaRunning : false },
@@ -31367,6 +31368,18 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
 
 // Função para registrar o Closing Line Value (CLV) antes do jogo
 // CLV só é válido se registrado próximo ao fechamento da linha (< 1h antes do início)
+// Indexes a feed match's start time (by both name orders and id) and whether the feed has it in-play.
+function _indexMatchStart(matchTimeMap, liveMatchKeys, m) {
+  const k1 = norm(m.team1 || '') + '_' + norm(m.team2 || '');
+  const k2 = norm(m.team2 || '') + '_' + norm(m.team1 || '');
+  if (m.status === 'live') { liveMatchKeys.add(k1); liveMatchKeys.add(k2); if (m.id) liveMatchKeys.add(String(m.id)); }
+  if (!m.time) return;
+  const ts = new Date(m.time).getTime();
+  matchTimeMap[k1] = ts;
+  matchTimeMap[k2] = ts;
+  if (m.id) matchTimeMap[String(m.id)] = ts;
+}
+
 async function checkCLV(caches = {}) {
   if (subscribedUsers.size === 0) return;
   try {
@@ -31400,18 +31413,12 @@ async function checkCLV(caches = {}) {
 
       // Mapa de horário de início por confronto
       const matchTimeMap = {};
+      const liveMatchKeys = new Set();
       if (sport === 'esports') {
         const lolMatches = caches.esports || await serverGet('/lol-matches').catch(() => []);
         if (Array.isArray(lolMatches)) {
           for (const m of lolMatches) {
-            if (m.time) {
-              const k1 = norm(m.team1 || '') + '_' + norm(m.team2 || '');
-              const k2 = norm(m.team2 || '') + '_' + norm(m.team1 || '');
-              const ts = new Date(m.time).getTime();
-              matchTimeMap[k1] = ts;
-              matchTimeMap[k2] = ts;
-              if (m.id) matchTimeMap[String(m.id)] = ts;
-            }
+            _indexMatchStart(matchTimeMap, liveMatchKeys, m);
           }
         }
       } else if (sport === 'football') {
@@ -31419,14 +31426,7 @@ async function checkCLV(caches = {}) {
         caches.football = matches;
         if (Array.isArray(matches)) {
           for (const m of matches) {
-            if (m.time) {
-              const k1 = norm(m.team1 || '') + '_' + norm(m.team2 || '');
-              const k2 = norm(m.team2 || '') + '_' + norm(m.team1 || '');
-              const ts = new Date(m.time).getTime();
-              matchTimeMap[k1] = ts;
-              matchTimeMap[k2] = ts;
-              if (m.id) matchTimeMap[String(m.id)] = ts;
-            }
+            _indexMatchStart(matchTimeMap, liveMatchKeys, m);
           }
         }
       } else if (sport === 'tennis') {
@@ -31434,14 +31434,7 @@ async function checkCLV(caches = {}) {
         caches.tennis = matches;
         if (Array.isArray(matches)) {
           for (const m of matches) {
-            if (m.time) {
-              const k1 = norm(m.team1 || '') + '_' + norm(m.team2 || '');
-              const k2 = norm(m.team2 || '') + '_' + norm(m.team1 || '');
-              const ts = new Date(m.time).getTime();
-              matchTimeMap[k1] = ts;
-              matchTimeMap[k2] = ts;
-              if (m.id) matchTimeMap[String(m.id)] = ts;
-            }
+            _indexMatchStart(matchTimeMap, liveMatchKeys, m);
           }
         }
       } else if (sport === 'mma') {
@@ -31449,14 +31442,7 @@ async function checkCLV(caches = {}) {
         caches.mma = matches;
         if (Array.isArray(matches)) {
           for (const m of matches) {
-            if (m.time) {
-              const k1 = norm(m.team1 || '') + '_' + norm(m.team2 || '');
-              const k2 = norm(m.team2 || '') + '_' + norm(m.team1 || '');
-              const ts = new Date(m.time).getTime();
-              matchTimeMap[k1] = ts;
-              matchTimeMap[k2] = ts;
-              if (m.id) matchTimeMap[String(m.id)] = ts;
-            }
+            _indexMatchStart(matchTimeMap, liveMatchKeys, m);
           }
         }
       } else if (sport === 'darts' || sport === 'snooker') {
@@ -31464,14 +31450,7 @@ async function checkCLV(caches = {}) {
         caches[sport] = matches;
         if (Array.isArray(matches)) {
           for (const m of matches) {
-            if (m.time) {
-              const k1 = norm(m.team1 || '') + '_' + norm(m.team2 || '');
-              const k2 = norm(m.team2 || '') + '_' + norm(m.team1 || '');
-              const ts = new Date(m.time).getTime();
-              matchTimeMap[k1] = ts;
-              matchTimeMap[k2] = ts;
-              if (m.id) matchTimeMap[String(m.id)] = ts;
-            }
+            _indexMatchStart(matchTimeMap, liveMatchKeys, m);
           }
         }
       } else if (sport === 'cs') {
@@ -31479,14 +31458,7 @@ async function checkCLV(caches = {}) {
         caches.cs = matches;
         if (Array.isArray(matches)) {
           for (const m of matches) {
-            if (m.time) {
-              const k1 = norm(m.team1 || '') + '_' + norm(m.team2 || '');
-              const k2 = norm(m.team2 || '') + '_' + norm(m.team1 || '');
-              const ts = new Date(m.time).getTime();
-              matchTimeMap[k1] = ts;
-              matchTimeMap[k2] = ts;
-              if (m.id) matchTimeMap[String(m.id)] = ts;
-            }
+            _indexMatchStart(matchTimeMap, liveMatchKeys, m);
           }
         }
       } else if (sport === 'valorant') {
@@ -31494,14 +31466,7 @@ async function checkCLV(caches = {}) {
         caches.valorant = matches;
         if (Array.isArray(matches)) {
           for (const m of matches) {
-            if (m.time) {
-              const k1 = norm(m.team1 || '') + '_' + norm(m.team2 || '');
-              const k2 = norm(m.team2 || '') + '_' + norm(m.team1 || '');
-              const ts = new Date(m.time).getTime();
-              matchTimeMap[k1] = ts;
-              matchTimeMap[k2] = ts;
-              if (m.id) matchTimeMap[String(m.id)] = ts;
-            }
+            _indexMatchStart(matchTimeMap, liveMatchKeys, m);
           }
         }
       } else if (sport === 'lol' || sport === 'dota2') {
@@ -31512,14 +31477,7 @@ async function checkCLV(caches = {}) {
         caches[cacheKey] = matches;
         if (Array.isArray(matches)) {
           for (const m of matches) {
-            if (m.time) {
-              const k1 = norm(m.team1 || '') + '_' + norm(m.team2 || '');
-              const k2 = norm(m.team2 || '') + '_' + norm(m.team1 || '');
-              const ts = new Date(m.time).getTime();
-              matchTimeMap[k1] = ts;
-              matchTimeMap[k2] = ts;
-              if (m.id) matchTimeMap[String(m.id)] = ts;
-            }
+            _indexMatchStart(matchTimeMap, liveMatchKeys, m);
           }
         }
       } else if (sport === 'basket') {
@@ -31527,14 +31485,7 @@ async function checkCLV(caches = {}) {
         caches.basket = matches;
         if (Array.isArray(matches)) {
           for (const m of matches) {
-            if (m.time) {
-              const k1 = norm(m.team1 || '') + '_' + norm(m.team2 || '');
-              const k2 = norm(m.team2 || '') + '_' + norm(m.team1 || '');
-              const ts = new Date(m.time).getTime();
-              matchTimeMap[k1] = ts;
-              matchTimeMap[k2] = ts;
-              if (m.id) matchTimeMap[String(m.id)] = ts;
-            }
+            _indexMatchStart(matchTimeMap, liveMatchKeys, m);
           }
         }
       }
@@ -31549,10 +31500,14 @@ async function checkCLV(caches = {}) {
         // Regimes (near / far / out / live / unknown): see clvRegime in lib/clv-capture.
         const tipKey = norm(tip.participant1 || '') + '_' + norm(tip.participant2 || '');
         const strippedMid = tip.match_id ? stripTheOddsMatchId(tip.match_id) : '';
-        const matchStart = (strippedMid && matchTimeMap[strippedMid]) || matchTimeMap[tipKey] || 0;
+        // The kickoff recorded on the tip wins over the feed: the feed is matched by names and can
+        // point at another game, and a game the feed marks live is in-play (a pre-match tip's close
+        // was taken in the 4th quarter: Portland 2.07 -> 8.77, 2026-12-16).
+        const matchStart = Date.parse(tip.match_start_at || '') || (strippedMid && matchTimeMap[strippedMid]) || matchTimeMap[tipKey] || 0;
         const timeToMatch = matchStart > 0 ? matchStart - now : null;
         const isLiveTip = tip.is_live === 1 || tip.is_live === '1';
-        const regime = require('./lib/clv-capture').clvRegime(timeToMatch, isLiveTip);
+        const feedLive = liveMatchKeys.has(strippedMid) || liveMatchKeys.has(tipKey);
+        const regime = (!isLiveTip && feedLive) ? 'out' : require('./lib/clv-capture').clvRegime(timeToMatch, isLiveTip);
 
         if (regime === 'out') {
           // Throttled log (1/h per tip). A missed close stays NULL: the former

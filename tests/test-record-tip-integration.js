@@ -273,6 +273,18 @@ module.exports = async function runTests(t) {
       t.assert(r2.body.skipped === true && r2.body.reason === 'shadow_dedup_same_pick', JSON.stringify(r2.body));
     });
 
+    await t.test('shadow dedup by names: soft-vs-sharp relisted under a new matchup id → skipped', async () => {
+      const stamp = Date.now();
+      const body = (matchId) => ({
+        matchId, eventName: 'Svs Dedup League', p1: 'SvsA', p2: 'SvsB', tipParticipant: 'SvsB',
+        odds: 1.95, ev: 4.0, isShadow: 1,
+      });
+      const r1 = await httpJson(port, 'POST', '/record-tip?sport=dota2', body(`pin_${stamp}::softvssharp::t2`), AUTH);
+      t.assert(r1.body.tipId, `first svs tip should record, got ${JSON.stringify(r1.body)}`);
+      const r2 = await httpJson(port, 'POST', '/record-tip?sport=dota2', body(`pin_${stamp + 1}::softvssharp::t2`), AUTH);
+      t.assert(r2.body.skipped === true && r2.body.reason === 'shadow_dedup_same_pick', JSON.stringify(r2.body));
+    });
+
     // ─── Test 7d: temporal_gate_post_match — match já resolved > slack ──
     // server.js L24003-24018: query match_results WHERE match_id = ?; se
     // resolved_at > 60s no passado → skip reason=temporal_gate_post_match.

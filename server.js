@@ -3974,9 +3974,11 @@ async function getPinnacleFootballMatches() {
     } else {
       log('INFO', 'ODDS', `Pinnacle Football: ${matches.length} partidas cacheadas (raw=${allMatchups.length} filtered=${filteredMatchups.length})`);
     }
+    try { require('./lib/feed-heartbeat').markFeedSuccess('pinnacle', 'football', matches.length); } catch (_) {}
     return matches;
   } catch (e) {
     log(pinnacle.outageLogLevel(e), 'ODDS', `Pinnacle Football: ${e.message}`);
+    try { require('./lib/feed-heartbeat').markFeedFailure('pinnacle', 'football', e.message); } catch (_) {}
     return [];
   }
 }
@@ -7658,7 +7660,7 @@ const server = http.createServer(async (req, res) => {
             })()
           : null,
         // Pinnacle
-        process.env.PINNACLE_DOTA === 'true'
+        process.env.PINNACLE_DOTA !== 'false'
           ? (async () => {
               const pinMatches = await getPinnacleDotaMatches().catch(() => []);
               const pinHit = pinMatches.find(m => matchesTeams(m.team1, m.team2));
@@ -30312,9 +30314,13 @@ load();
         // Shadow dedup by names, all sports (2026-12-16). Matching on match_id alone let the same game in twice
         // when its id changed between sources or relists (ESPN vs Pinnacle basket, Pinnacle tennis relists,
         // lol_/ps_, agg_*), and the in-memory analyzed maps reset on restart. Same pair (either order), pick,
-        // market and live state, still pending, sent in the last 24h = same game. Signal tips (`::`) keep
-        // their own dedup; a rematch after settle and a live tip after a pre-match one still pass.
-        if (_isShadowTip && !String(matchId).includes('::')) {
+        // market and live state, still pending, sent in the last 24h = same game. Soft-vs-sharp signals are
+        // compared with soft-vs-sharp only (their id embeds the Pinnacle matchup id, so a relist re-sent the same
+        // pick: tennis 146/147); other signal tips (`::livefair::`, pinfollow) keep their own dedup. A rematch after
+        // settle and a live tip after a pre-match one still pass.
+        const _dedupKind = !String(matchId).includes('::') ? 'plain'
+          : String(matchId).includes('::softvssharp::') ? 'svs' : null;
+        if (_isShadowTip && _dedupKind) {
           const _sqlNorm = (col) => `REPLACE(REPLACE(lower(${col}),' ',''),'-','')`;
           const _n = (s) => String(s || '').toLowerCase().replace(/[ -]/g, '');
           const _existShadow = db.prepare(
@@ -30323,7 +30329,7 @@ load();
                AND COALESCE(is_shadow, 0) = 1
                AND (archived IS NULL OR archived = 0)
                AND result IS NULL
-               AND match_id NOT LIKE '%::%'
+               AND ${_dedupKind === 'svs' ? "match_id LIKE '%::softvssharp::%'" : "match_id NOT LIKE '%::%'"}
                AND sent_at > datetime('now', '-24 hours')
                AND upper(COALESCE(market_type,'ML')) = ?
                AND COALESCE(is_live, 0) = ?
