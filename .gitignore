@@ -37,3 +37,6 @@ logs/
 /agents/
 dm_cooldowns.json
 dm_cooldowns.json.tmp
+
+# eval baselines are derived from the local DB
+eval/

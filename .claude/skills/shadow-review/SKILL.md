@@ -10,7 +10,12 @@ informs causes; blocks/caps only from real tips, `is_shadow=0 AND archived=0`).
 
 1. Read the latest audit memory first (`project_profit_audit_*.md`, `project_tip_criteria_audit_*.md`)
    for the previous numbers and what changed since (anchor 2026-12-14, svs guards `49478b7` 2026-12-16).
-2. Query `sportsedge.db` read-only with Node 22 (`~/tools/node22/node.exe`), settled tips only
+2. Start from the standard eval (main checkout, Node 22 on PATH):
+   `npm run eval -- --days 30` (add `--real-only` for real money, `--save-baseline` after the review so the
+   next one diffs against it). It gives per-segment n, hit vs p, Brier, flat ROI and CLV vs the de-vigged
+   Pinnacle close with 95% intervals, coverage reasons and a verdict. Use the steps below only to dig into
+   a segment the eval flags.
+   For digging: query `sportsedge.db` read-only with Node 22 (`~/tools/node22/node.exe`), settled tips only
    (`result IN ('win','loss')`, `archived = 0`), for each source:
    - `tips` — split model tips vs signal tips by `model_label` / match_id tag
      (`::softvssharp::`, `::livefair::`); the live-fair tips record the alert's minimum odd, so their

@@ -12,7 +12,8 @@
     "train": "node scripts/train.js",
     "predict": "node scripts/predict.js",
     "audit-mma": "node scripts/audit-mma-tips.js",
-    "test": "node tests/run.js"
+    "test": "node tests/run.js",
+    "eval": "node scripts/eval.js"
   },
   "dependencies": {
     "@duckdb/node-api": "^1.5.2-r.1",

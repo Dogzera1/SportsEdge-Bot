@@ -107,6 +107,9 @@ compartilhada é cross-sport por construção. Registrar no commit: "Cross-check
 - Testar lógica real, 1 teste = 1 comportamento; mock elaborado = sinal de design ruim.
 - Nunca contra DB/Telegram de produção.
 - Suíte: `node tests/run.js` (o pre-commit roda tudo; exige node22 no PATH). Skill `run-tests`.
+- **Prova de resultado**: mudança de modelo ou de emissão só fecha com `npm run eval` antes/depois
+  (`--save-baseline` antes; o eval mostra o diff). Métrica principal: CLV vs fechamento justo da Pinnacle
+  (lib/fair-close); ROI é ruído em janelas curtas. Segmento com n<20 não decide nada.
 
 ## Comandos
 
