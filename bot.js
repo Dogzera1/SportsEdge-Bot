@@ -1221,6 +1221,8 @@ function _bridgeBotMetricsToServer() {
       snapshot: snap,
       prefix: 'bot',
       heartbeats: { polls, crons },
+      // /logs shows a disabled sport as off instead of judging its (absent) poll.
+      enabledSports: Object.keys(SPORTS).filter(k => SPORTS[k]?.enabled),
     });
     const req = http.request({
       host: '127.0.0.1', port, path: '/metrics/ingest', method: 'POST',

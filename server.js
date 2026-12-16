@@ -9466,6 +9466,7 @@ setInterval(load, 10000);
           global._externalHeartbeats[prefix || 'unknown'] = {
             polls: payload.heartbeats.polls || {},
             crons: payload.heartbeats.crons || {},
+            enabledSports: Array.isArray(payload.enabledSports) ? payload.enabledSports : null,
             lastIngestTs: Date.now(),
           };
         }
@@ -36523,7 +36524,13 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
   }
   if (p === '/logs/status') {
     if (!requireAdmin(req, res)) return;
-    sendJson(res, dashboard.computeStatus());
+    // Poll heartbeats come from bot.js through the /metrics/ingest bridge (global._externalHeartbeats.bot).
+    const botHb = global._externalHeartbeats?.bot;
+    sendJson(res, dashboard.computeStatus({
+      polls: { ...getPollHeartbeats(), ...(botHb?.polls || {}) },
+      botIngestTs: botHb?.lastIngestTs || 0,
+      enabledSports: botHb?.enabledSports || null,
+    }));
     return;
   }
   if (p === '/logs/tips') {

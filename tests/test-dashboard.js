@@ -35,4 +35,28 @@ module.exports = function (t) {
     const mma = computeStatus().sports.find(s => s.bot === 'mma');
     t.assert(mma.metrics.cycles >= 1, JSON.stringify(mma.metrics));
   });
+
+  t.test('a poll heartbeat older than its stale limit marks the sport as stopped', () => {
+    const old = Date.now() - 3 * 3600e3;
+    const darts = computeStatus({ polls: { darts: { lastTs: old } } }).sports.find(s => s.bot === 'darts');
+    t.assert(darts.status === 'error' && /^Poll parado/.test(darts.issues[0]), JSON.stringify(darts.issues));
+  });
+
+  t.test('a fresh heartbeat overrides the log-only "no cycles" issue', () => {
+    const st = computeStatus({ polls: { snooker: { lastTs: Date.now(), matches: 3 } } });
+    const sn = st.sports.find(s => s.bot === 'snooker');
+    t.assert(!sn.issues.some(i => /Nenhuma atividade|Sem ciclos/.test(i)) && sn.healthFrom === 'heartbeat', JSON.stringify(sn));
+  });
+
+  t.test('bot.js counts as not running when its heartbeat bridge goes quiet', () => {
+    t.assert(computeStatus({ botIngestTs: Date.now() - 10 * 60e3 }).subprocess.running === false, 'stale');
+    t.assert(computeStatus({ botIngestTs: Date.now() }).subprocess.running === true, 'fresh');
+  });
+
+  t.test('a sport the bot has disabled is off, not judged by its missing poll', () => {
+    const st = computeStatus({ enabledSports: ['esports', 'cs'], botIngestTs: Date.now() });
+    const darts = st.sports.find(s => s.bot === 'darts');
+    const lol = st.sports.find(s => s.bot === 'lol');
+    t.assert(darts.status === 'off' && lol.status !== 'off', `${darts.status} ${lol.status}`);
+  });
 };

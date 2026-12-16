@@ -66,6 +66,7 @@
   .prow[data-s="ok"] .pname::before { background: var(--ok); }
   .prow[data-s="warn"] .pname::before { background: var(--warn); }
   .prow[data-s="error"] .pname::before { background: var(--err); }
+  .prow[data-s="off"] { opacity: .45; }
   .strip { display: flex; align-items: flex-end; gap: 2px; height: 22px; }
   .strip i { flex: 1; min-height: 2px; background: #2E5A45; border-radius: 1px; }
   .strip i.hot { background: #4E9B77; }
@@ -535,10 +536,18 @@
       return;
     }
     if (!status) return;
+    if (status.subprocess?.running === false) {
+      $s.dataset.s = 'down';
+      $('stateText').textContent = 'O bot.js parou de mandar sinal';
+      $('stateSub').textContent = `Último sinal ${fmtAgo(Date.now() - status.subprocess.lastSignal)}. O server responde, mas sem o bot não há análise nem tips. Confira o processo iniciado pelo start.js.`;
+      return;
+    }
     const bad = status.sports.filter(s => s.status === 'error');
     const warn = status.sports.filter(s => s.status === 'warn');
     const lastSignal = Math.max(...status.sports.map(s => s.lastActivity || 0), lastT);
-    const tail = `${status.sports.length} esportes monitorados, último sinal ${fmtAgo(Date.now() - lastSignal)}.`
+    const on = status.sports.filter(s => s.status !== 'off');
+    const off = status.sports.length - on.length;
+    const tail = `${on.length} esportes monitorados${off ? ` (${off} desligados)` : ''}, último sinal ${fmtAgo(Date.now() - lastSignal)}.`
       + (paused ? ' Atualização pausada.' : '');
     $s.dataset.s = bad.length ? 'error' : warn.length ? 'warn' : 'ok';
     if (bad.length) {
@@ -567,7 +576,9 @@
     }
     const byBot = Object.fromEntries((status?.sports || []).map(s => [s.bot, s]));
     const counts = tipsData?.countsByBot || {};
-    const html = SPORT_ORDER.map(b => {
+    const isOff = (b) => byBot[b]?.status === 'off';
+    const order = SPORT_ORDER.filter(b => !isOff(b)).concat(SPORT_ORDER.filter(isOff));
+    const html = order.map(b => {
       const r = rows[b], st = byBot[b], c = counts[b] || { sent: 0, denied: 0 };
       if (!st && b !== 'system' && !r.n.some(Boolean)) return '';
       const max = Math.max(1, ...r.n);
@@ -580,9 +591,9 @@
         ? `<p class="pissue ${st.status === 'error' ? 'e' : ''}">${escapeHtml(st.issues.join(' · '))}</p>` : '';
       const n = (v, cls) => `<span class="n ${cls}${v ? '' : ' zero'}">${v}</span>`;
       return `<button class="prow pgrid" data-bot="${b}" data-s="${st?.status || ''}" aria-pressed="${sport === b}"
-          title="${escapeHtml(st?.summary || 'linhas do sistema (boot, crons, rede)')}">
+          title="${escapeHtml(st?.status === 'off' ? `${st.summary}.` : st ? `${st.summary}. Saúde ${st.healthFrom === 'heartbeat' ? 'pelo heartbeat do poll' : 'lida do log (heartbeat ainda não chegou)'}.` : 'Linhas do sistema: boot, crons, rede.')}">
           <span class="pname">${sportName(b)}</span><span class="strip">${bars}</span>
-          ${n(c.sent, 'sent')}${n(c.denied, 'den')}${n(r.errs, 'err')}<span class="ago">${fmtAgo(last ? now - last : null)}</span>
+          ${n(c.sent, 'sent')}${n(c.denied, 'den')}${n(r.errs, 'err')}<span class="ago">${st?.status === 'off' ? 'desligado' : fmtAgo(last ? now - last : null)}</span>
         </button>${issue}`;
     }).join('');
     $('pulseRows').innerHTML = html || '<p class="empty">Nenhuma atividade nas últimas 3 horas. O bot está ligado? Veja o topo da página.</p>';
