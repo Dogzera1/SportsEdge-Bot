@@ -199,6 +199,14 @@ module.exports = function runTests(t) {
     t.assert(classifyTier('cs2', 'CCT Europe') === 'tier2_secondary', 'CCT');
   });
 
+  t.test('cross-significance by_tier uses the MT stake buckets; mma falls back to the canonical tier', () => {
+    const { classifyTier } = require('../lib/cross-significance');
+    t.assert(classifyTier('tennis', 'Paris Challenger', null) === 'tier4_challenger', 'tennis');
+    t.assert(classifyTier('football', null, 'Germany - Bundesliga 2') === 'tier2_second', 'football');
+    t.assert(classifyTier('mma', 'UFC 320', null) === 'tier1', 'mma');
+    t.assert(classifyTier('cs', null, null) === null, 'no league');
+  });
+
   t.test('mt-tier-classifier: football/tennis/basket sub-buckets never contradict the canonical tier', () => {
     const { classifyTier } = require('../lib/mt-tier-classifier');
     const cases = [
