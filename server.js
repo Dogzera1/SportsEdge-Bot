@@ -36539,7 +36539,10 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
   }
   if (p === '/logs/history') {
     if (!requireAdmin(req, res)) return;
-    sendJson(res, dashboard.getClassifiedBuffer());
+    // ?since=<ms>: only newer lines, so /logs polls a few KB instead of the whole 5000-line buffer.
+    const since = Number(parsed.query.since);
+    const buf = dashboard.getClassifiedBuffer();
+    sendJson(res, Number.isFinite(since) && since > 0 ? buf.filter(e => e.t > since) : buf);
     return;
   }
   if (p === '/logs/stream') {

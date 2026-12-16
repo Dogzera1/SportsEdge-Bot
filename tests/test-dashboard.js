@@ -1,11 +1,11 @@
 'use strict';
-// lib/dashboard.backfillLogBuffer: refills the /logs buffer from the launcher log files after a restart.
+// lib/dashboard: /logs buffer backfill, line classification and per-sport status.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { backfillLogBuffer } = require('../lib/dashboard');
-const { getLogBuffer } = require('../lib/utils');
+const { backfillLogBuffer, classify, computeStatus } = require('../lib/dashboard');
+const { getLogBuffer, ingestExternalLog } = require('../lib/utils');
 
 module.exports = function (t) {
   t.test('replays launcher lines with their own time; skips lines without a timestamp', () => {
@@ -24,5 +24,15 @@ module.exports = function (t) {
     t.assert(tail[0].text === '[12:00:01] [INFO] [CS] backfill-test-a' && tail[1].level === 'warn', JSON.stringify(tail));
     const iso = new Date(tail[0].t).toISOString();
     t.assert(iso.endsWith('T12:00:01.000Z'), iso);
+  });
+
+  t.test('basket lines are their own sport, not system', () => {
+    t.assert(classify('[12:38:42] [INFO] [AUTO-BASKET] Sem edge: Pelicans vs Knicks').bot === 'basket', 'AUTO-BASKET');
+  });
+
+  t.test('MMA cycles are counted from the real [AUTO-MMA] Iniciando line', () => {
+    ingestExternalLog('[12:37:43] [INFO] [AUTO-MMA] Iniciando verificação de lutas MMA...');
+    const mma = computeStatus().sports.find(s => s.bot === 'mma');
+    t.assert(mma.metrics.cycles >= 1, JSON.stringify(mma.metrics));
   });
 };
