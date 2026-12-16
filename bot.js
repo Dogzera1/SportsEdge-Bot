@@ -235,7 +235,7 @@ function dotaHeroMetaLine(blueTeam, redTeam) {
 }
 const { getFootballProbability } = require('./lib/football-model');
 const { hasTrainedFootballModel, predictFootball: predictFootballTrained } = require('./lib/football-poisson-trained');
-const { getTennisProbability, detectSurface, tennisProhibitedTournament } = require('./lib/tennis-model');
+const { getTennisProbability, detectSurface, tennisProhibitedTournament, tennisResultSourceMissing } = require('./lib/tennis-model');
 const { esportsSegmentGate } = require('./lib/esports-segment-gate');
 const { extractServeProbs, priceTennisMatch, priceTennisLive, estimateTennisAces, estimateTennisDoubleFaults } = require('./lib/tennis-markov-model');
 const { getPlayerInjuryRisk } = require('./lib/tennis-injury-risk');
@@ -6020,13 +6020,11 @@ require('./lib/market-tips-shadow').setShadowTipNotifier((e) => _sendShadowTipDM
 
 // P2: odd-bucket blocks treat a real-money symptom; a shadow sport/league keeps collecting
 // research in the blocked bucket (same rule as isLeagueBlocked). Re-applies once it goes real.
-// Liga sem fonte de resultado (ESPN) → tip ficaria pending para sempre. Religar: env =true.
-// No tennis result source below the main tour (ESPN = ATP/WTA only; ATP/ITF sites bot-protected,
-// Sofascore blocked): every tip there ends as auto-void. TENNIS_UNSETTLEABLE_TIERS_ENABLED=true
-// re-enables once a source exists.
-function isTennisLeagueUnsettleable(league) {
+// A tip with no result source ends as auto-void and only pollutes research metrics (rule in lib/tennis-model).
+// TENNIS_UNSETTLEABLE_TIERS_ENABLED=true re-enables once a source exists.
+function isTennisLeagueUnsettleable(match) {
   return process.env.TENNIS_UNSETTLEABLE_TIERS_ENABLED !== 'true'
-    && /challenger|doubles|\bitf\b|\bw125\b|wta 125/i.test(String(league || ''));
+    && tennisResultSourceMissing(match.league || match.tournament, match.team1, match.team2);
 }
 
 function isFootballLeagueUnsettleable(league) {
@@ -19476,7 +19474,7 @@ async function pollTennis(runOnce = false) {
           }
         }
         // Same tier set as the Challenger/Doubles auto-void; also gates the signal paths.
-        if (isTennisLeagueUnsettleable(match.league || match.tournament)) {
+        if (isTennisLeagueUnsettleable(match)) {
           logRejection('tennis', `${match.team1} vs ${match.team2}`, 'no_result_source_tier', { league: match.league });
           analyzedTennis.set(key, { ts: now, tipSent: false, noEdge: true });
           continue;
@@ -30387,7 +30385,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     try {
       if (_matchStartedOrLive(match)) return;
       if (sport === 'football' && isFootballLeagueUnsettleable(match.league)) return;
-      if (sport === 'tennis' && isTennisLeagueUnsettleable(match.league)) return;
+      if (sport === 'tennis' && isTennisLeagueUnsettleable(match)) return;
       const svs = require('./lib/soft-vs-sharp');
       // Cheap screen on the cached anchor first; the decision below uses a fresh Pinnacle read.
       if (!svs.pickSoftVsSharp({ sport, pinOdds, sideIdx, legs, pinFetchedAt, books: allBooksSide }).ok) return;
