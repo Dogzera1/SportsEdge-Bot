@@ -25721,7 +25721,9 @@ async function runAutoBasket() {
       // independente do ML — totals/handicaps podem ter edge mesmo quando ML
       // está calibrado. Fase 1 shadow-only (BASKET_MT_SHADOW_ONLY=true default);
       // promote-real só após n≥30 settled+CLV≥0+ROI≥0 em 2sem.
-      try {
+      // Pre-match only: μ/σ (and the quarter split below) ignore the score and clock, so live lines
+      // were priced as if the game had not started (same reason basket ML live is off).
+      if (!isLiveBasket) try {
         const trMkt = await serverGet(
           `/basket-trained-markets?home=${encodeURIComponent(match.team1)}&away=${encodeURIComponent(match.team2)}`
         ).catch(() => null);
