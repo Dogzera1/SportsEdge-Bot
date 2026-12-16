@@ -31563,8 +31563,8 @@ load();
         if (!Number.isFinite(hg) || !Number.isFinite(ag)) continue;
         const ts = new Date(String(r.resolved_at || '').replace(' ', 'T') + 'Z').getTime() || 0;
         const t1 = ensureTeam(r.team1); const t2 = ensureTeam(r.team2);
-        t1.home.g++; t1.home.gf += hg; t1.home.ga += ag; t1.leagues.add(r.league);
-        t2.away.g++; t2.away.gf += ag; t2.away.ga += hg; t2.leagues.add(r.league);
+        t1.home.g++; t1.home.gf += hg; t1.home.ga += ag; t1.leagues.add(r.league); t1.lastLeague = r.league;
+        t2.away.g++; t2.away.gf += ag; t2.away.ga += hg; t2.leagues.add(r.league); t2.lastLeague = r.league;
         // Rolling history (chronological append — filtered already ORDER BY ASC)
         const p1Points = hg > ag ? 3 : (hg === ag ? 1 : 0);
         const p2Points = ag > hg ? 3 : (hg === ag ? 1 : 0);
@@ -31619,7 +31619,7 @@ load();
         const s = teamStats[t];
         const totalG = s.home.g + s.away.g;
         if (totalG < minGames) continue;
-        const primaryLeague = Array.from(s.leagues)[0];
+        const primaryLeague = s.lastLeague; // league it plays in now (promoted/relegated sides moved)
         const lp = leagueParams[primaryLeague];
         if (!lp) continue;
         const leagueHomeAvg = lp.avg_home_goals || 1.4;
