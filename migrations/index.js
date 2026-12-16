@@ -3813,6 +3813,24 @@ const migrations = [
         + 'DROP TABLE IF EXISTS odds_history;');
     },
   },
+  {
+    id: '145_tip_vetoes',
+    up(db) {
+      // /veto <motivo> on a tip DM (lib/tip-veto): the admin's judgment, scored by npm run eval. source tip|mt
+      // because ML tips (tips) and market tips (market_tips_shadow) have separate ids. Research only (P2).
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS tip_vetoes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          source TEXT NOT NULL CHECK(source IN ('tip','mt')),
+          ref_id INTEGER NOT NULL,
+          reason TEXT NOT NULL,
+          note TEXT,
+          ts TEXT DEFAULT (datetime('now')),
+          UNIQUE(source, ref_id)
+        );
+      `);
+    },
+  },
 ];
 
 function applyMigrations(db) {

@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
 const { loadRows, evaluate, diffBaseline } = require('../lib/perf-eval');
+const { loadVetoes, vetoReport, VETO_REASONS } = require('../lib/tip-veto');
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : dflt; };
@@ -55,6 +56,18 @@ for (const [k, s] of Object.entries(result)) {
     + `  ${pct(s.roi?.mean).padStart(6)} ${ci(s.roi).padEnd(12)}`
     + `  ${pct(s.clv?.mean).padStart(6)} ${ci(s.clv).padEnd(12)}`
     + `${(s.clvCoverage * 100).toFixed(0).padStart(4)}%  ${s.verdict}`);
+}
+
+// Human vetoes (/veto on a tip DM): do the tips the admin judged bad actually do worse than the rest?
+const vetoes = loadVetoes(db);
+if (vetoes.size) {
+  const v = vetoReport(rows, vetoes);
+  const line = (name, s) => `  ${name.padEnd(34).slice(0, 34)} n=${String(s.n).padStart(4)}  ROI ${pct(s.roi?.mean).padStart(6)} ${ci(s.roi).padEnd(12)}`
+    + `  CLVfair ${pct(s.clv?.mean).padStart(6)} ${ci(s.clv)}`;
+  console.log(`\nVetos humanos (${vetoes.size} registrados; liquidados no período abaixo). Acerto = vetadas piores que o resto:`);
+  console.log(line('vetadas (todas)', v.vetoed));
+  for (const [k, s] of Object.entries(v.byReason)) console.log(line(`  ${VETO_REASONS[k] || k}`, s));
+  console.log(line('não vetadas (mesmos esportes)', v.rest));
 }
 
 if (fs.existsSync(BASELINE)) {

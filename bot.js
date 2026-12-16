@@ -16028,6 +16028,28 @@ async function poll(token, sport) {
               `🔕 *Notificações desativadas em todos os esportes.*\n\n` +
               `Você não receberá mais tips. Use /notificacoes em qualquer sport para reativar quando quiser.`
             );
+          } else if (text === '/veto' || text.startsWith('/veto ')) {
+            // Human factor, measured (lib/tip-veto): judgment + reason on a tip DM. Research only (P2):
+            // nothing is blocked; npm run eval scores the vetoes against the tips' outcomes and CLV.
+            const veto = require('./lib/tip-veto');
+            const cmd = veto.parseVetoCommand(text);
+            if (!ADMIN_IDS.has(chatId)) {
+              await send(token, chatId, '⛔ Comando admin-only.');
+            } else if (cmd.error || !update.message.reply_to_message?.text) {
+              await send(token, chatId, `${cmd.error ? `❓ ${cmd.error}\n` : ''}${veto.VETO_HELP}`);
+            } else {
+              const target = veto.resolveVetoTarget(db, update.message.reply_to_message.text);
+              if (!target) {
+                await send(token, chatId, '⚠️ Não achei a tip desta DM (últimas 72h).');
+              } else {
+                try {
+                  veto.recordVeto(db, target, cmd);
+                  await send(token, chatId, `🚫 *Veto registrado* (${veto.VETO_REASONS[cmd.reason]}) — `
+                    + `${target.source === 'mt' ? 'MT' : 'tip'} #${target.id}: ${target.label}\n`
+                    + '_A tip segue normal; o eval mede se o veto acertou._');
+                } catch (e) { await send(token, chatId, `❌ ${e.message}`); }
+              }
+            }
           } else if (text.startsWith('/confirm') || text === '/skip') {
             // Reply-based: user replies to a tip DM com "/confirm <stake>" pra
             // marcar que apostou, ou "/skip" pra marcar que pulou. Solo only —
