@@ -28396,8 +28396,13 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       const proc = spawn(process.execPath, ['scripts/sync-oracleselixir.js', '--year=2025', '--year=2026'], {
         cwd: __dirname, env: process.env, detached: false,
       });
+      // Keep the tail of the child's output: the exit code alone hid a 7-month 403 (OE left S3).
+      let _oeTail = '';
+      const _keepTail = (c) => { _oeTail = (_oeTail + c).slice(-300); };
+      proc.stdout.on('data', _keepTail);
+      proc.stderr.on('data', _keepTail);
       proc.on('close', (code) => {
-        log(code === 0 ? 'INFO' : 'WARN', 'HIST-OE', `Auto-sync OE exit=${code}`);
+        log(code === 0 ? 'INFO' : 'WARN', 'HIST-OE', `Auto-sync OE exit=${code}${code === 0 ? '' : ` | ${_oeTail.replace(/\s+/g, ' ').trim().slice(-200)}`}`);
         // Invalida cache de roster — sync pode ter populado team que estava em "null cache".
         try {
           const { invalidateCache } = require('./lib/oracleselixir-player-features');

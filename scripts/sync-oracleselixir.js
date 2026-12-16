@@ -15,7 +15,8 @@
  * Arquivo é re-downloadado toda execução (OE sobrescreve o mesmo path).
  * UPSERT por (gameid, side) — idempotente.
  *
- * Fonte: https://oracles-elixir.s3.amazonaws.com/{YEAR}_LoL_esports_match_data_from_OraclesElixir.csv
+ * Fonte: pasta pública do Google Drive linkada em oracleselixir.com/tools/downloads (o bucket S3 antigo
+ * responde 403 desde 2026-05). O id de cada arquivo é lido da listagem da pasta a cada execução.
  */
 
 const https = require('https');
@@ -26,8 +27,35 @@ const { applyMigrations } = require('../migrations');
 // DB_PATH: usa env quando disponível (Railway: /data/sportsedge.db).
 // Fallback ao DB local quando rodando do dev. Trim p/ evitar bug "=foo" do Railway.
 const DB_PATH = (process.env.DB_PATH || path.resolve(__dirname, '..', 'sportsedge.db')).trim().replace(/^=+/, '');
-const URL_TEMPLATE = (year) =>
-  `https://oracles-elixir.s3.amazonaws.com/${year}_LoL_esports_match_data_from_OraclesElixir.csv`;
+const OE_DRIVE_FOLDER_ID = '1gLSw0RLjBbtaNy0dgnGQDAZOHIgCe-HH';
+const OE_FILE_NAME = (year) => `${year}_LoL_esports_match_data_from_OraclesElixir.csv`;
+
+function httpsGetText(url, redirects = 5) {
+  return new Promise((resolve, reject) => {
+    https.get(url, { headers: { 'user-agent': 'Mozilla/5.0' }, timeout: 60000 }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
+        res.resume();
+        resolve(httpsGetText(res.headers.location, redirects - 1));
+        return;
+      }
+      let d = '';
+      res.on('data', (c) => { d += c; });
+      res.on('end', () => (res.statusCode === 200 ? resolve(d) : reject(new Error(`HTTP ${res.statusCode} ${url}`))));
+    }).on('error', reject).on('timeout', function onTimeout() { this.destroy(new Error(`timeout ${url}`)); });
+  });
+}
+
+// Download URL of one year's CSV: the Drive file id comes from the public folder listing.
+async function resolveYearUrl(year) {
+  const html = await httpsGetText(`https://drive.google.com/embeddedfolderview?id=${OE_DRIVE_FOLDER_ID}`);
+  const re = /href="https:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)\/view[^"]*"[\s\S]{0,600}?flip-entry-title">([^<]+)</g;
+  for (const m of html.matchAll(re)) {
+    if (m[2].trim() === OE_FILE_NAME(year)) {
+      return `https://drive.usercontent.google.com/download?id=${m[1]}&export=download&confirm=t`;
+    }
+  }
+  throw new Error(`${OE_FILE_NAME(year)} not in the Oracle's Elixir Drive folder`);
+}
 
 // Colunas que persistimos (subset do CSV). Ordem do INSERT abaixo.
 const PERSIST_COLS = [
@@ -77,10 +105,22 @@ function parseYears(argv) {
 // State-machine simples: lida com aspas e aspas duplas escapadas.
 // Retorna cada linha como array de strings.
 
-async function streamCsv(url, onHeader, onRow) {
+async function streamCsv(url, onHeader, onRow, redirects = 5) {
   return new Promise((resolve, reject) => {
     console.log('  GET', url);
-    const req = https.get(url, (res) => {
+    const req = https.get(url, { headers: { 'user-agent': 'Mozilla/5.0' } }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
+        res.resume();
+        resolve(streamCsv(res.headers.location, onHeader, onRow, redirects - 1));
+        return;
+      }
+      // Drive answers an over-quota or blocked download with a 200 HTML page instead of the CSV.
+      if (/text\/html/i.test(String(res.headers['content-type'] || ''))) {
+        let page = '';
+        res.on('data', (c) => { page += c; });
+        res.on('end', () => reject(new Error(`Drive returned HTML: ${(page.match(/<title>([^<]*)/) || [])[1] || 'unknown'}`)));
+        return;
+      }
       if (res.statusCode !== 200) {
         reject(new Error(`HTTP ${res.statusCode} ${res.statusMessage}`));
         res.resume();
@@ -242,7 +282,7 @@ async function syncOracleselixirYears({ db, years, logger = null }) {
 
   for (const year of years) {
     log('INFO', `── ${year} ──`);
-    const url = URL_TEMPLATE(year);
+    const url = await resolveYearUrl(year);
     let header = null, colIdx = new Map();
     let seen = 0, skipped = 0, teamRows = 0, playerRows = 0;
     let insertedTeam = 0, insertedPlayer = 0;
