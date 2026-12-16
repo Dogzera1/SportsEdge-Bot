@@ -5918,8 +5918,17 @@ const _splitBucketShadow = new Set(); // sports split em auto-shadow
 // Ex: MMA_SHADOW=true mantém MMA em shadow durante 30d eval window
 // antes de promover real (quando lift modelo é marginal: memory
 // audit-modelos 2026-04-21 cita "Dota/Val/MMA 4-6% lift").
+const _envBucketShadow = (b) => process.env[`${String(b).toUpperCase()}_SHADOW`] === 'true';
 for (const b of ['lol', 'dota2', 'cs', 'cs2', 'valorant', 'tennis', 'football', 'mma', 'basket', 'darts', 'snooker', 'tabletennis']) {
-  if (process.env[`${b.toUpperCase()}_SHADOW`] === 'true') _splitBucketShadow.add(b);
+  if (_envBucketShadow(b)) _splitBucketShadow.add(b);
+}
+// Undo a runtime shadow flip (unpause / guardian restore) without dropping below the env baseline:
+// <SPORT>_SHADOW=true (bucket set) and lib/sports envShadow (e.g. basket/TT default shadow) stay shadow.
+function _restoreFromRuntimeShadow(sp) {
+  if (!_envBucketShadow(sp)) _splitBucketShadow.delete(sp);
+  if (SPORTS[sp]) SPORTS[sp].shadowMode = !!SPORTS[sp].envShadow;
+  _bankrollAutoShadowed.delete(sp);
+  return isBucketShadowed(sp);
 }
 // Re-apply guardian flips and /pause-sport saved before a restart; before, real tips
 // resumed until the next guardian cycle and a manual pause was simply lost.
@@ -6251,7 +6260,9 @@ function _isCycleMuted(kind) {
   return raw.split(',').map(s => s.trim()).filter(Boolean).includes(String(kind).toLowerCase());
 }
 
-const _KELLY_DEFAULTS = { ALTA: 0.25, MEDIA: 1/6, BAIXA: 0.10 };
+// Kept under the 0.15 product cap (lib/utils kellyProductCap): at 0.25/0.167 both ALTA and MÉDIA were
+// clipped to 0.15 and staked the same (2026-12-16).
+const _KELLY_DEFAULTS = { ALTA: 0.15, MEDIA: 0.10, BAIXA: 0.0625 };
 // Multiplicador per-sport aplicado sobre _KELLY_DEFAULTS
 const _KELLY_SPORT_MULT = {
   lol: 1.00, cs: 1.00, football: 1.00,
@@ -6378,13 +6389,17 @@ function getKellyFraction(sport, conf, market = null, league = null, side = null
   let baseFraction = null;
   // 2026-05-06: per-market override env (KELLY_<SPORT>_<MARKET>_<CONF>)
   if (mktNorm && baseFraction == null) {
-    const mkEnv = mktNorm.replace(/[^A-Z0-9]/g, '');
-    const perSportMarket = process.env[`KELLY_${spEnv}_${mkEnv}_${key}`];
-    if (perSportMarket != null && perSportMarket !== '') {
+    // Both spellings: KELLY_TENNIS_HANDICAPGAMES_MEDIA (stripped) and the documented
+    // KELLY_TENNIS_HANDICAP_GAMES_MEDIA (camelCase → snake). The value is the base fraction, not a cap.
+    const mkStripped = mktNorm.replace(/[^A-Z0-9]/g, '');
+    const mkSnake = String(market).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+    const perSportMarket = [mkStripped, mkSnake]
+      .map((mk) => process.env[`KELLY_${spEnv}_${mk}_${key}`])
+      .find((v) => v != null && v !== '');
+    if (perSportMarket != null) {
       const v = parseFloat(perSportMarket);
       // 2026-05-25 (audit-financeiro P1-1): cap 1.0→0.50 — fixed bankroll blow-up
-      // vector se user setar KELLY_<SPORT>_<MARKET>_<CONF>=1.0 + KELLY_PRODUCT_CAP_FRAC override.
-      // Real Kelly defaults ALTA=0.25, MEDIA=0.10, BAIXA=0.05 — cap 0.50 dá 2x folga.
+      // vector se user setar KELLY_<SPORT>_<MARKET>_<CONF>=1.0; o product cap (≤0.15) corta depois.
       if (Number.isFinite(v) && v > 0 && v <= 0.5) baseFraction = v;
     }
   }
@@ -6546,18 +6561,10 @@ async function runBankrollGuardianCycle() {
     const roiOk = sItem.roi_pct == null || sItem.roi_pct > -5;
     const canRestore = ddOk && roiOk;
     if (!canRestore) continue;
-    const isSplit = sport === 'lol' || sport === 'dota2';
-    if (isSplit && _splitBucketShadow.has(sport)) {
-      _splitBucketShadow.delete(sport);
-      _bankrollAutoShadowed.delete(sport);
-      log('INFO', 'BANKROLL-GUARDIAN', `[RESTORE] ${sport}: recuperou (DD ${sItem.drawdown_pct.toFixed(1)}%, ROI ${sItem.roi_pct?.toFixed(1) || 'n/a'}%)`);
-      newAlerts.push({ sport, severity: 'info', action: 'RESTORED', message: `${sport}: recuperou — DMs reativados` });
-    } else if (!isSplit && SPORTS[sport]?.shadowMode) {
-      SPORTS[sport].shadowMode = false;
-      _bankrollAutoShadowed.delete(sport);
-      log('INFO', 'BANKROLL-GUARDIAN', `[RESTORE] ${sport}: DD ${sItem.drawdown_pct.toFixed(1)}% ROI ${sItem.roi_pct?.toFixed(1) || 'n/a'}% — DMs reativados`);
-      newAlerts.push({ sport, severity: 'info', action: 'RESTORED', message: `${sport}: recuperou — DMs reativados` });
-    }
+    const stillShadow = _restoreFromRuntimeShadow(sport);
+    const outcome = stillShadow ? 'segue shadow pelo env' : 'DMs reativados';
+    log('INFO', 'BANKROLL-GUARDIAN', `[RESTORE] ${sport}: DD ${sItem.drawdown_pct.toFixed(1)}% ROI ${sItem.roi_pct?.toFixed(1) || 'n/a'}% — ${outcome}`);
+    newAlerts.push({ sport, severity: 'info', action: 'RESTORED', message: `${sport}: recuperou — ${outcome}` });
   }
 
   if (!newAlerts.length) return;
@@ -14584,15 +14591,11 @@ async function handleAdmin(token, chatId, command, callerSport = 'esports') {
       }
       const isSplit = sportArg === 'lol' || sportArg === 'dota2';
       if (isUnpause) {
-        if (isSplit) {
-          _splitBucketShadow.delete(sportArg);
-          _bankrollAutoShadowed.delete(sportArg);
-        } else if (SPORTS[sportArg]) {
-          SPORTS[sportArg].shadowMode = false;
-          _bankrollAutoShadowed.delete(sportArg);
-        }
-        log('INFO', 'PAUSE', `${sportArg} UNPAUSED via cmd admin`);
-        await send(token, chatId, `✅ *${sportArg.toUpperCase()}* reativado — tips voltam a ser enviadas`);
+        const stillShadow = _restoreFromRuntimeShadow(sportArg);
+        log('INFO', 'PAUSE', `${sportArg} UNPAUSED via cmd admin${stillShadow ? ' (segue shadow pelo env)' : ''}`);
+        await send(token, chatId, stillShadow
+          ? `ℹ️ *${sportArg.toUpperCase()}* despausado, mas segue em shadow pelo env (${sportArg.toUpperCase()}_SHADOW)`
+          : `✅ *${sportArg.toUpperCase()}* reativado — tips voltam a ser enviadas`);
       } else {
         if (isSplit) {
           _splitBucketShadow.add(sportArg);

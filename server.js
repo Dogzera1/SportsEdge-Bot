@@ -18668,7 +18668,8 @@ setInterval(load, 60000);
     }
     try {
       const grs = require('./lib/gates-runtime-state');
-      const gateKey = `mt_bucket_skip|${market}`;
+      grs.ensureLoaded(db);
+      const gateKey = grs.bucketSkipKey(market);
       // gates_runtime_state.setAuto only accepts numeric — armazenar bucket codes
       // bitmask. Bit 0=<1.6, 1=1.6-2.0, 2=2.0-2.5, 3=2.5-4.0, 4=>4.0.
       const BIT = { '<1.6': 1, '1.6-2.0': 2, '2.0-2.5': 4, '2.5-4.0': 8, '>4.0': 16 };
@@ -30015,7 +30016,11 @@ load();
               }
             }
             if (_gateFired) return;
-          } catch (e) { log('DEBUG', 'TEMPORAL-GATE', `err: ${e.message}`); }
+          } catch (e) {
+            // A real tip whose post-match check could not run is not placed (fail closed); shadow is research.
+            if (!t.isShadow) { _noteFailClosed('temporal_gate', e); _emitSkip('temporal_gate_check_error'); return; }
+            log('DEBUG', 'TEMPORAL-GATE', `err: ${e.message}`);
+          }
         }
 
         // 2026-05-10 P0 brain audit: EV sanity gate (>50% absurdo) replicado
@@ -30091,7 +30096,12 @@ load();
               _stakeUnitsCurrent = adj.adjustedStake;
               _portfolioAdj = adj;
             }
-          } catch (e) { log('DEBUG', 'PORTFOLIO-KELLY', `err: ${e.message}`); }
+          } catch (e) {
+            // Real-only block: without the exposure discount the stake would be oversized, so skip the tip.
+            _noteFailClosed('portfolio_kelly', e);
+            _emitSkip('portfolio_kelly_check_error');
+            return;
+          }
         }
 
         // 2026-05-12: news-impact gate. Fecha gap "news só DM admin, não bloqueia
@@ -30118,7 +30128,12 @@ load();
               _newsImpactFlag = { severity: 'warning', team: impact.team, source: impact.source, title: impact.title.slice(0, 100) };
               log('INFO', 'NEWS-IMPACT', `${sport} ${tipParticipant}: news warning re ${impact.team} (${impact.source}) — tip emitida com flag`);
             }
-          } catch (e) { log('DEBUG', 'NEWS-IMPACT', `gate err: ${e.message}`); }
+          } catch (e) {
+            // Real-only block: an unreadable news check could hide a cancellation/withdrawal, so skip the tip.
+            _noteFailClosed('news_impact', e);
+            _emitSkip('news_impact_check_error');
+            return;
+          }
         }
 
         // 2026-05-06: DAILY_TIP_LIMIT enforcement server-side. Antes só ML path
@@ -30219,7 +30234,8 @@ load();
               const bucketBit = oddVal < 1.6 ? 1 : oddVal < 2.0 ? 2 : oddVal < 2.5 ? 4 : oddVal < 4.0 ? 8 : 16;
               const bucketName = oddVal < 1.6 ? '<1.6' : oddVal < 2.0 ? '1.6-2.0' : oddVal < 2.5 ? '2.0-2.5' : oddVal < 4.0 ? '2.5-4.0' : '>4.0';
               const grs = require('./lib/gates-runtime-state');
-              const skipMaskMl = grs.getGateValue(sport, `mt_bucket_skip|${mlMarketType}`);
+              grs.ensureLoaded(db);
+              const skipMaskMl = grs.getGateValue(sport, grs.bucketSkipKey(mlMarketType));
               if (Number.isFinite(skipMaskMl) && skipMaskMl & bucketBit) {
                 log('INFO', 'RISK-CAP', `${sport}/${mlMarketType}/odd=${oddVal} bucket=${bucketName} in skip mask ${skipMaskMl} — BLOQUEADO`);
                 sendJson(res, { ok: false, skipped: true, reason: 'bucket_skip', sport, market: mlMarketType, odd: oddVal, bucket: bucketName, skip_mask: skipMaskMl });
@@ -30728,6 +30744,7 @@ load();
             WHERE sport = ? AND event_name = ? AND result IS NULL
               AND sent_at > datetime('now', '-48 hours')
               AND (archived IS NULL OR archived = 0)
+              AND COALESCE(is_shadow, 0) = 0
           `).all(sport, eventName);
           // 2026-05-03 FIX: parseStakeUnits robusto contra "1,5u" (vírgula PT) +
           // " 1.5 u" (whitespace). Antes simple replace(/u/i,'') deixava vírgula

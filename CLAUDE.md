@@ -575,12 +575,16 @@ Inclui disclaimer "research-only" no payload (P2-compliant).
 
 ### Cap manual de stake per (sport, market, conf)
 
-Hierarquia de override Kelly mult (mais específico ganha):
-1. `KELLY_<SPORT>_<MARKET>_<CONF>` — ex: `KELLY_TENNIS_HANDICAP_GAMES_MEDIA=0.40`
-2. `KELLY_<SPORT>_<CONF>` — ex: `KELLY_CS_BAIXA=0.30`
-3. `KELLY_<CONF>` — ex: `KELLY_BAIXA=0.50`
-4. Default kelly_mult per sport (gates_runtime_state)
+Hierarquia de override da **fração base** de Kelly (mais específico ganha). O valor SUBSTITUI a fração
+base (defaults ML: ALTA 0.15 / MÉDIA 0.10 / BAIXA 0.0625) — não é multiplicador nem teto: pra cortar
+stake, use valor MENOR que o default. Aceito 0 < v ≤ 0.50; o produto final é cortado em 0.15
+(`KELLY_PRODUCT_CAP_FRAC`, só pode apertar).
+1. `KELLY_<SPORT>_<MARKET>_<CONF>` — ex: `KELLY_TENNIS_HANDICAP_GAMES_MEDIA=0.05` (também aceita `HANDICAPGAMES`)
+2. `KELLY_<SPORT>_<CONF>` — ex: `KELLY_CS_BAIXA=0.04`
+3. `KELLY_<CONF>` — ex: `KELLY_BAIXA=0.05`
+4. Auto-tune (`kelly_mult` em gates_runtime_state) × default, senão default × mult do sport
 
+Market tips usam sempre conf `BAIXA` no Kelly (a conf gravada é por EV, só display): override de MT = `_BAIXA`.
 Use pra leaks com sample <20 (abaixo do learner threshold).
 
 ### Promover sport/market manualmente
