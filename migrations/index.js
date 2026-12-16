@@ -3804,6 +3804,15 @@ const migrations = [
       db.exec('DROP INDEX IF EXISTS idx_football_elo_team; DROP TABLE IF EXISTS football_elo;');
     },
   },
+  {
+    id: '144_drop_odds_history',
+    up(db) {
+      // The /log-odds-history writer never sent its auth token (every call 401, swallowed), so the table
+      // stayed empty; pinnacle_odds is the odds change log. Writer, readers and cleanup cron removed 2026-12-16.
+      db.exec('DROP INDEX IF EXISTS idx_odds_sport; DROP INDEX IF EXISTS idx_odds_history_recorded_at; '
+        + 'DROP TABLE IF EXISTS odds_history;');
+    },
+  },
 ];
 
 function applyMigrations(db) {

@@ -617,8 +617,7 @@
       (f2.recent && f2.recent.length ? ' · últimos: ' + f2.recent.join('') : '') + '<br/>' +
       'H2H: ' + (h2h.totalMatches != null ? h2h.totalMatches : 0) + ' jogos · ' +
       (m.team1 || 'T1') + ' ' + (h2h.t1Wins != null ? h2h.t1Wins : 0) + ' × ' +
-      (h2h.t2Wins != null ? h2h.t2Wins : 0) + ' ' + (m.team2 || 'T2') +
-      '<br/>Movimento de odds (pontos no DB): ' + (en.oddsMovementPoints != null ? en.oddsMovementPoints : 0);
+      (h2h.t2Wins != null ? h2h.t2Wins : 0) + ' ' + (m.team2 || 'T2');
 
     const da = data.draftAnalysis || {};
     const ds = document.getElementById('res-draft-summary');

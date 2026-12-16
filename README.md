@@ -1384,7 +1384,6 @@ SYSTEM_ALERTS_TOKEN=<token>        # alertas roteados
 
 ```env
 DEEPSEEK_API_KEY=sk-...
-CLAUDE_API_KEY=                    # opcional, fallback
 THE_ODDS_API_KEY=<key>
 ODDS_API_KEY=<key>                 # OddsPapi (legacy)
 PINNACLE_LOL=true

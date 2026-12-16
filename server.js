@@ -4731,7 +4731,7 @@ function _appendAdminAudit(req, success, reason) {
 function _isIpInAllowlist(ip) {
   // 2026-05-20 CRITICAL FIX: loopback IPs SEMPRE permitidos (IPC interno).
   // bot.js → server.js via 127.0.0.1 não pode ser bloqueado pelo allowlist
-  // OR /record-tip, /claude, /log-odds-history, /save-user, etc. quebram TODOS.
+  // OR /record-tip, /claude, /save-user, etc. quebram TODOS.
   // Detectado em logs prod: 'AUTO-TENNIS record-tip falhou ... ip_not_authorized'.
   if (!ip) return true; // sem IP = chamada interna pre-handler
   if (ip === '127.0.0.1' || ip === '::1' || ip === 'localhost' || ip.startsWith('::ffff:127.')) return true;
@@ -4884,7 +4884,6 @@ const ADMIN_ROUTES_POST = new Set([
   '/save-user',
   '/record-tip',
   '/log-tip-factors',
-  '/log-odds-history',
   '/resync-stats',
   '/reset-tips',
   '/settle',
@@ -4920,7 +4919,7 @@ const EXPENSIVE_ROUTES = new Set([
   '/mma-odds',
 ]);
 
-/** Forma + H2H + histórico de odds gravado (mesma lógica que /team-form, /h2h, /odds-movement). */
+/** Forma + H2H (mesma lógica que /team-form, /h2h). */
 function lolEnrichmentFromDb(t1, t2, game = 'lol') {
   const days = 45;
   const limit = 10;
@@ -4962,17 +4961,7 @@ function lolEnrichmentFromDb(t1, t2, game = 'lol') {
     else if (!isDraw) t2w++;
   }
   const h2h = { totalMatches: rows.length, t1Wins: t1w, t2Wins: t2w };
-  const matchKey = `${norm(t1)}_${norm(t2)}`;
-  const history = stmts.getOddsMovement.all('esports', matchKey);
-  const oddsMovement = {
-    history: history.map(h => ({
-      odds_t1: h.odds_p1,
-      odds_t2: h.odds_p2,
-      bookmaker: h.bookmaker,
-      recorded_at: h.recorded_at
-    }))
-  };
-  return { form1, form2, h2h, oddsMovement };
+  return { form1, form2, h2h };
 }
 
 /** WR médio pro play por lado + linha por rota (espelha lógica do bot / champ-winrates). */
@@ -31191,57 +31180,6 @@ load();
     return;
   }
 
-  if (p === '/log-odds-history' && req.method === 'POST') {
-    // SEC P0 2026-05-27: token gate + rate-limit + bookmaker whitelist + outlier reject.
-    // Antes UNAUTH → atacante injeta Pinnacle odds falsas → CLV calib corrompida → tips
-    // em prices fora mercado. Vetor adversarial audit confirmado.
-    const tokenRequired = !/^(0|false|no)$/i.test(String(process.env.LOG_ODDS_TOKEN_REQUIRED ?? 'true'));
-    if (tokenRequired) {
-      const expected = String(process.env.LOG_ODDS_TOKEN || process.env.RECORD_TIP_TOKEN || '').trim();
-      const got = String(req.headers['x-log-odds-token'] || req.headers['x-record-tip-token'] || '').trim();
-      if (!expected || got !== expected) { sendJson(res, { ok: false, error: 'unauthorized' }, 401); return; }
-    }
-    // Rate-limit per-IP 120/min (mirror /save-user pattern, generoso pra ingest legítimo)
-    const _ipLO = String(req.socket?.remoteAddress || '');
-    if (_ipLO) {
-      global._logOddsRateMap = global._logOddsRateMap || new Map();
-      const _nowLO = Date.now();
-      const curLO = global._logOddsRateMap.get(_ipLO) || { count: 0, windowStart: _nowLO };
-      if (_nowLO - curLO.windowStart > 60_000) { curLO.count = 0; curLO.windowStart = _nowLO; }
-      curLO.count++;
-      global._logOddsRateMap.set(_ipLO, curLO);
-      if (curLO.count > 120) { sendJson(res, { ok: false, error: 'rate_limit' }, 429); return; }
-      if (global._logOddsRateMap.size > 200) {
-        for (const [k, v] of global._logOddsRateMap) if (_nowLO - v.windowStart > 5*60_000) global._logOddsRateMap.delete(k);
-      }
-    }
-    _readPostBody(req, res, (body) => {
-      if (body == null) return;
-      try {
-        const t = safeParse(body, {});
-        const sport = parsed.query.sport || t.sport || 'esports';
-        const matchKey = clampStr(t.matchKey, 128);
-        const p1 = clampStr(t.p1, 120);
-        const p2 = clampStr(t.p2, 120);
-        const o1 = parseFiniteNumber(t.oddsP1);
-        const o2 = parseFiniteNumber(t.oddsP2);
-        const bm = clampStr(t.bookmaker, 60) || '?';
-        // Outlier reject: odds <1.05 ou >50 = fake/sanity-fail (Pinnacle nunca tem)
-        if (!matchKey || !p1 || !p2 || !o1 || !o2 || o1 < 1.05 || o1 > 50 || o2 < 1.05 || o2 > 50) {
-          sendJson(res, { ok: false, error: 'invalid_or_outlier' }); return;
-        }
-        // Bookmaker whitelist (anti-spoof, defense in depth)
-        const ALLOWED_BM = new Set(['?','pinnacle','bet365','betfair','betano','betsson','superbet','novibet','pixbet','sportingbet','stake','kto','blaze','rivalo']);
-        if (bm !== '?' && !ALLOWED_BM.has(bm.toLowerCase())) {
-          sendJson(res, { ok: false, error: 'bookmaker_not_whitelisted' }, 400); return;
-        }
-        stmts.insertOddsHistory.run(sport, matchKey, p1, p2, o1, o2, bm);
-        sendJson(res, { ok: true });
-      } catch(e) { sendJson(res, { ok: false, error: e.message }); }
-    });
-    return;
-  }
-
   if (p === '/resync-stats' && req.method === 'POST') {
     _readPostBody(req, res, async (body) => {
       if (body == null) return;
@@ -38220,8 +38158,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
           enrichSummary: {
             form1: enrich.form1,
             form2: enrich.form2,
-            h2h: enrich.h2h,
-            oddsMovementPoints: enrich.oddsMovement?.history?.length || 0
+            h2h: enrich.h2h
           },
           roleImpact,
           objectives,
@@ -38452,22 +38389,11 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
     return;
   }
 
-  if (p === '/odds-movement') {
-    const t1 = parsed.query.team1 || '', t2 = parsed.query.team2 || '';
-    const sport = parsed.query.sport || 'esports';
-    const matchKey = `${norm(t1)}_${norm(t2)}`;
-    const history = stmts.getOddsMovement.all(sport, matchKey);
-    sendJson(res, { match: `${t1} vs ${t2}`, history: history.map(h => ({
-      odds_t1: h.odds_p1, odds_t2: h.odds_p2, bookmaker: h.bookmaker, recorded_at: h.recorded_at
-    })) });
-    return;
-  }
-
   // ── DB Status ──
   if (p === '/db-status') {
     const sport = parsed.query.sport || 'esports';
     try {
-      const s = stmts.getDBStatus.get(sport, sport, sport, sport, sport, sport);
+      const s = stmts.getDBStatus.get(sport, sport, sport, sport, sport);
       sendJson(res, s || {});
     } catch(e) { sendJson(res, { error: e.message }, 500); }
     return;
@@ -40647,11 +40573,6 @@ server.listen(PORT, BIND_HOST, () => {
     if (r.ok) log('INFO', 'GOLGG', `Role impact sync diário: ${r.written} linha(s)`);
     else log('WARN', 'GOLGG', `Sync diário falhou: ${r.error}`);
   }), 24 * 60 * 60 * 1000);
-
-  // Cleanup de DB
-  setInterval(_wrapServerCron('clean_old_odds', () => {
-    try { stmts.cleanOldOdds.run(); } catch (e) { /* prepared stmt pode falhar; cron heartbeat captura */ throw e; }
-  }), 6 * 60 * 60 * 1000);
 
   // 2026-05-28 (audit P0 banco): retention unificado nas 6 log tables sem
   // cleanup (tip_factor_log, bankroll_drift_log, mt/ml_auto_promote_log,

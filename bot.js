@@ -2351,22 +2351,6 @@ function checkSharpLine(odds, tipParticipant, team1, team2) {
   return { ok: true, sharpOdd, betOdd };
 }
 
-// ── Odds history logging (1x por análise) ──
-const _oddsHistoryLogged = new Map(); // matchId → lastLoggedAt
-function logOddsHistory(sport, matchId, p1, p2, odds) {
-  if (!odds?.t1 || !odds?.t2) return;
-  const key = `${sport}_${matchId}`;
-  const lastLog = _oddsHistoryLogged.get(key) || 0;
-  if (Date.now() - lastLog < 5 * 60 * 1000) return; // max 1x a cada 5min por match
-  _oddsHistoryLogged.set(key, Date.now());
-  // Fire-and-forget — não bloquear a análise
-  serverPost('/log-odds-history', {
-    sport, matchKey: String(matchId), p1, p2,
-    oddsP1: parseFloat(odds.t1) || 0, oddsP2: parseFloat(odds.t2) || 0,
-    bookmaker: odds.bookmaker || '?'
-  }).catch(() => {});
-}
-
 function serverPost(path, body, sport, extraHeaders) {
   return new Promise((resolve, reject) => {
     const s = JSON.stringify(body);
@@ -10324,10 +10308,9 @@ async function fetchEnrichment(match) {
       serverGet(`/team-form?team=${encodeURIComponent(t1)}&game=${game}`).catch(() => null),
       serverGet(`/team-form?team=${encodeURIComponent(t2)}&game=${game}`).catch(() => null),
       serverGet(`/h2h?team1=${encodeURIComponent(t1)}&team2=${encodeURIComponent(t2)}&game=${game}`).catch(() => null),
-      serverGet(`/odds-movement?team1=${encodeURIComponent(t1)}&team2=${encodeURIComponent(t2)}`).catch(() => null),
     ];
     const out = await Promise.all(parts);
-    data.form1 = out[0]; data.form2 = out[1]; data.h2h = out[2]; data.oddsMovement = out[3];
+    data.form1 = out[0]; data.form2 = out[1]; data.h2h = out[2];
   } catch(e) { log('WARN', 'ENRICH', `Erro ao buscar enrichment para ${match?.team1} vs ${match?.team2}: ${e.message}`); }
   return data;
 }
@@ -10346,13 +10329,6 @@ function buildEnrichmentSection(match, enrich) {
   if (h?.totalMatches > 0 || h?.totalGames > 0) {
     const total = h.totalMatches || h.totalGames || 0;
     txt += `\nH2H: ${t1} ${h.t1Wins}-${h.t2Wins} ${t2} (${total} jogos)\n`;
-  }
-  const om = enrich.oddsMovement;
-  if (om?.history?.length >= 2) {
-    const first = om.history[0], last = om.history[om.history.length - 1];
-    const p1Key = 'odds_t1', p2Key = 'odds_t2';
-    const dir1 = parseFloat(last[p1Key]) < parseFloat(first[p1Key]) ? 'caindo (sharp money?)' : 'subindo';
-    txt += `\nLINE MOVEMENT:\nAbertura: ${t1}=${first[p1Key]} | ${t2}=${first[p2Key]}\nAtual: ${t1}=${last[p1Key]} | ${t2}=${last[p2Key]}\n${t1}: odds ${dir1}\n`;
   }
   if (match.game === 'lol') {
     const patchMeta = process.env.LOL_PATCH_META || '⚠️ Patch meta não configurado';
@@ -17325,7 +17301,6 @@ async function _pollDotaInner(runOnce = false) {
         _dotaCycleSkips.stale_odds++;
         continue;
       }
-      logOddsHistory('dota2', match.id, match.team1, match.team2, o);
 
       // ── Forma + H2H ──
       const [form1, form2, h2h] = await Promise.all([
@@ -19469,7 +19444,6 @@ async function pollTennis(runOnce = false) {
           logRejection('tennis', `${match.team1} vs ${match.team2}`, 'odds_stale', { age: oddsAgeStr(o) });
           continue;
         }
-        logOddsHistory('tennis', match.id, match.team1, match.team2, o);
 
         const matchTime = match.time ? new Date(match.time).toLocaleString('pt-BR', {
           timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit',

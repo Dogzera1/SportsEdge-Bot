@@ -10,7 +10,7 @@
  *   node scripts/predict.js [--sport lol|tennis|all] [--min-edge N]
  *
  * Requer que a tabela matches e match_results estejam populadas.
- * Para odds ao vivo, use o bot principal; este script usa odds armazenadas em odds_history.
+ * Sem odds: o edge é calculado contra 2.00/2.00 (para odds ao vivo, use o bot principal).
  */
 
 require('dotenv').config({ override: true });
@@ -66,24 +66,6 @@ function buildH2H(db, t1, t2, game, cutoff = null) {
   return { t1Wins, t2Wins, total: rows.length };
 }
 
-function getLastOdds(db, sport, p1, p2) {
-  const row = db.prepare(`
-    SELECT odds_p1, odds_p2 FROM odds_history
-    WHERE sport = ?
-      AND (
-        (lower(participant1) LIKE lower(?) AND lower(participant2) LIKE lower(?))
-        OR (lower(participant1) LIKE lower(?) AND lower(participant2) LIKE lower(?))
-      )
-    ORDER BY recorded_at DESC LIMIT 1
-  `).get(sport, `%${p1.slice(0, 8)}%`, `%${p2.slice(0, 8)}%`, `%${p2.slice(0, 8)}%`, `%${p1.slice(0, 8)}%`);
-  return row;
-}
-
-function formatEdge(edge) {
-  const sign = edge >= 0 ? '+' : '';
-  return `${sign}${round2(edge)}pp`;
-}
-
 // ── LoL Predictions ────────────────────────────────────────────────────────
 
 function predictLol(db, stmts) {
@@ -128,11 +110,8 @@ function predictLol(db, stmts) {
 
     if (form1.games < 2 && form2.games < 2) continue;
 
-    const oddsRow = getLastOdds(db, 'esports', m.team1, m.team2);
-    const odds = oddsRow ? { t1: String(oddsRow.odds_p1), t2: String(oddsRow.odds_p2) } : null;
-
     const enrich = { form1, form2, h2h };
-    const ml = esportsPreFilter(null, odds || { t1: '2.00', t2: '2.00' }, enrich, false, null, null, stmts);
+    const ml = esportsPreFilter(null, { t1: '2.00', t2: '2.00' }, enrich, false, null, null, stmts);
 
     const edge = ml.t1Edge >= ml.t2Edge ? ml.t1Edge : ml.t2Edge;
     if (edge < minEdgeArg) continue;
@@ -140,19 +119,11 @@ function predictLol(db, stmts) {
     shown++;
     const favorite = ml.modelP1 >= ml.modelP2 ? m.team1 : m.team2;
     const favProb  = Math.max(ml.modelP1, ml.modelP2);
-    const pick     = ml.direction === 't1' ? m.team1 : m.team2;
-    const edgeFmt  = formatEdge(ml.direction === 't1' ? ml.t1Edge : ml.t2Edge);
 
     console.log(`  ${m.team1} vs ${m.team2} [${m.league || '?'}]`);
     if (m.match_time) console.log(`    ⏰ ${m.match_time}`);
     console.log(`    Modelo: ${m.team1} ${round2(ml.modelP1 * 100)}% | ${m.team2} ${round2(ml.modelP2 * 100)}%`);
-    if (odds) {
-      console.log(`    Odds: ${m.team1} @ ${oddsRow.odds_p1} | ${m.team2} @ ${oddsRow.odds_p2}`);
-      console.log(`    ${ml.pass ? '✅' : '❌'} Pick: ${pick} | Edge: ${edgeFmt} | Fatores: [${ml.factorActive?.join(', ')}]`);
-    } else {
-      console.log(`    (sem odds registradas)`);
-      console.log(`    Favorito: ${favorite} (${round2(favProb * 100)}%) | Fatores: [${ml.factorActive?.join(', ')}]`);
-    }
+    console.log(`    Favorito: ${favorite} (${round2(favProb * 100)}%) | Fatores: [${ml.factorActive?.join(', ')}]`);
 
     console.log(`    Forma: ${m.team1} ${form1.wins}W-${form1.losses}L (${round2(form1.winRate)}%) | ${m.team2} ${form2.wins}W-${form2.losses}L (${round2(form2.winRate)}%)`);
     if (h2h.total > 0) {
