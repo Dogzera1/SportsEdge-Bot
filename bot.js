@@ -15739,8 +15739,9 @@ async function handleFairOdds(token, chatId, sport) {
     const slice = withOdds.slice(0, 10);
 
     if (sport === 'football') {
-      const { calcFootballScore } = require('./lib/football-ml');
-
+      // Trained Poisson (the model behind football tips). calcFootballScore with no form/H2H/standings
+      // returned the de-vigged market itself, so the "model" shown here used to be the bookie.
+      let fbSkipped = 0;
       for (const m of slice) {
         const oH = parseFloat(m.odds?.h), oD = parseFloat(m.odds?.d), oA = parseFloat(m.odds?.a);
         if (!oH || !oD || !oA || oH <= 1 || oD <= 1 || oA <= 1) continue;
@@ -15751,19 +15752,10 @@ async function handleFairOdds(token, chatId, sport) {
         const mktH = (rawH/totalVig*100).toFixed(1);
         const mktA = (rawA/totalVig*100).toFixed(1);
 
-        const homeFormData = null, awayFormData = null, h2hData = { results: [] };
-        const enrichTag = ' _(home adv. aplicado)_';
-
-        const mlScore = calcFootballScore(
-          { form: homeFormData?.form || null, homeForm: homeFormData?.homeForm || null, goalsFor: homeFormData?.goalsFor ?? null, goalsAgainst: homeFormData?.goalsAgainst ?? null, position: null, fatigue: 7 },
-          { form: awayFormData?.form || null, awayForm: awayFormData?.awayForm || null, goalsFor: awayFormData?.goalsFor ?? null, goalsAgainst: awayFormData?.goalsAgainst ?? null, position: null, fatigue: 7 },
-          h2hData,
-          { h: oH, d: oD, a: oA, ou25: m.odds?.ou25 ? { over: parseFloat(m.odds.ou25.over), under: parseFloat(m.odds.ou25.under) } : null },
-          {}
-        );
-        if (!mlScore || mlScore.reason === 'sem_odds_validas') continue;
-
-        const mH = mlScore.modelH, mD = mlScore.modelD, mA = mlScore.modelA;
+        const fb = predictFootballTrained({ teamHome: m.team1, teamAway: m.team2, league: m.league || '', db });
+        if (!fb) { fbSkipped++; continue; }
+        const enrichTag = ' _(Poisson treinado)_';
+        const mH = +(fb.pH * 100).toFixed(1), mD = +(fb.pD * 100).toFixed(1), mA = +(fb.pA * 100).toFixed(1);
         const edgeH = (mH - parseFloat(mktH)).toFixed(1);
         const edgeA = (mA - parseFloat(mktA)).toFixed(1);
 
@@ -15777,6 +15769,7 @@ async function handleFairOdds(token, chatId, sport) {
         txt += `  🤖 Modelo${enrichTag}: \`${(100/mH).toFixed(2)}\`/\`${(100/mD).toFixed(2)}\`/\`${(100/mA).toFixed(2)}\`\n`;
         txt += `  📊 P: *${mH}%* / *${mD}%* / *${mA}%* | Edge Casa: ${parseFloat(edgeH)>=0?'+':''}${edgeH}pp | Fora: ${parseFloat(edgeA)>=0?'+':''}${edgeA}pp\n\n`;
       }
+      if (fbSkipped) txt += `_${fbSkipped} jogo(s) sem time/liga no modelo treinado._\n`;
 
     } else {
       // LoL, MMA, Tennis — obtém enrich de cada esporte
