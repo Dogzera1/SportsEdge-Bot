@@ -7728,7 +7728,7 @@ async function _mtTryRecordAndShouldDm({ sport, recordSport, match, tip, stake, 
   if (tip && typeof tip === 'object' && !Array.isArray(tip.gates_evaluated)) {
     try {
       const _mtp = require('./lib/market-tip-processor');
-      const _upper = String(sport || '').toUpperCase();
+      const _upper = sportEnvAlias(String(sport || '').toUpperCase()) || String(sport || '').toUpperCase();
       const _evMin = parseFloat(process.env[`${_upper}_MARKET_TIP_MIN_EV`] ?? process.env.MARKET_TIP_MIN_EV ?? '8');
       const _pmMin = parseFloat(process.env[`${_upper}_MARKET_TIP_MIN_PMODEL`] ?? process.env.MARKET_TIP_MIN_PMODEL ?? '0.55');
       const _r = _mtp.shouldSendMarketTip(tip, { minEv: _evMin, minPmodel: _pmMin, sport });

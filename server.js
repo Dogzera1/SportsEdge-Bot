@@ -16602,7 +16602,7 @@ setInterval(load, 60000);
         WEEKLY_DIGEST_AUTO: !/^(0|false|no)$/i.test(String(process.env.WEEKLY_DIGEST_AUTO ?? 'true')),
         MT_RESTORE_AUTO: !/^(0|false|no)$/i.test(String(process.env.MT_RESTORE_AUTO ?? 'true')),
         DB_BACKUP_AUTO: !/^(0|false|no)$/i.test(String(process.env.DB_BACKUP_AUTO ?? 'true')),
-        NIGHTLY_RETRAIN_AUTO: /^true$/i.test(String(process.env.NIGHTLY_RETRAIN_AUTO || '')),
+        NIGHTLY_RETRAIN_AUTO: !/^(0|false|no)$/i.test(String(process.env.NIGHTLY_RETRAIN_AUTO ?? 'true')),
         AUTO_VOID_STUCK_AUTO: !/^(0|false|no)$/i.test(String(process.env.AUTO_VOID_STUCK_AUTO ?? 'true')),
         BRIER_AUTO_EV_CAP: !/^(0|false|no)$/i.test(String(process.env.BRIER_AUTO_EV_CAP ?? 'true')),
         LIVE_RISK_MONITOR_AUTO: !/^(0|false|no)$/i.test(String(process.env.LIVE_RISK_MONITOR_AUTO ?? 'true')),
@@ -32131,17 +32131,18 @@ load();
       const sports = ['tennis', 'esports', 'darts', 'cs', 'valorant', 'mma', 'snooker', 'football'];
       const _bl = getBaseline();
       const out = { at: new Date().toISOString(), flags: {
-        CLV_AUTO_KELLY: /^true$/i.test(String(process.env.CLV_AUTO_KELLY || '')),
-        BRIER_AUTO_EV_CAP: /^true$/i.test(String(process.env.BRIER_AUTO_EV_CAP || '')),
+        CLV_AUTO_KELLY: !/^(0|false|no)$/i.test(String(process.env.CLV_AUTO_KELLY ?? 'true')),
+        BRIER_AUTO_EV_CAP: !/^(0|false|no)$/i.test(String(process.env.BRIER_AUTO_EV_CAP ?? 'true')),
         LEAGUE_BLEED_AUTO: /^true$/i.test(String(process.env.LEAGUE_BLEED_AUTO || '')),
         SPORT_PERF_AUTO: /^true$/i.test(String(process.env.SPORT_PERF_AUTO || '')),
-        NIGHTLY_RETRAIN_AUTO: /^true$/i.test(String(process.env.NIGHTLY_RETRAIN_AUTO || '')),
-        AUTO_ROLLBACK_ON_REGRESSION: /^true$/i.test(String(process.env.AUTO_ROLLBACK_ON_REGRESSION || '')),
+        NIGHTLY_RETRAIN_AUTO: !/^(0|false|no)$/i.test(String(process.env.NIGHTLY_RETRAIN_AUTO ?? 'true')),
+        // The nightly retrain always spawns the isotonic refresh with AUTO_ROLLBACK_ON_REGRESSION=true.
+        AUTO_ROLLBACK_ON_REGRESSION: !/^(0|false|no)$/i.test(String(process.env.NIGHTLY_RETRAIN_AUTO ?? 'true')),
         TIME_OF_DAY_AUTO: /^true$/i.test(String(process.env.TIME_OF_DAY_AUTO || '')),
         CORRELATION_AUTO: /^true$/i.test(String(process.env.CORRELATION_AUTO || '')),
-        LIVE_RISK_MONITOR_AUTO: /^true$/i.test(String(process.env.LIVE_RISK_MONITOR_AUTO || '')),
+        LIVE_RISK_MONITOR_AUTO: !/^(0|false|no)$/i.test(String(process.env.LIVE_RISK_MONITOR_AUTO ?? 'true')),
         THRESHOLD_AUTO_APPLY: /^true$/i.test(String(process.env.THRESHOLD_AUTO_APPLY || '')),
-        AUTONOMY_DIGEST_AUTO: /^true$/i.test(String(process.env.AUTONOMY_DIGEST_AUTO || '')),
+        AUTONOMY_DIGEST_AUTO: !/^(0|false|no)$/i.test(String(process.env.AUTONOMY_DIGEST_AUTO ?? 'true')),
       }, sports: [] };
       const dynThresholds = db.prepare(`SELECT sport, key, value FROM dynamic_thresholds`).all();
       const dynBySport = {};
@@ -34669,7 +34670,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
 
   // Brier → EV cap feedback loop. Calcula Brier realizado 30d por sport, compara
   // com baseline e sugere redução/acréscimo no EV_SANITY_MAX. Bot refresh-cacheia e
-  // `evCeilingFor()` subtrai a redução antes do gate. Default OFF (BRIER_AUTO_EV_CAP).
+  // `evCeilingFor()` subtrai a redução antes do gate. Default ON (desliga com BRIER_AUTO_EV_CAP=false).
   //
   // Regra:
   //   delta = brier_current − brier_baseline
