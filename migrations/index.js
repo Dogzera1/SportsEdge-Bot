@@ -3796,6 +3796,14 @@ const migrations = [
       addColumnIfMissing(db, 'tips', 'match_start_at', 'match_start_at TEXT');
     },
   },
+  {
+    id: '143_drop_football_elo',
+    up(db) {
+      // The football Elo was removed from the code on 2026-12-16 (it only learned from settled
+      // football tips: 102 teams, 2-3 games each). Nothing reads or writes the table any more.
+      db.exec('DROP INDEX IF EXISTS idx_football_elo_team; DROP TABLE IF EXISTS football_elo;');
+    },
+  },
 ];
 
 function applyMigrations(db) {
