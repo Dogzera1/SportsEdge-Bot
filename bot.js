@@ -654,8 +654,10 @@ const _integritySync = /^(1|true|yes)$/i.test(String(process.env.BOOT_INTEGRITY_
 function _runIntegrityCheck() {
   try {
     const t0 = Date.now();
-    const row = db.prepare('PRAGMA integrity_check').get();
-    const result = row?.integrity_check || 'unknown';
+    // quick_check: same page/b-tree corruption checks as integrity_check (what OOM/WAL crashes break) minus
+    // index-vs-table content matching; 1.4s vs ~9.5s blocking the bot's event loop on a 490MB DB.
+    const row = db.prepare('PRAGMA quick_check').get();
+    const result = row?.quick_check || 'unknown';
     const dt = Date.now() - t0;
     global._bootIntegrityCheckedAt = Date.now();
     if (result === 'ok') {
@@ -10300,7 +10302,7 @@ async function collectGameContext(game, matchId, team1, team2) {
 
 async function fetchEnrichment(match) {
   const game = match.game;
-  const data = { form1: null, form2: null, h2h: null, oddsMovement: null };
+  const data = { form1: null, form2: null, h2h: null };
   try {
     const t1 = match.team1 || match.participant1_name;
     const t2 = match.team2 || match.participant2_name;
@@ -15618,8 +15620,7 @@ function mmaRecordToEnrich(record1, record2) {
   return {
     form1: parse(record1),
     form2: parse(record2),
-    h2h: { t1Wins: 0, t2Wins: 0, totalMatches: 0 },
-    oddsMovement: null
+    h2h: { t1Wins: 0, t2Wins: 0, totalMatches: 0 }
   };
 }
 
@@ -15651,8 +15652,7 @@ function rankingToEnrich(rankStr1, rankStr2, surface = 'dura') {
   return {
     form1: { wins: wr1, losses: wr2, winRate: wr1 },
     form2: { wins: wr2, losses: wr1, winRate: wr2 },
-    h2h: { t1Wins: 0, t2Wins: 0, totalMatches: 0 },
-    oddsMovement: null
+    h2h: { t1Wins: 0, t2Wins: 0, totalMatches: 0 }
   };
 }
 
@@ -15760,7 +15760,7 @@ async function handleFairOdds(token, chatId, sport) {
 
       // LoL: usa DB local. MMA/Tennis: ESPN. Roda em paralelo para LoL, serial para outros.
       const enrichments = sport === 'lol'
-        ? await Promise.all(slice.map(m => fetchEnrichment(m).catch(() => ({ form1: null, form2: null, h2h: null, oddsMovement: null }))))
+        ? await Promise.all(slice.map(m => fetchEnrichment(m).catch(() => ({ form1: null, form2: null, h2h: null }))))
         : await Promise.all(slice.map(async m => {
             if (sport === 'mma') {
               const espn = findEspnFight(espnFightsForFair, m.team1, m.team2);
@@ -15798,15 +15798,15 @@ async function handleFairOdds(token, chatId, sport) {
                 if (t2) rec2 = t2;
               }
               if (rec1 || rec2) return mmaRecordToEnrich(rec1, rec2);
-              return { form1: null, form2: null, h2h: null, oddsMovement: null };
+              return { form1: null, form2: null, h2h: null };
             } else if (sport === 'tennis') {
               const tour = (m.sport_key || '').includes('_wta_') ? 'WTA' : 'ATP';
               const rankList = tour === 'WTA' ? espnRankingsForFair.wta : espnRankingsForFair.atp;
               const rank1 = getTennisPlayerRank(rankList, m.team1);
               const rank2 = getTennisPlayerRank(rankList, m.team2);
-              return rankingToEnrich(rank1, rank2) || { form1: null, form2: null, h2h: null, oddsMovement: null };
+              return rankingToEnrich(rank1, rank2) || { form1: null, form2: null, h2h: null };
             }
-            return { form1: null, form2: null, h2h: null, oddsMovement: null };
+            return { form1: null, form2: null, h2h: null };
           }));
 
       for (let i = 0; i < slice.length; i++) {
@@ -17312,8 +17312,7 @@ async function _pollDotaInner(runOnce = false) {
       const enrich = {
         form1: form1?.winRate != null ? { winRate: form1.winRate / 100, recent: form1.recent || [] } : null,
         form2: form2?.winRate != null ? { winRate: form2.winRate / 100, recent: form2.recent || [] } : null,
-        h2h: h2h?.totalMatches > 0 ? { t1Wins: h2h.t1Wins, t2Wins: h2h.t2Wins, total: h2h.totalMatches } : null,
-        oddsMovement: null
+        h2h: h2h?.totalMatches > 0 ? { t1Wins: h2h.t1Wins, t2Wins: h2h.t2Wins, total: h2h.totalMatches } : null
       };
 
       // ── Live stats (OpenDota + PandaScore em paralelo) ──
@@ -18659,7 +18658,7 @@ async function pollMma(runOnce = false) {
 
         // ── Pré-filtro ML com dados ESPN (record → win rate) + Sofascore fallback ──
         const hasEspnRecord = !!(rec1 || rec2);
-        let mmaEnrich = hasEspnRecord ? mmaRecordToEnrich(rec1, rec2) : { form1: null, form2: null, h2h: null, oddsMovement: null };
+        let mmaEnrich = hasEspnRecord ? mmaRecordToEnrich(rec1, rec2) : { form1: null, form2: null, h2h: null };
         const sofascoreMma = require('./lib/sofascore-mma');
         // Sofascore: preenche forma quando ESPN/Wiki/Sherdog/Tapology não deram record
         if (!hasEspnRecord) {
@@ -18669,8 +18668,7 @@ async function pollMma(runOnce = false) {
               mmaEnrich = {
                 form1: sofa.form1 || mmaEnrich.form1,
                 form2: sofa.form2 || mmaEnrich.form2,
-                h2h: mmaEnrich.h2h || { t1Wins: 0, t2Wins: 0, totalMatches: 0 },
-                oddsMovement: null
+                h2h: mmaEnrich.h2h || { t1Wins: 0, t2Wins: 0, totalMatches: 0 }
               };
               log('DEBUG', 'AUTO-MMA', `Sofascore event ${sofa.eventId}: ${fight.team1} vs ${fight.team2}`);
               if (sofa.org) fight._org = sofa.org;
@@ -19571,8 +19569,7 @@ async function pollTennis(runOnce = false) {
         const tennisEnrich = {
           form1: pickForm(dbForm1, sofaEnrich?.form1, rankEnrich?.form1),
           form2: pickForm(dbForm2, sofaEnrich?.form2, rankEnrich?.form2),
-          h2h: pickH2h(dbH2h, sofaEnrich?.h2h),
-          oddsMovement: null
+          h2h: pickH2h(dbH2h, sofaEnrich?.h2h)
         };
 
         // Threshold tiered: Slam/Masters com backtest Brier 0.21 suportam edge menor (2.5pp).
@@ -20406,7 +20403,7 @@ async function pollTennis(runOnce = false) {
           };
         } else {
           // Fallback: ranking-based esportsPreFilter
-          mlResultTennis = esportsPreFilter(match, o, tennisEnrich || { form1: null, form2: null, h2h: null, oddsMovement: null }, false, '', null, stmts, { sport: 'tennis' });
+          mlResultTennis = esportsPreFilter(match, o, tennisEnrich || { form1: null, form2: null, h2h: null }, false, '', null, stmts, { sport: 'tennis' });
           if (mlResultTennis.factorCount >= 1 && mlResultTennis.score < envScoreBase) {
             mlResultTennis.pass = false;
           } else {
@@ -22851,7 +22848,6 @@ async function pollTableTennis(runOnce = false) {
           form1: sofa?.form1 || null,
           form2: sofa?.form2 || null,
           h2h: sofa?.h2h || { t1Wins: 0, t2Wins: 0, totalMatches: 0 },
-          oddsMovement: null,
         };
 
         const { esportsPreFilter } = require('./lib/ml');
@@ -23199,7 +23195,6 @@ async function pollCs(runOnce = false) {
           form1: hltvData?.form1 || null,
           form2: hltvData?.form2 || null,
           h2h: hltvData?.h2h || { t1Wins: 0, t2Wins: 0, totalMatches: 0 },
-          oddsMovement: null,
           liveContext: scoreboard,
         };
 
@@ -27368,14 +27363,14 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     if (bootFail) bootFail.processed = true;
     const _t0 = Date.now();
     try {
-      const r = db.pragma('integrity_check', { simple: false });
-      const ok = Array.isArray(r) && r.length === 1 && r[0]?.integrity_check === 'ok';
+      const r = db.pragma('quick_check', { simple: false }); // see _runIntegrityCheck for why not integrity_check
+      const ok = Array.isArray(r) && r.length === 1 && r[0]?.quick_check === 'ok';
       const dur = Date.now() - _t0;
       try { _metrics.gauge('db_integrity_ok', ok ? 1 : 0); } catch (_) {}
       if (ok) {
         log('INFO', 'DB-INTEGRITY', `check ok (${dur}ms)`);
       } else {
-        const issues = (Array.isArray(r) ? r : []).slice(0, 5).map(x => x?.integrity_check || '?').join(' | ');
+        const issues = (Array.isArray(r) ? r : []).slice(0, 5).map(x => x?.quick_check || '?').join(' | ');
         log('ERROR', 'DB-INTEGRITY', `FAIL after ${dur}ms: ${issues}`);
         // FK consistency separado — se foreign_keys=ON, lista violations
         let fkOut = '';
@@ -27387,7 +27382,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
           }
         } catch (_) {}
         if (ADMIN_IDS.size) {
-          const msg = `🚨 *DB integrity_check FAIL*\n\n${issues}${fkOut}\n\n_DB pode estar corrompido. Backup + restore recomendado._`;
+          const msg = `🚨 *DB quick_check FAIL*\n\n${issues}${fkOut}\n\n_DB pode estar corrompido. Backup + restore recomendado._`;
           const routed = _pickTokenForAlert('integrity') || _pickTokenForAlert('system');
           const token = routed?.token;
           if (token) for (const adminId of ADMIN_IDS) await sendDM(token, adminId, msg).catch(() => {});
@@ -30199,22 +30194,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   setInterval(() => runAutoSampleCron(), 60 * 60 * 1000); // 1h
   setTimeout(() => runAutoSampleCron(), 5 * 60 * 1000);   // primeira run após 5min de boot
 
-  // 2026-05-01: Pinnacle drop follower (item #4 da arquitetura review).
-  // Quando Pinnacle dropa >3% em <5min em algum side (sharp money entrou),
-  // outros books seguem em 1-5min. Window de valor curto: capturar tip com
-  // melhor odd do book lagging ANTES de convergir com Pinnacle.
-  //
-  // Defaults conservadores:
-  //   PINNACLE_FOLLOWER_ENABLED=false (opt-in)
-  //   PINNACLE_FOLLOWER_MIN_DROP_PCT=3 (≥3% drop em pinnacle)
-  //   PINNACLE_FOLLOWER_MIN_EV=5 (≥5% EV no book lagging)
-  //   PINNACLE_FOLLOWER_STAKE=1 (1u stake conservador)
-  //
-  // Cooldown 30min por (sport, matchKey) evita re-emit no mesmo movimento.
-  const _pinFollowerLastEmit = new Map(); // sport|matchKey → ts
-  // 2026-06-09: guard pré-match (pinfollow + soft-vs-sharp). NÃO emitir tip de valor
+  // 2026-06-09: guard pré-match (soft-vs-sharp). NÃO emitir tip de valor
   // pre-match em partida que JÁ começou (valor expirou) ou live/finalizada. Caso #3386:
-  // pinfollow emitiu Santos×Coritiba 14:05, jogo acabou 14:00 → tip "fantasma" (casa
+  // um sinal emitiu Santos×Coritiba 14:05, jogo acabou 14:00 → tip "fantasma" (casa
   // voidaria) que ainda alimentou um mis-settle. match.time = horário de início (ISO).
   const _matchStartedOrLive = (match) => {
     const raw = match?.time || match?.beginAt || match?.start_time || match?.commence_time;
@@ -30223,7 +30205,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     return match?.is_live === true
       || /^(live|finished|final|ended|in[_-]?play|closed)$/i.test(String(match?.status || ''));
   };
-  // Shared /record-tip payload + admin DM for the non-model signal paths (pinfollow, soft-vs-sharp).
+  // Shared /record-tip payload + admin DM for the soft-vs-sharp signal path.
   function _signalTipPayload({ sport, match, matchId, sideLabel, side, odd, evPct, stake, isLive, fairP,
     modelLabel, tipReason, lineShopOdds, gates }) {
     const payload = {
@@ -30262,7 +30244,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     if (shadow) { _sendShadowTipDM(sport, tk, msg); return; }
     for (const adminId of ADMIN_IDS) sendDM(tk, adminId, msg).catch(() => {});
   }
-  // Stake fixa dos sinais (pinfollow/svs) passa pelo applyGlobalRisk quando a tip é REAL
+  // Stake fixa dos sinais (svs) passa pelo applyGlobalRisk quando a tip é REAL
   // (drawdown, daily limit/stop-loss, KELLY_<SPORT>_MULT, teto). Shadow segue com a base.
   async function _signalStakeUnits(sport, match, baseStake, tag) {
     const base = parseFloat(String(baseStake).replace('u', '').replace(',', '.'));
@@ -30274,92 +30256,6 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     }
     return risk.units;
   }
-  async function _tryEmitPinnacleFollowTip({ sport, match, velEvt, side, allBooksSide, sideLabel, pinOdds, sideIdx }) {
-    if (!/^(1|true|yes)$/i.test(String(process.env.PINNACLE_FOLLOWER_ENABLED || ''))) return;
-    if (_matchStartedOrLive(match)) return;
-    if (sport === 'football' && isFootballLeagueUnsettleable(match.league)) return;
-    if (sport === 'tennis' && isTennisLeagueUnsettleable(match.league)) return;
-    if (!velEvt || velEvt.direction !== 'down') return;
-    const minDrop = parseFloat(process.env.PINNACLE_FOLLOWER_MIN_DROP_PCT || '3');
-    if (Math.abs(velEvt.velocityPct) < minDrop) return;
-    const cooldownMs = 30 * 60 * 1000;
-    const cdKey = `${sport}|${velEvt.matchKey}`;
-    const last = _pinFollowerLastEmit.get(cdKey) || 0;
-    if (Date.now() - last < cooldownMs) return;
-    if (!Array.isArray(allBooksSide) || allBooksSide.length < 2) return;
-
-    // Procura book com odd ainda PRÓXIMA do oldOdd (window aberta).
-    // Threshold: book.odd ≥ oldOdd × 0.97 (aceita drift natural ≤3%).
-    const lagThresh = velEvt.oldOdd * 0.97;
-    const lagging = allBooksSide
-      .filter(b => Number.isFinite(b.odd) && b.odd >= lagThresh && !/pinnacle/i.test(b.bookmaker || ''))
-      .sort((a, b) => b.odd - a.odd);
-    if (!lagging.length) return;
-    const bestBook = lagging[0];
-
-    // Computa EV: linha Pinnacle atual (pós-sharp) de-vigada com todas as pernas é a prob
-    // "verdadeira". 1/newOdd embutia a margem (~2.5-5%) → prob e EV superestimados.
-    // Sem as pernas (cross-book, sem âncora) não há como de-vigar → não emite.
-    const _pins = Array.isArray(pinOdds) ? pinOdds.map(Number) : [];
-    if (!_pins.length || _pins.some(o => !Number.isFinite(o) || o <= 1)) return;
-    const fairP = _devigLib.devigEnsemble(_pins)?.probs?.[sideIdx];
-    if (!Number.isFinite(fairP) || fairP <= 0 || fairP >= 1) return;
-    const ev = (fairP * bestBook.odd - 1) * 100;
-    const minEv = parseFloat(process.env.PINNACLE_FOLLOWER_MIN_EV || '5');
-    if (ev < minEv) return;
-
-    // Sanity gates: odd extremos rejeitam (provável erro de scrape)
-    if (bestBook.odd < 1.20 || bestBook.odd > 5.00) return;
-
-    _pinFollowerLastEmit.set(cdKey, Date.now());
-
-    // Match-id sintético com tag — distingue de tips do scanner principal,
-    // evita dedup colidir com pre-game tip se ambos dispararem no mesmo par.
-    const baseMid = String(match.id || `${match.team1}_${match.team2}_${Date.now()}`).replace(/[^\w-]/g, '_');
-    const matchId = `${baseMid}::pinfollow::${side}`;
-    const stakeU = await _signalStakeUnits(sport, match, process.env.PINNACLE_FOLLOWER_STAKE || '1', 'PIN-FOLLOWER');
-    if (stakeU == null) return;
-    const stake = String(stakeU);
-
-    // 2026-05-18 (P5 cross-sport): gates_evaluated pinnacle-follower path.
-    // Sharp signal-based, não-modelo — captura gates específicos: drop magnitude,
-    // EV no book lagging, cooldown, book count. Shape compat com foundation.
-    const _mlGatesPinFollow = [
-      { gate: 'pin_drop_magnitude', passed: true, value: +Math.abs(velEvt.velocityPct).toFixed(1), threshold: parseFloat(process.env.PINNACLE_FOLLOWER_MIN_DROP_PCT || '3') },
-      { gate: 'pin_drop_direction', passed: true, value: velEvt.direction, threshold: 'down (sharp money entered)' },
-      { gate: 'best_book_ev', passed: true, value: +ev.toFixed(2), threshold: parseFloat(process.env.PINNACLE_FOLLOWER_MIN_EV || '5') },
-      { gate: 'book_count', passed: true, value: allBooksSide.length, threshold: '>= 2 (book lagging available)' },
-      { gate: 'cooldown_clear', passed: true, value: cdKey, threshold: '30min per (sport, matchKey)' },
-    ];
-    try {
-      const rec = await serverPost('/record-tip', _signalTipPayload({
-        sport, match, matchId, sideLabel, side,
-        odd: bestBook.odd, evPct: ev, stake,
-        isLive: !!match.is_live || match.status === 'live',
-        fairP, modelLabel: 'pinnacle-follower',
-        tipReason: `Pinnacle ${side}: ${velEvt.oldOdd}→${velEvt.newOdd} (${velEvt.velocityPct.toFixed(1)}% em ${velEvt.windowMin}min) — sharp money entered. Best book ${bestBook.bookmaker} ainda em ${bestBook.odd.toFixed(2)} (lag).`,
-        gates: _mlGatesPinFollow,
-      }), sport);
-      const _pfShadow = !!rec?.tipId && _isShadowDispatch(rec, sport, match.league);
-      if (rec?.tipId && (!_pfShadow || _shadowDm.shadowDmEnabled())) {
-        log('INFO', 'PIN-FOLLOWER',
-          `${sport} ${match.team1} vs ${match.team2} (${sideLabel}): Pin ${velEvt.oldOdd}→${velEvt.newOdd} → tip ${bestBook.bookmaker} @ ${bestBook.odd} EV=${ev.toFixed(1)}% [tip#${rec.tipId}]`);
-        // DM admin (opcional, separa do alert SHARP MOVE)
-        _dmSignalTip({
-          title: 'PINNACLE FOLLOWER', sport, match, sideLabel, evPct: ev, stake,
-          priceLine: `Pinnacle: ${velEvt.oldOdd} → ${velEvt.newOdd} 📉 ${velEvt.velocityPct.toFixed(1)}% em ${velEvt.windowMin}min`,
-          tipLine: `${bestBook.bookmaker} @ ${bestBook.odd.toFixed(2)} (lag)`,
-          footer: `Sharp money entrou ${sideLabel}. Aposte antes do consenso chegar.`,
-          shadow: _pfShadow,
-        });
-      } else if (rec?.skipped) {
-        log('DEBUG', 'PIN-FOLLOWER', `${sport} ${match.team1} vs ${match.team2}: skipped — ${rec.reason || 'unknown'}`);
-      }
-    } catch (e) {
-      log('WARN', 'PIN-FOLLOWER', `record-tip falhou: ${e.message}`);
-    }
-  }
-
   // Soft-vs-sharp (Path 2; rewrite 2026-12-08): emite tip quando uma casa SOFT da
   // whitelist (SOFT_VS_SHARP_BOOKS) paga acima da linha SHARP (Pinnacle) de-vigada.
   // lib/soft-vs-sharp escolhe a melhor casa elegível (whitelist + freshness + EV por
@@ -30671,12 +30567,6 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
                 const tk = resolveOpportunitiesToken();
                 if (tk) for (const adminId of ADMIN_IDS) sendDM(tk, adminId, msg).catch(() => {});
               }
-              // 2026-05-01: Pinnacle drop follower (item #4) — auto-emite tip
-              // quando velocity é DOWN e algum book ainda lagga na odd antiga.
-              await _tryEmitPinnacleFollowTip({
-                sport: 'football', match: m, velEvt, side, allBooksSide, sideLabel,
-                pinOdds: pin ? [pin.h, pin.d, pin.a] : null, sideIdx: ['h', 'd', 'a'].indexOf(side),
-              }).catch(e => log('WARN', 'PIN-FOLLOWER', `football: ${e.message}`));
             }
             if (evt && shouldDm(evt.sport, evt.matchKey)) {
               persistEvent(db, evt);
@@ -30760,13 +30650,6 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
             if (velEvtLol && vel.shouldDm(velEvtLol.sport, velEvtLol.matchKey, velEvtLol.side, undefined, db, velEvtLol.matchLabel)) {
               vel.persistEvent(db, velEvtLol);
               velocities++;
-              // Pinnacle drop follower (#4)
-              const sideLabelLol = side === 't1' ? m.team1 : m.team2;
-              const allBooksSideLol = all.map(b => ({ bookmaker: b.bookmaker, odd: parseFloat(b[side]) })).filter(x => Number.isFinite(x.odd));
-              await _tryEmitPinnacleFollowTip({
-                sport: 'lol', match: m, velEvt: velEvtLol, side, allBooksSide: allBooksSideLol, sideLabel: sideLabelLol,
-                pinOdds: [pin.t1, pin.t2], sideIdx: side === 't1' ? 0 : 1,
-              }).catch(e => log('WARN', 'PIN-FOLLOWER', `lol: ${e.message}`));
             }
             if (evt && shouldDm(evt.sport, evt.matchKey)) {
               persistEvent(db, evt);
@@ -30881,12 +30764,6 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
             if (velEvtTn && vel.shouldDm(velEvtTn.sport, velEvtTn.matchKey, velEvtTn.side, undefined, db)) {
               vel.persistEvent(db, velEvtTn);
               velocities++;
-              // Pinnacle drop follower (#4)
-              const sideLabelTn = side === 't1' ? m.team1 : m.team2;
-              await _tryEmitPinnacleFollowTip({
-                sport: 'tennis', match: m, velEvt: velEvtTn, side, allBooksSide, sideLabel: sideLabelTn,
-                pinOdds: _pinPairTn, sideIdx: side === 't1' ? 0 : 1,
-              }).catch(e => log('WARN', 'PIN-FOLLOWER', `tennis: ${e.message}`));
             }
             if (evtTn && shouldDm(evtTn.sport, evtTn.matchKey)) {
               persistEvent(db, evtTn);

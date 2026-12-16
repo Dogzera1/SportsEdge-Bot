@@ -46,8 +46,7 @@ function mmaRecordToEnrich(record1, record2) {
   return {
     form1: parse(record1),
     form2: parse(record2),
-    h2h: { t1Wins: 0, t2Wins: 0, totalMatches: 0 },
-    oddsMovement: null
+    h2h: { t1Wins: 0, t2Wins: 0, totalMatches: 0 }
   };
 }
 
@@ -202,7 +201,7 @@ function main() {
           ? { team1: fight.team1, team2: fight.team2, id: fight.id, league: fight.league, game: fight.game }
           : { team1: tip.participant1, team2: tip.participant2, id: tip.match_id, league: tip.event_name, game: boxing ? 'boxing' : 'mma' };
 
-        let mmaEnrich = { form1: null, form2: null, h2h: null, oddsMovement: null };
+        let mmaEnrich = { form1: null, form2: null, h2h: null };
         if (!boxing) {
           const espn = findEspnFight(espnFights, tip.participant1, tip.participant2);
           let rec1 = '';

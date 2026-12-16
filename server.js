@@ -4899,16 +4899,13 @@ const ADMIN_ROUTES_POST = new Set([
   // 2026-05-25 SECURITY P0 (audit adversarial F1+F3 + endpoints P0.1/P0.3):
   // POST endpoints sem auth permitiam:
   //   - /seed-* poison match_results table (drive de settle) + DoS quota PandaScore/VLR
-  //   - /void-bad-* + /void-market-tips-bogus bulk void com threshold attacker-controlled
+  //   - /void-market-tips-bogus bulk void com threshold attacker-controlled
   //   - /admin/mark-dm-dispatched mark arbitrary tip IDs (quebra audit DM outage)
   '/seed-cs-history',
   '/seed-valorant-history',
   '/seed-dota',
   '/seed-tabletennis',
   '/seed-valorant-maps-from-vlr',
-  '/void-bad-tennis',
-  '/void-bad-darts',
-  '/void-bad-mma',
   '/void-market-tips-bogus',
   '/admin/mark-dm-dispatched',
 ]);
@@ -29404,192 +29401,6 @@ load();
     return;
   }
 
-  // Reanalisa tips pendentes de tênis com os novos gates (2026-04-15) e anula as reprovadas.
-  // Aceita ?apply=1 para executar; sem apply faz dry-run.
-  // Critérios (sincronizados com bot.js auto-tennis):
-  //   - Duplas (participant com "/") → reject (Elo só singles)
-  //   - EV < 7% → reject (novo gate base)
-  //   - EV 7-10% + conf BAIXA → reject (exige MÉDIA+)
-  //   - EV ≥ 30% sem conf ALTA → reject (small-sample)
-  if (p === '/void-bad-tennis' && req.method === 'POST') {
-    try {
-      const apply = parsed.query.apply === '1' || parsed.query.apply === 'true';
-      const rows = db.prepare(
-        "SELECT id, participant1, participant2, tip_participant, odds, ev, confidence, event_name, sent_at FROM tips WHERE sport='tennis' AND result IS NULL ORDER BY sent_at DESC"
-      ).all();
-      const evaluate = (t) => {
-        const ev = parseFloat(t.ev);
-        const conf = String(t.confidence || '').toUpperCase();
-        const p1 = String(t.participant1 || '');
-        const p2 = String(t.participant2 || '');
-        const isDoubles = p1.includes('/') || p2.includes('/');
-        const reasons = [];
-        if (isDoubles) reasons.push('dupla');
-        if (ev < 7.0) reasons.push(`EV ${ev.toFixed(1)}% < 7%`);
-        if (ev >= 7.0 && ev < 10.0 && conf === 'BAIXA') reasons.push(`EV ${ev.toFixed(1)}% + conf BAIXA`);
-        if (ev >= 30.0 && conf !== 'ALTA') reasons.push(`EV ${ev.toFixed(1)}% absurdo (small-sample)`);
-        return { keep: reasons.length === 0, reasons };
-      };
-      const decided = rows.map(r => ({ ...r, _eval: evaluate(r) }));
-      const toVoid = decided.filter(r => !r._eval.keep);
-      let voided = 0;
-      if (apply && toVoid.length) {
-        const upd = db.prepare("UPDATE tips SET result='void', settled_at=datetime('now'), profit_reais=0 WHERE id=?");
-        const tx = db.transaction(ids => { for (const id of ids) upd.run(id); });
-        tx(toVoid.map(r => r.id));
-        voided = toVoid.length;
-        log('INFO', 'ADMIN', `void-bad-tennis: ${voided} tips anuladas`);
-      }
-      sendJson(res, {
-        ok: true,
-        dryRun: !apply,
-        total: rows.length,
-        wouldVoid: toVoid.length,
-        voided,
-        items: decided.map(r => ({
-          id: r.id,
-          matchup: `${r.participant1} vs ${r.participant2}`,
-          pick: r.tip_participant,
-          odds: r.odds, ev: r.ev, conf: r.confidence,
-          keep: r._eval.keep,
-          reasons: r._eval.reasons
-        }))
-      });
-    } catch(e) {
-      sendJson(res, { error: e.message }, 500);
-    }
-    return;
-  }
-
-  // Reanalisa tips Darts pendentes contra os gates atuais.
-  //   - EV ≤ 0% → void (edge fechou)
-  //   - EV < 5% → void (gate base alinhado com MMA; ajustável via DARTS_MIN_EV)
-  //   - conf BAIXA + EV < 8% → void (single-factor tips só passam com EV forte)
-  //   - EV ≥ 30% sem conf ALTA → void (sanity)
-  //   - odds fora 1.20-6.00 → void
-  if (p === '/void-bad-darts' && req.method === 'POST') {
-    try {
-      const apply = parsed.query.apply === '1' || parsed.query.apply === 'true';
-      const rows = db.prepare(
-        `SELECT id, participant1, participant2, tip_participant, odds, ev, current_ev,
-                confidence, event_name, sent_at
-         FROM tips
-         WHERE sport='darts' AND result IS NULL
-         ORDER BY sent_at DESC`
-      ).all();
-      const MIN_EV = parseFloat(process.env.DARTS_MIN_EV || '5');
-      const BAIXA_MIN_EV = 8.0;
-      const MIN_ODDS = 1.20, MAX_ODDS = 6.00, SANITY_MAX_EV = 30.0;
-      const evaluate = (t) => {
-        const reasons = [];
-        const effectiveEv = Number.isFinite(parseFloat(t.current_ev)) ? parseFloat(t.current_ev) : parseFloat(t.ev);
-        const odds = parseFloat(t.odds);
-        const conf = String(t.confidence || '').toUpperCase();
-        if (!Number.isFinite(effectiveEv) || effectiveEv <= 0) reasons.push(`EV atual ${effectiveEv.toFixed(1)}% ≤ 0 (edge fechou)`);
-        else if (effectiveEv < MIN_EV) reasons.push(`EV atual ${effectiveEv.toFixed(1)}% < ${MIN_EV}%`);
-        else if (conf === 'BAIXA' && effectiveEv < BAIXA_MIN_EV) reasons.push(`conf BAIXA com EV ${effectiveEv.toFixed(1)}% < ${BAIXA_MIN_EV}%`);
-        if (effectiveEv >= SANITY_MAX_EV && conf !== 'ALTA') reasons.push(`EV ${effectiveEv.toFixed(1)}% ≥ ${SANITY_MAX_EV}% sem conf ALTA`);
-        if (!Number.isFinite(odds) || odds < MIN_ODDS || odds > MAX_ODDS) reasons.push(`odds ${odds} fora de ${MIN_ODDS}-${MAX_ODDS}`);
-        return { keep: reasons.length === 0, reasons, effectiveEv };
-      };
-      const decided = rows.map(r => ({ ...r, _eval: evaluate(r) }));
-      const toVoid = decided.filter(r => !r._eval.keep);
-      let voided = 0;
-      if (apply && toVoid.length) {
-        const upd = db.prepare("UPDATE tips SET result='void', settled_at=datetime('now'), profit_reais=0 WHERE id=?");
-        const tx = db.transaction(ids => { for (const id of ids) upd.run(id); });
-        tx(toVoid.map(r => r.id));
-        voided = toVoid.length;
-        log('INFO', 'ADMIN', `void-bad-darts: ${voided} tips anuladas`);
-      }
-      sendJson(res, {
-        ok: true, dryRun: !apply,
-        total: rows.length, wouldVoid: toVoid.length, voided,
-        items: decided.map(r => ({
-          id: r.id,
-          matchup: `${r.participant1} vs ${r.participant2}`,
-          pick: r.tip_participant, odds: r.odds,
-          originalEv: r.ev, currentEv: r.current_ev ?? null,
-          effectiveEv: +r._eval.effectiveEv.toFixed(2),
-          conf: r.confidence,
-          keep: r._eval.keep, reasons: r._eval.reasons,
-        })),
-      });
-    } catch (e) { sendJson(res, { error: e.message }, 500); }
-    return;
-  }
-
-  // Reanalisa tips MMA pendentes contra os gates atuais (2026-04-15).
-  // Usa current_ev quando disponível (mercado move → edge pode desaparecer).
-  //   - current_ev ≤ 0% → void (edge desapareceu)
-  //   - current_ev < 5% → void (abaixo do gate mínimo atual)
-  //   - current_ev entre 5-7% + conf BAIXA → void
-  //   - current_ev ≥ 40% sem conf ALTA → void (small-sample / IA erro)
-  //   - odds fora 1.40-5.00 → void
-  if (p === '/void-bad-mma' && req.method === 'POST') {
-    try {
-      const apply = parsed.query.apply === '1' || parsed.query.apply === 'true';
-      const rows = db.prepare(
-        `SELECT id, participant1, participant2, tip_participant, odds, ev, current_ev,
-                confidence, event_name, sent_at
-         FROM tips
-         WHERE sport='mma' AND result IS NULL
-         ORDER BY sent_at DESC`
-      ).all();
-
-      const MIN_EV = 5.0;
-      const MIN_ODDS = 1.40;
-      const MAX_ODDS = 5.00;
-      const SANITY_MAX_EV = 40.0;
-
-      const evaluate = (t) => {
-        const reasons = [];
-        const effectiveEv = Number.isFinite(parseFloat(t.current_ev)) ? parseFloat(t.current_ev) : parseFloat(t.ev);
-        const odds = parseFloat(t.odds);
-        const conf = String(t.confidence || '').toUpperCase();
-        if (!Number.isFinite(effectiveEv) || effectiveEv <= 0) reasons.push(`EV atual ${effectiveEv.toFixed(1)}% ≤ 0 (edge fechou)`);
-        else if (effectiveEv < MIN_EV) reasons.push(`EV atual ${effectiveEv.toFixed(1)}% < ${MIN_EV}%`);
-        else if (effectiveEv < 7.0 && conf === 'BAIXA') reasons.push(`EV ${effectiveEv.toFixed(1)}% + conf BAIXA`);
-        if (effectiveEv >= SANITY_MAX_EV && conf !== 'ALTA') reasons.push(`EV ${effectiveEv.toFixed(1)}% ≥ ${SANITY_MAX_EV}% sem conf ALTA (provável erro IA)`);
-        if (!Number.isFinite(odds) || odds < MIN_ODDS || odds > MAX_ODDS) reasons.push(`odds ${odds} fora de ${MIN_ODDS}-${MAX_ODDS}`);
-        return { keep: reasons.length === 0, reasons, effectiveEv };
-      };
-
-      const decided = rows.map(r => ({ ...r, _eval: evaluate(r) }));
-      const toVoid = decided.filter(r => !r._eval.keep);
-      let voided = 0;
-      if (apply && toVoid.length) {
-        const upd = db.prepare("UPDATE tips SET result='void', settled_at=datetime('now'), profit_reais=0 WHERE id=?");
-        const tx = db.transaction(ids => { for (const id of ids) upd.run(id); });
-        tx(toVoid.map(r => r.id));
-        voided = toVoid.length;
-        log('INFO', 'ADMIN', `void-bad-mma: ${voided} tips anuladas`);
-      }
-      sendJson(res, {
-        ok: true,
-        dryRun: !apply,
-        total: rows.length,
-        wouldVoid: toVoid.length,
-        voided,
-        items: decided.map(r => ({
-          id: r.id,
-          matchup: `${r.participant1} vs ${r.participant2}`,
-          pick: r.tip_participant,
-          odds: r.odds,
-          originalEv: r.ev,
-          currentEv: r.current_ev ?? null,
-          effectiveEv: +r._eval.effectiveEv.toFixed(2),
-          conf: r.confidence,
-          keep: r._eval.keep,
-          reasons: r._eval.reasons,
-        })),
-      });
-    } catch (e) {
-      sendJson(res, { error: e.message }, 500);
-    }
-    return;
-  }
-
   // Backfill: reidentifica organização (UFC/PFL/Bellator/KSW/Boxing...) em tips
   // de MMA cujo event_name caiu no genérico ("MMA", "Boxing" sem detalhes).
   // Atualiza event_name para "{org} — {eventName}" quando resolver encontra.
@@ -30305,7 +30116,7 @@ load();
         // lol_/ps_, agg_*), and the in-memory analyzed maps reset on restart. Same pair (either order), pick,
         // market and live state, still pending, sent in the last 24h = same game. Soft-vs-sharp signals are
         // compared with soft-vs-sharp only (their id embeds the Pinnacle matchup id, so a relist re-sent the same
-        // pick: tennis 146/147); other signal tips (`::livefair::`, pinfollow) keep their own dedup. A rematch after
+        // pick: tennis 146/147); other signal tips (`::livefair::`) keep their own dedup. A rematch after
         // settle and a live tip after a pre-match one still pass.
         const _dedupKind = !String(matchId).includes('::') ? 'plain'
           : String(matchId).includes('::softvssharp::') ? 'svs' : null;

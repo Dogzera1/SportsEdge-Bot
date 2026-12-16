@@ -1295,7 +1295,6 @@ GET /migrations-status   # check applied vs available
 │   ├── tennis-v2-smoke.js
 │   ├── test-tennis-trained.js
 │   ├── tune-oe-weight-temperature.js
-│   ├── void-bad-tennis-tips.js
 │   └── ...
 │
 ├── public/               # HTML dashboards
