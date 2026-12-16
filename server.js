@@ -2281,7 +2281,9 @@ async function runLiveFairCycle(sport) {
   const refreshMin = Math.max(1, parseInt(process.env.PINNACLE_LOL_LIVE_REFRESH_MIN || '2', 10) || 2);
   const now = Date.now();
   const quotes = [];
-  const { liveMatchupIds, fresh } = LF.selectLiveEntries(await cfg.entries(), now, refreshMin);
+  // The match list is only for "which matchups are live" (prices are re-read per matchup below). CS's list
+  // cache lives 3 min, so a 1-min cycle must still accept a 3-min-old list (window = 2 × max(refresh, 2) min).
+  const { liveMatchupIds, fresh } = LF.selectLiveEntries(await cfg.entries(), now, Math.max(refreshMin, 2));
   state.tracker.retain(liveMatchupIds, now);
   for (const e of fresh) {
     const { matchupId } = e;
