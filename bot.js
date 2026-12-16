@@ -2650,9 +2650,7 @@ function _clvKellyFetchFailed(sport, why) {
 }
 
 async function fetchClvMultiplier(sport, league) {
-  // Default ON: auto-Kelly ajusta stakes baseado em CLV rolling 30d (min n=20).
-  // Desabilita via CLV_AUTO_KELLY=false. Endpoint retorna 1.0 fallback se sample<min_n,
-  // então sports novos não sofrem distorção antes de ter histórico.
+  // Real tips only, rolling 30d; below min_n the endpoint answers 1.0 so new sports/leagues are not distorted.
   if (/^(0|false|no)$/i.test(String(process.env.CLV_AUTO_KELLY || ''))) {
     return { mult: 1.0, reason: 'disabled', n: 0, avgClv: null };
   }
@@ -2674,14 +2672,8 @@ async function fetchClvMultiplier(sport, league) {
   } catch (e) {
     _clvKellyFetchFailed(sport, e.message);
   }
-  // 2026-05-23 leak fix M4: NÃO cachear fetch_error. Cache anterior persistia
-  // mult=1.0 (= sem cut Kelly) por TTL inteiro (10min) quando /clv-kelly-multiplier
-  // falhava transient (502/timeout). Em sport/league com mult=0.0 esperado (CLV
-  // severo), 10min de fetch_error = tips emitidas com FULL Kelly em mercado
-  // bloqueado. Return inline sem set → próxima call retry. Load extra é trivial
-  // (single GET local) vs custo de cut Kelly bypass.
-  const fallback = { ts: now, mult: 1.0, reason: 'fetch_error', n: 0, avgClv: null };
-  return fallback;
+  // Not cached: a cached fetch_error would hold full stake for the whole TTL where the guard expects 0x.
+  return { ts: now, mult: 1.0, reason: 'fetch_error', n: 0, avgClv: null };
 }
 
 // 2026-05-12: Steam BOOST helper — espelho inverso do CLV pre-dispatch gate.
