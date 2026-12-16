@@ -2633,6 +2633,22 @@ function getLeagueEdgeBonus(sport, league) {
   }
 }
 
+// The CLV stake guard could not be read: the tip goes out at the unadjusted stake, so say so (log + admin DM,
+// one per sport per 30 min).
+const _clvKellyFailAlertAt = new Map();
+function _clvKellyFetchFailed(sport, why) {
+  log('WARN', 'CLV-KELLY', `${sport}: /clv-kelly-multiplier failed (${why}) — stake not CLV-adjusted`);
+  const now = Date.now();
+  if (now - (_clvKellyFailAlertAt.get(sport) || 0) < 30 * 60e3) return;
+  _clvKellyFailAlertAt.set(sport, now);
+  const tk = resolveTipsToken(_SETTLE_NOTIFY_SPORT_PREF[sport] || sport);
+  if (!tk) return;
+  for (const adminId of ADMIN_IDS) {
+    sendDM(tk, adminId, `⚠️ *CLV-KELLY* — ${sport}: guard de CLV indisponível (${why}). Tips saem sem o ajuste de stake.`)
+      .catch((e) => log('WARN', 'CLV-KELLY', `admin DM failed: ${e.message}`));
+  }
+}
+
 async function fetchClvMultiplier(sport, league) {
   // Default ON: auto-Kelly ajusta stakes baseado em CLV rolling 30d (min n=20).
   // Desabilita via CLV_AUTO_KELLY=false. Endpoint retorna 1.0 fallback se sample<min_n,
@@ -2648,11 +2664,16 @@ async function fetchClvMultiplier(sport, league) {
     const leagueQ = league ? `&league=${encodeURIComponent(league)}` : '';
     const r = await serverGet(`/clv-kelly-multiplier?sport=${encodeURIComponent(sport)}${leagueQ}`);
     if (r?.ok) {
-      const out = { ts: now, mult: Number(r.multiplier) || 1.0, reason: r.reason, n: r.n, avgClv: r.avg_clv_pct };
+      // 0 is a real answer (severe negative CLV → stake 0u → callers skip); `|| 1.0` used to turn it into full stake.
+      const m = Number(r.multiplier);
+      const out = { ts: now, mult: Number.isFinite(m) ? m : 1.0, reason: r.reason, n: r.n, avgClv: r.avg_clv_pct };
       _clvKellyCache.set(key, out);
       return out;
     }
-  } catch (_) {}
+    _clvKellyFetchFailed(sport, r?.error || `HTTP ${r?.__status ?? '?'}`);
+  } catch (e) {
+    _clvKellyFetchFailed(sport, e.message);
+  }
   // 2026-05-23 leak fix M4: NÃO cachear fetch_error. Cache anterior persistia
   // mult=1.0 (= sem cut Kelly) por TTL inteiro (10min) quando /clv-kelly-multiplier
   // falhava transient (502/timeout). Em sport/league com mult=0.0 esperado (CLV
