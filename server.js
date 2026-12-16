@@ -22566,7 +22566,10 @@ load();
           const before = r.archived || 0;
           if (before === targetArchived) continue;
           stmt.run(targetArchived, r.id);
-          try { auditStmt.run(r.id, r.sport, unarchive ? 'manual_unarchive' : 'manual_archive'); } catch (_) {}
+          // ?reason= says why in the audit trail (e.g. match_not_played); the action label always leads.
+          const action = unarchive ? 'manual_unarchive' : 'manual_archive';
+          const why = q.reason ? `${action}: ${String(q.reason).slice(0, 200)}` : action;
+          try { auditStmt.run(r.id, r.sport, why); } catch (e) { log('WARN', 'TIP-ARCHIVE', `audit #${r.id}: ${e.message}`); }
           changed++;
         }
         sendJson(res, { ok: true, mode: unarchive ? 'unarchive' : 'archive', changed, requested: idsCsv.length });
