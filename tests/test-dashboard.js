@@ -48,6 +48,12 @@ module.exports = function (t) {
     t.assert(!sn.issues.some(i => /Nenhuma atividade|Sem ciclos/.test(i)) && sn.healthFrom === 'heartbeat', JSON.stringify(sn));
   });
 
+  t.test('a WARN line saying "failed" is a warning, not an error', () => {
+    ingestExternalLog('[13:00:00] [WARN] [PINNACLE-STORE] sports failed: football: pinnacle HTTP 404 /0.1/matchups/1');
+    const fb = computeStatus().sports.find(s => s.bot === 'football');
+    t.assert(fb.metrics.errors === 0, JSON.stringify(fb.metrics));
+  });
+
   t.test('bot.js counts as not running when its heartbeat bridge goes quiet', () => {
     t.assert(computeStatus({ botIngestTs: Date.now() - 10 * 60e3 }).subprocess.running === false, 'stale');
     t.assert(computeStatus({ botIngestTs: Date.now() }).subprocess.running === true, 'fresh');
