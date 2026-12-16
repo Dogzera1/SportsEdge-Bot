@@ -60,6 +60,14 @@ module.exports = function (t) {
     t.assert(r.matches.some(m => m.team1 === 'WRAITH PCIFIC' && m.day === '2026-12-15'), JSON.stringify(r.matches));
   });
 
+  t.test('pendingRoundsMatches: per-map rows (_MAP2) are not ingest candidates, only the series row', () => {
+    const db = settleDb();
+    db.prepare(`INSERT INTO match_results (match_id, game, team1, team2, winner, final_score, resolved_at)
+      VALUES ('cs_ps_1_MAP2', 'cs', 'Inner Circle Academy', 'Nemesis', 'Nemesis', '', '2026-12-08 17:00:00')`).run();
+    const ids = require('../lib/cs-per-map-ingest').pendingRoundsMatches(db, '2026-12-01').map(r => r.match_id);
+    t.assert(ids.includes('cs_ps_1') && !ids.includes('cs_ps_1_MAP2'), JSON.stringify(ids));
+  });
+
   t.test('prefilterSlugs: keeps only slugs whose two teams are on a book (aliases apply)', () => {
     const slugs = ['2400791/vitality-vs-1win-pgl-major-singapore-2026', '2400800/furia-vs-spirit-cct-season-3',
       '2400801/natus-vincere-vs-g2-blast-open'];
