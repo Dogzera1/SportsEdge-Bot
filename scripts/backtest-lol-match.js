@@ -22,7 +22,7 @@ const { createEloSystem } = require('../lib/elo-rating');
 const { classifyLeague, _formSubModel } = require('../lib/lol-model');
 const { computeDraftWinProb } = require('../lib/lol-draft-model');
 const { fitLogistic, sigmoid } = require('../lib/lol-draft-train');
-const { _applyIsotonicBlocks } = require('../lib/brier-holdout-eval');
+const { _applyIsotonicBlocks, fitIsotonicPav } = require('../lib/brier-holdout-eval');
 const M = require('../lib/lol-match-metrics');
 const { aggregateOeGames } = require('../lib/lol-match-elo');
 
@@ -325,49 +325,6 @@ if (Math.abs(wShip[2]) > 0.5 * Math.abs(wShip[1])) {
   draftCapApplied = true;
 }
 const predictShip = (s) => sigmoid(wShip[0] + wShip[1] * s.x[0] + wShip[2] * s.x[2]);
-
-// ---- Standalone PAV isotonic on TRAIN ----
-// NOTE: lib/calibration.js already has PAV, but it is DB-coupled (reads
-// market_tips_shadow, emits {bin,empirical,n}). This emits {pMin,pMax,yMean,n}
-// blocks consumable by _applyIsotonicBlocks. ~20 lines; documented duplication.
-function fitIsotonicPav(samples, nBins = 12) {
-  if (!samples.length) return [];
-  const bins = Array.from({ length: nBins }, () => ({ sumP: 0, sumY: 0, n: 0 }));
-  for (const { p, y } of samples) {
-    let idx = Math.floor(clamp01(p) * nBins);
-    if (idx >= nBins) idx = nBins - 1;
-    if (idx < 0) idx = 0;
-    bins[idx].sumP += p; bins[idx].sumY += y; bins[idx].n++;
-  }
-  let arr = bins.filter(b => b.n >= 3).map(b => ({
-    pMin: b.sumP / b.n, pMax: b.sumP / b.n, yMean: b.sumY / b.n, n: b.n,
-  }));
-  if (arr.length < 2) return [];
-  // PAV — enforce ascending monotonicity (merge violators, weighted by n).
-  let i = 0;
-  while (i < arr.length - 1) {
-    if (arr[i].yMean > arr[i + 1].yMean) {
-      const a = arr[i], b = arr[i + 1], n = a.n + b.n;
-      arr.splice(i, 2, {
-        pMin: Math.min(a.pMin, b.pMin), pMax: Math.max(a.pMax, b.pMax),
-        yMean: (a.yMean * a.n + b.yMean * b.n) / n, n,
-      });
-      if (i > 0) i--;
-    } else i++;
-  }
-  // Stretch block boundaries to cover the full [0,1] line so test points between
-  // bin centers map to the nearest block (lookup is inclusive pMin..pMax).
-  arr.sort((a, b) => a.pMin - b.pMin);
-  for (let k = 0; k < arr.length; k++) {
-    arr[k].pMin = (k === 0) ? 0 : (arr[k - 1].pMax + arr[k].pMin) / 2;
-    arr[k].pMax = (k === arr.length - 1) ? 1 : arr[k].pMax;
-  }
-  for (let k = 0; k < arr.length - 1; k++) {
-    const mid = (arr[k].pMax + arr[k + 1].pMin) / 2;
-    arr[k].pMax = mid; arr[k + 1].pMin = mid;
-  }
-  return arr.map(b => ({ pMin: +b.pMin.toFixed(6), pMax: +b.pMax.toFixed(6), yMean: +b.yMean.toFixed(6), n: b.n }));
-}
 
 // ---- Isotonic calibration fit on SHIP model (elo+draft) ----
 const trainShipCalSamples = train.map(s => ({ p: predictShip(s), y: s.y }));

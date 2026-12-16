@@ -6,12 +6,11 @@ const path = require('path');
 const Database = require('better-sqlite3');
 const { createEloSystem } = require('../lib/elo-rating');
 const { dedupMatchResults } = require('../lib/match-results-dedup');
-const { _applyIsotonicBlocks } = require('../lib/brier-holdout-eval');
+const { _applyIsotonicBlocks, fitIsotonicPav } = require('../lib/brier-holdout-eval');
 const M = require('../lib/lol-match-metrics');
 
 const db = new Database(path.join(__dirname, '..', 'sportsedge.db'), { readonly: true });
 const ELO_CONFIG = { kBase: 64, kMin: 32, kScale: 40, halfLifeDays: 0, confidenceScale: 20, confidenceFloor: 5 };
-const clamp01 = (p) => Math.max(1e-6, Math.min(1 - 1e-6, p));
 
 const rawGames = db.prepare(`
   SELECT match_id, team1, team2, winner, final_score, resolved_at
@@ -40,21 +39,6 @@ const cut = Math.floor(samples.length * 0.7);
 const train = samples.slice(0, cut), test = samples.slice(cut);
 const pStar = train.reduce((s, x) => s + x.y, 0) / Math.max(1, train.length);
 
-function fitIsotonicPav(smp, nBins = 12) {
-  if (!smp.length) return [];
-  const bins = Array.from({ length: nBins }, () => ({ sumP: 0, sumY: 0, n: 0 }));
-  for (const { p, y } of smp) { let i = Math.floor(clamp01(p) * nBins); i = Math.max(0, Math.min(nBins - 1, i)); bins[i].sumP += p; bins[i].sumY += y; bins[i].n++; }
-  let arr = bins.filter(b => b.n >= 3).map(b => ({ pMin: b.sumP / b.n, pMax: b.sumP / b.n, yMean: b.sumY / b.n, n: b.n }));
-  if (arr.length < 2) return [];
-  let i = 0;
-  while (i < arr.length - 1) {
-    if (arr[i].yMean > arr[i + 1].yMean) { const a = arr[i], b = arr[i + 1], n = a.n + b.n; arr.splice(i, 2, { pMin: Math.min(a.pMin, b.pMin), pMax: Math.max(a.pMax, b.pMax), yMean: (a.yMean * a.n + b.yMean * b.n) / n, n }); if (i > 0) i--; } else i++;
-  }
-  arr.sort((a, b) => a.pMin - b.pMin);
-  for (let k = 0; k < arr.length; k++) { arr[k].pMin = (k === 0) ? 0 : (arr[k - 1].pMax + arr[k].pMin) / 2; arr[k].pMax = (k === arr.length - 1) ? 1 : arr[k].pMax; }
-  for (let k = 0; k < arr.length - 1; k++) { const mid = (arr[k].pMax + arr[k + 1].pMin) / 2; arr[k].pMax = mid; arr[k + 1].pMin = mid; }
-  return arr.map(b => ({ pMin: +b.pMin.toFixed(6), pMax: +b.pMax.toFixed(6), yMean: +b.yMean.toFixed(6), n: b.n }));
-}
 let blocks = fitIsotonicPav(train);
 const testRaw = test.map(s => ({ p: s.p, y: s.y }));
 const testCal = test.map(s => ({ p: _applyIsotonicBlocks(blocks, s.p), y: s.y }));
