@@ -2626,25 +2626,27 @@ function getLeagueEdgeBonus(sport, league) {
     }
     _leagueEdgeBonusCache.set(key, { ts: now, bonus });
     return bonus;
-  } catch (_) {
-    _leagueEdgeBonusCache.set(key, { ts: now, bonus: 0 });
-    return 0;
+  } catch (e) {
+    // null = unknown, the caller blocks the tip; not cached, so the next cycle retries.
+    _emissionGuardFailed('LEAGUE-EDGE', sport, e.message);
+    return null;
   }
 }
 
-// The CLV stake guard could not be read: the tip is blocked (error in the bet flow = no bet), so say so
-// (log + admin DM, one per sport per 30 min).
-const _clvKellyFailAlertAt = new Map();
-function _clvKellyFetchFailed(sport, why) {
-  log('WARN', 'CLV-KELLY', `${sport}: /clv-kelly-multiplier failed (${why}) — tip blocked`);
+// An emission guard (CLV-KELLY, LEAGUE-EDGE) could not be read: the tip is blocked (error in the bet flow = no bet),
+// so say so (log + admin DM, one per guard per sport per 30 min).
+const _guardFailAlertAt = new Map();
+function _emissionGuardFailed(guard, sport, why) {
+  log('WARN', guard, `${sport}: guard read failed (${why}) — tip blocked`);
   const now = Date.now();
-  if (now - (_clvKellyFailAlertAt.get(sport) || 0) < 30 * 60e3) return;
-  _clvKellyFailAlertAt.set(sport, now);
+  const alertKey = `${guard}|${sport}`;
+  if (now - (_guardFailAlertAt.get(alertKey) || 0) < 30 * 60e3) return;
+  _guardFailAlertAt.set(alertKey, now);
   const tk = resolveTipsToken(_SETTLE_NOTIFY_SPORT_PREF[sport] || sport);
   if (!tk) return;
   for (const adminId of ADMIN_IDS) {
-    sendDM(tk, adminId, `⚠️ *CLV-KELLY* — ${sport}: guard de CLV indisponível (${why}). Tips bloqueadas até voltar.`)
-      .catch((e) => log('WARN', 'CLV-KELLY', `admin DM failed: ${e.message}`));
+    sendDM(tk, adminId, `⚠️ *${guard}* — ${sport}: guard indisponível (${why}). Tips bloqueadas até voltar.`)
+      .catch((e) => log('WARN', guard, `admin DM failed: ${e.message}`));
   }
 }
 
@@ -2667,16 +2669,16 @@ async function fetchClvMultiplier(sport, league) {
       _clvKellyCache.set(key, out);
       return out;
     }
-    _clvKellyFetchFailed(sport, r?.error || (r?.ok ? 'no multiplier' : `HTTP ${r?.__status ?? '?'}`));
+    _emissionGuardFailed('CLV-KELLY', sport, r?.error || (r?.ok ? 'no multiplier' : `HTTP ${r?.__status ?? '?'}`));
   } catch (e) {
-    _clvKellyFetchFailed(sport, e.message);
+    _emissionGuardFailed('CLV-KELLY', sport, e.message);
   }
   // 0x blocks the tip: an unread guard must not mean full stake. Not cached, so the next cycle retries.
   return { ts: now, mult: 0, reason: 'fetch_error', n: 0, avgClv: null };
 }
 
 // One rejection per CLV block, named by its cause: an unread guard (fetch_error) is not a severe CLV, and its
-// WARN + DM come from _clvKellyFetchFailed.
+// WARN + DM come from _emissionGuardFailed.
 function _logClvBlock(sport, match, adj, code) {
   const game = `${match.team1} vs ${match.team2}`;
   if (adj.reason === 'fetch_error') {
@@ -19642,6 +19644,10 @@ async function pollTennis(runOnce = false) {
         // Resto (Challenger/250/ITF) fica em 4.0pp por ruído maior. Env TENNIS_MIN_EDGE_TOP / TENNIS_MIN_EDGE.
         // Adiciona bonus per-league se histórico CLV ruim (Tier 7).
         const _tennisLeagueBonus = getLeagueEdgeBonus('tennis', match.league || match.tournament || '');
+        if (_tennisLeagueBonus == null) {
+          logRejection('tennis', `${match.team1} vs ${match.team2}`, 'league_edge_unavailable', { league: match.league });
+          continue;
+        }
         const _tennisTopTier = isGrandSlam || isMasters;
 
         // Kill switch: TENNIS_NON_SLAM_DISABLED=true bloqueia tudo que não é Slam/Masters.
@@ -23641,6 +23647,11 @@ async function pollCs(runOnce = false) {
         // Segment gate bonus: exige edge adicional em segmentos com Brier fraco
         // (ex: CS2 tier2 Bo5 +3pp, CS2 tier1 Bo1 +1pp). Baseline threshold 3.0pp.
         const _leagueBonusCs = getLeagueEdgeBonus('cs', match.league || '');
+        if (_leagueBonusCs == null) {
+          logRejection('cs', `${match.team1} vs ${match.team2}`, 'league_edge_unavailable', { league: match.league });
+          analyzedCs.set(key, { ts: now, tipSent: false });
+          continue;
+        }
         const csMinEdge = 3.0 + (_segGateCs?.minEdgeBonus || 0) + _leagueBonusCs;
         if (!direction || mlScore < csMinEdge) {
           analyzedCs.set(key, { ts: now, tipSent: false });
