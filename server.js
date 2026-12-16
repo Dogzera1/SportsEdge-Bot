@@ -34192,7 +34192,8 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
     try {
       const params = [sport];
       let sql = `
-        SELECT odds, clv_odds, event_name
+        SELECT odds, clv_odds, event_name, match_id, sport, participant1, participant2, match_start_at,
+          market_type, tip_participant, is_live
         FROM tips
         WHERE sport = ?
           AND clv_odds > 1 AND odds > 1
@@ -34204,28 +34205,15 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
       params.push(`-${days} days`);
       if (leagueRaw) { sql += ` AND event_name = ?`; params.push(leagueRaw); }
       const rows = db.prepare(sql).all(...params);
-      const n = rows.length;
-      let avgClv = null, positive = 0;
-      if (n > 0) {
-        let sum = 0;
-        for (const r of rows) {
-          const delta = (Number(r.odds) / Number(r.clv_odds) - 1) * 100;
-          sum += delta;
-          if (delta > 0) positive++;
-        }
-        avgClv = +(sum / n).toFixed(3);
-      }
-      let multiplier = 1.0, reason = 'neutral';
-      if (n < minN) { multiplier = 1.0; reason = 'insufficient_sample'; }
-      else if (avgClv <= -3) { multiplier = 0.0; reason = 'severe_negative_clv'; }
-      else if (avgClv <= -1) { multiplier = 0.5; reason = 'negative_clv'; }
-      else if (avgClv >= 2) { multiplier = 1.2; reason = 'positive_clv'; }
-      sendJson(res, {
-        ok: true, sport, league: leagueRaw, days, n,
-        min_n: minN, avg_clv_pct: avgClv,
-        positive_rate: n > 0 ? +(positive / n * 100).toFixed(1) : null,
-        multiplier, reason,
-      });
+      // Fair CLV (de-vigged Pinnacle close) decides once minN tips have it; raw CLV until then (lib/clv-kelly).
+      const fairCloseLib = require('./lib/fair-close');
+      const fairPctOf = (t) => {
+        const args = fairCloseLib.pickFromTip(t);
+        const fc = args && fairCloseLib.fairClose(db, args);
+        return fc && fc.ok ? fairCloseLib.clvFairPct(t.odds, fc.pFair) : null;
+      };
+      const out = require('./lib/clv-kelly').clvKellyMultiplier(rows, { minN, fairPctOf });
+      sendJson(res, { ok: true, sport, league: leagueRaw, days, min_n: minN, ...out });
     } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
     return;
   }
