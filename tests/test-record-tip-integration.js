@@ -260,6 +260,19 @@ module.exports = async function runTests(t) {
       );
     });
 
+    // Same game re-listed under another source id (ESPN vs Pinnacle, relist), teams in the other order.
+    await t.test('shadow dedup by names: same pair+pick under a new match_id → skipped', async () => {
+      const stamp = Date.now();
+      const body = (matchId, p1, p2) => ({
+        matchId, eventName: 'Shadow Dedup League', p1, p2, tipParticipant: 'ShDupA',
+        odds: 1.85, ev: 8.5, isShadow: 1,
+      });
+      const r1 = await httpJson(port, 'POST', '/record-tip?sport=dota2', body(`test_shdup_src1_${stamp}`, 'ShDupA', 'ShDupB'), AUTH);
+      t.assert(r1.body.tipId, `first shadow tip should record, got ${JSON.stringify(r1.body)}`);
+      const r2 = await httpJson(port, 'POST', '/record-tip?sport=dota2', body(`test_shdup_src2_${stamp}`, 'ShDupB', 'ShDupA'), AUTH);
+      t.assert(r2.body.skipped === true && r2.body.reason === 'shadow_dedup_same_pick', JSON.stringify(r2.body));
+    });
+
     // ─── Test 7d: temporal_gate_post_match — match já resolved > slack ──
     // server.js L24003-24018: query match_results WHERE match_id = ?; se
     // resolved_at > 60s no passado → skip reason=temporal_gate_post_match.

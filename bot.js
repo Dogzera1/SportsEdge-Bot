@@ -23005,11 +23005,6 @@ async function pollTableTennis(runOnce = false) {
         analyzedTT.set(key, { ts: now, tipSent: true });
         if (rec?.skipped) continue;
 
-        if (isBucketShadowed('tabletennis', match.league)) {
-          log('INFO', 'AUTO-TT', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${stakeAdj}u | ${conf} | ${tipReason}`);
-          continue;
-        }
-
         const confEmoji = { ALTA: '🟢', MÉDIA: '🟡', BAIXA: '🔴' }[conf] || '🟡';
         const fightTime = match.time ? new Date(match.time).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
         const _bookTT = formatLineShopDM(match.odds, direction, { sport: 'tabletennis', db });
@@ -25338,11 +25333,6 @@ async function runAutoDarts() {
           if (rec?.skipped) continue;
 
           // Shadow mode: NÃO envia DM — apenas loga
-          if (isBucketShadowed('darts', match.league)) {
-            log('INFO', 'AUTO-DARTS', `[SHADOW] Tip registrada: ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${stakeAdj}u | edge=${ml.score}pp`);
-            continue;
-          }
-
           const _bookDarts = formatLineShopDM(match.odds, ml.direction, { sport: 'darts', db });
           const _matchTimeDarts = match.time ? fmtMatchTime(match.time) : '';
           const _timeLineDarts = _matchTimeDarts ? `🕐 ${_matchTimeDarts} (BRT)\n` : '';
@@ -25623,11 +25613,6 @@ async function runAutoSnooker() {
           }
           analyzedSnooker.set(key, { ts: now, tipSent: true });
           if (rec?.skipped) continue;
-
-          if (isBucketShadowed('snooker', match.league)) {
-            log('INFO', 'AUTO-SNOOKER', `[SHADOW] Tip: ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${stakeAdj}u | edge=${ml.score}pp`);
-            continue;
-          }
 
           const _bookSn = formatLineShopDM(match.odds, ml.direction, { sport: 'snooker', db });
           const _matchTimeSn = match.time ? fmtMatchTime(match.time) : '';
@@ -26085,9 +26070,6 @@ async function runAutoBasket() {
       if (rec?.skipped) continue;
 
       log('INFO', 'AUTO-BASKET', `[${basketConfig.shadowMode ? 'SHADOW' : 'LIVE'}] Tip: ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${stakeAdj}u | ${tipReason}`);
-      // Shadow mode: não envia DM. Promote (BASKET_SHADOW=false) → DM stub abaixo.
-      if (isBucketShadowed('basket', match.league)) continue;
-      // DM path (futuro, não usado em fase 1):
       const _matchTimeBk = match.time ? fmtMatchTime(match.time) : '';
       const _timeLineBk = _matchTimeBk ? `🕐 ${_matchTimeBk} (BRT)\n` : '';
       const tipMsg = buildTipMessage({
@@ -26095,11 +26077,11 @@ async function runAutoBasket() {
         match: { team1: match.team1, team2: match.team2, league: match.league || 'NBA' },
         pick: pickTeam, odd: pickOdd, ev: evPct.toFixed(1),
         stake: formatStakeWithReais('basket', stakeAdj),
-        conf: 'MÉDIA', isLive: isLiveBasket,
+        conf, isLive: isLiveBasket,
         minTake: calcMinTakeOdds(pickOdd) || undefined,
         matchTime: _matchTimeBk || undefined,
         reason: tipReason,
-        extraNotes: ['_Odds: The Odds API._'],
+        extraNotes: [`_Odds: ${match.odds?.bookmaker || 'n/d'}._`],
         seed: String(match.id || `${match.team1}|${match.team2}`),
       });
       // 2026-05-21 P5 cross-sport fix (extensão commit ade938a): gate shadow

@@ -30355,49 +30355,42 @@ load();
         // Pós-split LoL/Dota (Abr/2026): bloqueia também quando match_id existe em
         // bucket irmão (esports↔lol, esports↔dota2) — evita mesma tip gravada duas vezes
         // durante migração quando bot.js passou a usar sport='lol'/'dota2' direto.
-        // Shadow puro bypass: shadow tips podem duplicar (cada cycle pode logar
-        // mesma tip duas vezes — pra rastrear evolução de odds + modelo).
-        // 2026-05-05: SHADOW_DEDUP_FORCE_SPORTS (default 'basket') re-aplica dedup
-        // mesmo em shadow puro pra sports onde queremos amostra limpa pra promoção
-        // (basket fase 1: 1 evento real virava 12 inserts inflando winRate).
-        // 2026-05-17 (P2 fix): dedups filtram is_shadow pra respeitar separação
-        // shadow=research / real=dispatch. Bug observado: BASKET_SHADOW=false (promote
-        // real) mas record-tip retornava 'duplicate' porque shadow tips antigas com
-        // mesmo match_id bloqueavam. Sport_silent_basket 27h foi sintoma.
-        // existingCross → real-vs-real only. _existShadow (forçado p/ basket
-        // shadow) → shadow-vs-shadow only.
-        const _shadowDedupForceList = String(process.env.SHADOW_DEDUP_FORCE_SPORTS ?? 'basket')
-          .toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-        const _forceDedupForShadow = _isShadowTip && _shadowDedupForceList.includes(String(sport).toLowerCase());
-        const _applyDedup = !_bypassFiltersForShadow || _forceDedupForShadow;
+        // P2: shadow dedups only against shadow, real only against real.
         const { sportSet: dupeSportSet } = (typeof resolveSportSet === 'function')
           ? resolveSportSet(sport, null) : { sportSet: [sport] };
         const dupePlaceholders = dupeSportSet.map(() => '?').join(',');
-        // Dedup por pair (match_id + tip_participant + market_type, mesmo bucket)
-        // pra sports forçados em shadow: bloqueia re-emit mesmo pick no mesmo match
-        // mesmo após restart (analyzedBasket Map é in-memory). Filtra is_shadow=1
-        // pra dedup só contra outras shadows (P2: real é universe separado).
-        if (_forceDedupForShadow) {
-          const _pickN = norm(tipParticipant || '');
-          const _marketU = String(t.market_type || 'ML').toUpperCase();
+        // Shadow dedup by names, all sports (2026-12-16). Matching on match_id alone let the same game in twice
+        // when its id changed between sources or relists (ESPN vs Pinnacle basket, Pinnacle tennis relists,
+        // lol_/ps_, agg_*), and the in-memory analyzed maps reset on restart. Same pair (either order), pick,
+        // market and live state, still pending, sent in the last 24h = same game. Signal tips (`::`) keep
+        // their own dedup; a rematch after settle and a live tip after a pre-match one still pass.
+        if (_isShadowTip && !String(matchId).includes('::')) {
+          const _sqlNorm = (col) => `REPLACE(REPLACE(lower(${col}),' ',''),'-','')`;
+          const _n = (s) => String(s || '').toLowerCase().replace(/[ -]/g, '');
           const _existShadow = db.prepare(
             `SELECT id FROM tips
-             WHERE match_id = ? AND sport IN (${dupePlaceholders})
-               AND REPLACE(REPLACE(lower(tip_participant),' ',''),'-','') = ?
-               AND upper(COALESCE(market_type,'ML')) = ?
-               AND (archived IS NULL OR archived = 0)
+             WHERE sport IN (${dupePlaceholders})
                AND COALESCE(is_shadow, 0) = 1
+               AND (archived IS NULL OR archived = 0)
+               AND result IS NULL
+               AND match_id NOT LIKE '%::%'
+               AND sent_at > datetime('now', '-24 hours')
+               AND upper(COALESCE(market_type,'ML')) = ?
+               AND COALESCE(is_live, 0) = ?
+               AND ${_sqlNorm('tip_participant')} = ?
+               AND ((${_sqlNorm('participant1')} = ? AND ${_sqlNorm('participant2')} = ?)
+                 OR (${_sqlNorm('participant1')} = ? AND ${_sqlNorm('participant2')} = ?))
              LIMIT 1`
-          ).get(String(matchId), ...dupeSportSet, _pickN, _marketU);
+          ).get(...dupeSportSet, String(t.market_type || 'ML').toUpperCase(), t.isLive ? 1 : 0,
+            _n(tipParticipant), _n(p1), _n(p2), _n(p2), _n(p1));
           if (_existShadow) {
             _emitSkip('shadow_dedup_same_pick', { existing_id: _existShadow.id });
             return;
           }
         }
-        // existingCross só dispara pra new tip REAL (_applyDedup && !_force).
-        // is_shadow=0 garante real-vs-real only — shadow tips antigas (arquivadas=0,
-        // result=NULL) não bloqueiam novas tips reais após promote shadow→real.
-        const existingCross = _applyDedup && !_forceDedupForShadow ? db.prepare(
+        // existingCross: real-vs-real only (is_shadow=0), so old shadow tips never block a real one
+        // after a shadow→real promotion.
+        const existingCross = !_bypassFiltersForShadow ? db.prepare(
           `SELECT id, sport FROM tips WHERE match_id = ? AND sport IN (${dupePlaceholders})
            AND (archived IS NULL OR archived = 0)
            AND COALESCE(is_shadow, 0) = 0 LIMIT 1`
