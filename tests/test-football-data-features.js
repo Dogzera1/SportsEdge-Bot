@@ -5,7 +5,7 @@
  * com football_data_csv populado). Foca em getMarketDivergence (puro).
  */
 
-const { getMarketDivergence, getLeagueBaseline } = require('../lib/football-data-features');
+const { getMarketDivergence, getLeagueBaseline, getShotXgForm } = require('../lib/football-data-features');
 
 module.exports = function runTests(t) {
   t.test('getMarketDivergence: input null retorna null', () => {
@@ -58,5 +58,18 @@ module.exports = function runTests(t) {
     t.assert(getLeagueBaseline(null, '') === null);
     // db null não causa throw
     t.assert(getLeagueBaseline(null, 'Premier League') === null);
+  });
+  t.test('getShotXgForm: latest games by real date, not by day of month (DD/MM/YYYY text)', () => {
+    const db = new (require('better-sqlite3'))(':memory:');
+    db.exec('CREATE TABLE football_data_csv (date TEXT, home TEXT, away TEXT, fthg INT, ftag INT, home_shots INT, '
+      + 'away_shots INT, home_shots_target INT, away_shots_target INT)');
+    const ins = db.prepare('INSERT INTO football_data_csv VALUES (?, ?, ?, 1, 0, 10, 5, 5, 2)');
+    const dmyAgo = (days) => new Date(Date.now() - days * 86400e3).toISOString().slice(0, 10).split('-').reverse().join('/');
+
+    for (const d of [2, 5, 9]) ins.run(dmyAgo(d), 'Alpha', 'Beta');
+    // 30 older games on late days of month: text DESC put these first and LIMIT cut the recent ones
+    for (let i = 0; i < 30; i++) ins.run(`${28 + (i % 3)}/0${1 + (i % 9)}/2024`, 'Alpha', 'Gamma');
+    const r = getShotXgForm(db, 'Alpha', { days: 30 });
+    t.assert(r && r.n === 3, JSON.stringify(r));
   });
 };
