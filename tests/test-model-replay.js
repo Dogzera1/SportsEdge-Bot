@@ -2,6 +2,7 @@
 // lib/model-replay: walk-forward has no look-ahead; 3-way scoring vs market and value-bet selection.
 
 const { walkForward, scoreThreeWay, summarizeScores } = require('../lib/model-replay');
+const { rateResultsElo } = require('../lib/elo-rating');
 
 const DAY = 86400e3;
 const T0 = Date.parse('2026-01-01T00:00:00Z');
@@ -41,5 +42,19 @@ module.exports = function (t) {
     t.assert(bets.find((b) => b.side === 'away').won === true, 'away won 0-2');
     const wild = scoreThreeWay([{ match, pred: { pH: 0.9, pD: 0.05, pA: 0.05 } }]).bets;
     t.assert(!wild.some((b) => b.side === 'home'), 'EV 80% is above the cap');
+  });
+  t.test('rateResultsElo: onMatch sees pre-match ratings (point-in-time), then the winner gains', () => {
+    const rows = [{ team1: 'A', team2: 'B', winner: 'A' }, { team1: 'B', team2: 'A', winner: 'a' }];
+    const seen = [];
+    const teams = rateResultsElo(rows, { kBase: 64, kMin: 32, kScale: 40,
+      onMatch: (row, t1, t2, t1Won) => seen.push([t1.elo, t2.elo, t1.games, t1Won]) });
+    t.assert(seen[0].join() === '1500,1500,0,true', JSON.stringify(seen[0]));
+    t.assert(seen[1][0] < 1500 && seen[1][1] > 1500 && seen[1][2] === 1, JSON.stringify(seen[1]));
+    t.assert(seen[1][3] === false, 'winner matched case-insensitively to team2');
+    t.assert(teams.get('A').games === 2 && teams.get('A').elo > 1500, JSON.stringify([...teams]));
+  });
+  t.test('rateResultsElo: first update moves both sides by kBase/2', () => {
+    const teams = rateResultsElo([{ team1: 'A', team2: 'B', winner: 'B' }], { kBase: 64, kMin: 32, kScale: 40 });
+    t.assert(teams.get('B').elo === 1532 && teams.get('A').elo === 1468, JSON.stringify([...teams]));
   });
 };
