@@ -1729,7 +1729,8 @@ npm run dev
 # Backtest
 npm run backtest
 node scripts/backtest-tennis-per-surface.js
-node scripts/backtest-railway-tips.js
+npm run eval -- --days 30          # tips + MT: ROI/CLV vs fair close per segment
+npm run replay -- football          # walk-forward replay of the football Poisson vs Pinnacle
 
 # Train
 npm run train
