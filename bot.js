@@ -30418,14 +30418,60 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     return out;
   }
 
+  // Pinnacle matchup id behind a feed match id (pin_fb_N, pin_cs_N, tennis_pin_N); LoL feed ids carry none.
+  function _svsPinMatchupId(match) {
+    const m = String(match.id || '').match(/(?:^|_)pin_(?:[a-z]+_)?(\d+)$/);
+    return m ? Number(m[1]) : null;
+  }
+  const _svsLegOrder = (legs) => (legs === 3 ? ['home', 'draw', 'away'] : ['home', 'away']);
+  // Period-0 moneyline straight from Pinnacle (no cache), in the caller's leg order.
+  async function _svsFreshPinnacle(matchupId, legs) {
+    const pin = require('./lib/pinnacle');
+    const markets = await pin.getMatchupMarkets(matchupId, { ttlMs: 0 }).catch(() => null);
+    const ml = Array.isArray(markets) && markets.find((x) => x.type === 'moneyline' && x.period === 0
+      && x.status === 'open' && Number(x.matchupId) === matchupId && Array.isArray(x.prices));
+    if (!ml) return null;
+    const odds = _svsLegOrder(legs).map((d) => pin.americanToDecimal(ml.prices.find((p) => p.designation === d)?.price));
+    return odds.every((o) => o > 1) ? odds : null;
+  }
+  // The moneyline as of atIso from the pinnacle_odds change log (15-min snapshots); null if not tracked then.
+  function _svsPinnacleAt(matchupId, legs, atIso) {
+    const q = db.prepare(`SELECT odd FROM pinnacle_odds WHERE matchup_id = ? AND period = 0 AND type = 'moneyline'
+      AND line IS NULL AND side = ? AND captured_at <= ? ORDER BY captured_at DESC LIMIT 1`);
+    const odds = _svsLegOrder(legs).map((side) => q.get(matchupId, side, atIso)?.odd);
+    return odds.every((o) => o > 1) ? odds : null;
+  }
+  // Feed team1 is normally Pinnacle's home; if the fresh pair fits the cached one reversed, the feed is flipped.
+  function _svsLegsSwapped(fresh, cached) {
+    const c = (cached || []).map(Number);
+    if (!(c[0] > 1 && c[1] > 1)) return false;
+    return Math.abs(fresh[0] - c[1]) + Math.abs(fresh[1] - c[0]) < Math.abs(fresh[0] - c[0]) + Math.abs(fresh[1] - c[1]);
+  }
+
   async function _tryEmitSoftVsSharpTip({ sport, match, side, pinOdds, sideIdx, legs = 2, pinFetchedAt, allBooksSide, sideLabel }) {
     try {
       if (_matchStartedOrLive(match)) return;
       if (sport === 'football' && isFootballLeagueUnsettleable(match.league)) return;
       if (sport === 'tennis' && isTennisLeagueUnsettleable(match.league)) return;
-      const { pickSoftVsSharp } = require('./lib/soft-vs-sharp');
-      const verdict = pickSoftVsSharp({ sport, pinOdds, sideIdx, legs, pinFetchedAt, books: allBooksSide });
+      const svs = require('./lib/soft-vs-sharp');
+      // Cheap screen on the cached anchor first; the decision below uses a fresh Pinnacle read.
+      if (!svs.pickSoftVsSharp({ sport, pinOdds, sideIdx, legs, pinFetchedAt, books: allBooksSide }).ok) return;
+      if (svs.timingBlock(sport, Date.parse(match.time) - Date.now())) return;
+      // Anchor read now (the cached one can be 10 min old while lines move) and its value 30 min ago:
+      // a soft price above a Pinnacle line that is moving away from the pick is adverse selection.
+      const matchupId = _svsPinMatchupId(match);
+      if (!matchupId) return;
+      let freshPin = await _svsFreshPinnacle(matchupId, legs);
+      if (!freshPin) return;
+      let pinBefore = _svsPinnacleAt(matchupId, legs, new Date(Date.now() - svs.MOVE_LOOKBACK_MS).toISOString());
+      if (legs === 2 && _svsLegsSwapped(freshPin, pinOdds)) {
+        freshPin = [freshPin[1], freshPin[0]];
+        if (pinBefore) pinBefore = [pinBefore[1], pinBefore[0]];
+      }
+      const verdict = svs.pickSoftVsSharp({ sport, pinOdds: freshPin, sideIdx, legs, pinFetchedAt: Date.now(), books: allBooksSide });
       if (!verdict.ok) return;
+      const move = svs.sharpMove({ before: pinBefore, now: freshPin, sideIdx });
+      if (!move.ok) return;
 
       const baseMid = String(match.id || `${match.team1}_${match.team2}_${String(match.time || '').slice(0, 10)}`)
         .replace(/[^\w-]/g, '_');
@@ -30433,7 +30479,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       if (Date.now() - (_softVsSharpLastEmit.get(cdKey) || 0) < 30 * 60 * 1000) return;
       _softVsSharpLastEmit.set(cdKey, Date.now());
 
-      const pinOdd = Number(pinOdds[sideIdx]);
+      const pinOdd = Number(freshPin[sideIdx]);
       const stakeU = await _signalStakeUnits(sport, match, process.env.SOFT_VS_SHARP_STAKE || '1', 'SOFT-VS-SHARP');
       if (stakeU == null) return;
       const stake = String(stakeU);
@@ -30450,6 +30496,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
           { gate: 'soft_freshness', passed: true, value: verdict.ageMin, threshold: `<= ${verdict.maxAgeMin}min` },
           { gate: 'sharp_freshness', passed: true, value: verdict.sharpAgeMin, threshold: `<= ${verdict.maxAgeMin}min` },
           { gate: 'book_whitelist', passed: true, value: verdict.book, threshold: process.env.SOFT_VS_SHARP_BOOKS || '' },
+          { gate: 'sharp_move_30m', passed: true, value: move.movePp, threshold: `>= -${svs.MAX_MOVE_AWAY_PP}pp` },
+          { gate: 'kickoff_timing', passed: true, value: Math.round((Date.parse(match.time) - Date.now()) / 60000),
+            threshold: sport === 'football' ? '<=24h, not 40-90min' : '<=24h' },
         ],
       }), sport);
       if (!rec?.tipId) {

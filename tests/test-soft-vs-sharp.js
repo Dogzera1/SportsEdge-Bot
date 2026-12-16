@@ -2,7 +2,7 @@
 // Unit tests for lib/soft-vs-sharp (money-affecting: picks the soft book/price of a tip).
 // Runner convention: module.exports = function(t) { t.test(name, fn); t.assert(cond,msg) }
 
-const { pickSoftVsSharp } = require('../lib/soft-vs-sharp');
+const { pickSoftVsSharp, timingBlock, sharpMove } = require('../lib/soft-vs-sharp');
 
 const NOW = Date.parse('2026-05-30T12:00:00Z');
 const iso = (minAgo) => new Date(NOW - minAgo * 60000).toISOString();
@@ -78,5 +78,19 @@ module.exports = function (t) {
     const r = pickSoftVsSharp({ sport: 'football', pinOdds: [2.9, 3.05, 2.56], sideIdx: 1, legs: 3, pinFetchedAt: NOW - 60000,
       books: [{ bookmaker: 'auge', odd: 3.6, _capturedAt: NOW - 60000 }], env: ENV, nowMs: NOW });
     t.assert(r.ok && r.fairP > 0.29 && r.fairP < 0.33, JSON.stringify(r));
+  });
+  t.test('timing: >24h to kickoff → too_early; football 40-90min → lineup_window; tennis 60min ok', () => {
+    const H = 3600e3;
+    t.assert(timingBlock('cs', 25 * H) === 'too_early', 'too_early');
+    t.assert(timingBlock('football', 60 * 60e3) === 'lineup_window', 'lineup');
+    t.assert(timingBlock('football', 120 * 60e3) === null && timingBlock('football', 30 * 60e3) === null, 'football outside window');
+    t.assert(timingBlock('tennis', 60 * 60e3) === null, 'tennis');
+  });
+  t.test('sharp move: pick lengthening >1pp → sharp_moving_away; shortening ok; no history rejected', () => {
+    const away = sharpMove({ before: [1.9, 2.0], now: [2.05, 1.85], sideIdx: 0 });
+    t.assert(!away.ok && away.reason === 'sharp_moving_away' && away.movePp < -1, JSON.stringify(away));
+    const toward = sharpMove({ before: [2.05, 1.85], now: [1.9, 2.0], sideIdx: 0 });
+    t.assert(toward.ok && toward.movePp > 0, JSON.stringify(toward));
+    t.assert(sharpMove({ before: null, now: [1.9, 2.0], sideIdx: 0 }).reason === 'sharp_no_history', 'no history');
   });
 };
