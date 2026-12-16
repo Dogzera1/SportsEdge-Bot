@@ -21,7 +21,7 @@ catch (e) { console.error('[MODEL-PERSIST] boot sync err:', e.message); }
 const initDatabase = require('./lib/database');
 const { SPORTS, getSportById } = require('./lib/sports');
 const { ML_MARKETS, ML_MARKETS_LIST, isMlMarket } = require('./lib/constants');
-const { isBelowMinStake, canonicalSportKey, tipsSportKey, sportEnvAlias, getMaxStakeUnits, log, sendJson, safeParse, parseJsonEnv, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent, toIsoTimestamp } = require('./lib/utils');
+const { isBelowMinStake, canonicalSportKey, tipsSportKey, sportEnvAlias, getMaxStakeUnits, log, sendJson, safeParse, parseJsonEnv, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent, toIsoTimestamp, leagueBaseName } = require('./lib/utils');
 const { runClaudeCli } = require('./lib/claude-cli');
 const dashboard = require('./lib/dashboard');
 const footballData  = require('./lib/football-data');
@@ -9037,7 +9037,7 @@ const server = http.createServer(async (req, res) => {
     })();
     const pendingBySport = (() => {
       try {
-        const rows = db.prepare("SELECT sport, COUNT(*) as c FROM tips WHERE result IS NULL GROUP BY sport").all();
+        const rows = db.prepare("SELECT sport, COUNT(*) as c FROM tips WHERE result IS NULL AND COALESCE(archived, 0) = 0 GROUP BY sport").all();
         return Object.fromEntries(rows.map(r => [r.sport, r.c]));
       } catch(_) { return {}; }
     })();
@@ -30704,9 +30704,9 @@ load();
         if (eventName && !_bypassFiltersForShadow) {
           const block = db.prepare(`
             SELECT reason, blocked_at, auto FROM league_blocks
-            WHERE sport = ? AND league = ? AND unblocked_at IS NULL
+            WHERE sport = ? AND league IN (?, ?) AND unblocked_at IS NULL
             LIMIT 1
-          `).get(sport, eventName);
+          `).get(sport, eventName, leagueBaseName(eventName));
           if (block) {
             log('WARN', 'LEAGUE-BLOCK', `${sport} / ${eventName}: tip rejeitada (${block.reason || 'blocked'}, auto=${block.auto})`);
             _emitSkip('league_blocked', { block });
@@ -32340,6 +32340,7 @@ load();
       `).all(`-${days} days`);
       const agg = {};
       for (const r of rows) {
+        r.league = leagueBaseName(r.league); // one bucket per tournament, not per round
         const k = `${r.sport}|${r.league}`;
         const a = agg[k] || (agg[k] = { sport: r.sport, league: r.league, n: 0, wins: 0, losses: 0, profit: 0, stake: 0 });
         a.n++;

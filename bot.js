@@ -118,7 +118,7 @@ function _buildTipBetButton(sport, oddsObj, pickSide, match, stakeStr, fallbackO
   } catch (_) { return null; }
 }
 const { getLolProbability, mapProbFromSeries } = require('./lib/lol-model');
-const { predictTrainedEsports, hasTrainedModel: hasTrainedEsportsModel } = require('./lib/esports-model-trained');
+const { predictTrainedEsports, hasTrainedModel: hasTrainedEsportsModel, modeFor: trainedEsportsMode } = require('./lib/esports-model-trained');
 const {
   buildTrainedContext: buildEsportsTrainedContext,
   matchStage: _esportsMatchStage,
@@ -169,9 +169,10 @@ function evCeilingFor(game, odds, league = null) {
   let base;
   if (Number.isFinite(oddsNum) && oddsNum > 0 && oddsNum < 1.40) base = 40;
   else {
-    // Esports com modelo treinado forte (Brier ≤ baseline-5%)
+    // Esports com modelo treinado forte (Brier ≤ baseline-5%), only while it decides (<GAME>_TRAINED_MODE=active):
+    // in shadow the decision comes from the heuristic, which never earned the wider cap.
     const strongTrained = new Set(['lol', 'cs2']);
-    if (strongTrained.has(game) && hasTrainedEsportsModel(game)) base = 80;
+    if (strongTrained.has(game) && hasTrainedEsportsModel(game) && trainedEsportsMode(game) === 'active') base = 80;
     else if (game === 'tennis') {
       let ok = false;
       try {
@@ -11710,7 +11711,7 @@ async function autoAnalyzeMatch(token, match) {
       if (_lolAiActive) {
         log('INFO', 'AI-SHADOW', `trigger fire: ${match.team1} vs ${match.team2} (shadow=${_lolAiShadowOn}|real=${_lolAiRealOn})`);
         setImmediate(() => {
-          _runLolAiShadow({ match, mlResult, oddsToUse, prompt, hasLiveStats })
+          _runLolAiShadow({ match, mlResult, oddsToUse, prompt, hasLiveStats: hasLiveStats || isLiveLoL })
             .catch(e => { try { log('WARN', 'AI-SHADOW', `dispatch err: ${e?.message || e}`); } catch (_) {} });
         });
       } else {
@@ -18945,7 +18946,7 @@ Máximo 220 palavras. Seja direto e fundamentado.`;
         if (_mmaAiActive) {
           log('INFO', 'AI-SHADOW-MMA', `trigger fire: ${fight.team1} vs ${fight.team2}`);
           setImmediate(() => {
-            _runMmaAiShadow({ match: fight, mlResult: mlResultMma, oddsToUse: o, prompt, hasLiveStats: false })
+            _runMmaAiShadow({ match: fight, mlResult: mlResultMma, oddsToUse: o, prompt, hasLiveStats: fight.status === 'live' })
               .catch(e => { try { log('WARN', 'AI-SHADOW-MMA', `dispatch err: ${e?.message || e}`); } catch (_) {} });
           });
         }
@@ -20681,7 +20682,7 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
         if (/^(1|true|yes)$/i.test(String(process.env.TENNIS_AI_SHADOW || '')) ||
             /^(1|true|yes)$/i.test(String(process.env.TENNIS_AI_REAL || ''))) {
           setImmediate(() => {
-            _runTennisAiShadow({ match, mlResult: mlResultTennis, oddsToUse: o, prompt, hasLiveStats: false })
+            _runTennisAiShadow({ match, mlResult: mlResultTennis, oddsToUse: o, prompt, hasLiveStats: isLiveTennis })
               .catch(e => { try { log('WARN', 'AI-SHADOW-TENNIS', `dispatch err: ${e?.message || e}`); } catch (_) {} });
           });
         }
@@ -22126,7 +22127,7 @@ Máximo 200 palavras.`;
         if (/^(1|true|yes)$/i.test(String(process.env.FOOTBALL_AI_SHADOW || '')) ||
             /^(1|true|yes)$/i.test(String(process.env.FOOTBALL_AI_REAL || ''))) {
           setImmediate(() => {
-            _runFootballAiShadow({ match, mlResult: fbModel, oddsToUse: o, prompt, hasLiveStats: false })
+            _runFootballAiShadow({ match, mlResult: fbModel, oddsToUse: o, prompt, hasLiveStats: isFbLive })
               .catch(e => { try { log('WARN', 'AI-SHADOW-FOOTBALL', `dispatch err: ${e?.message || e}`); } catch (_) {} });
           });
         }
