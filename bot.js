@@ -426,7 +426,10 @@ function _leagueTier(sport, league) {
  * @param {object} [args.context]   — opcional: { sport, league, signalCount, eloMinGames, teams }
  * @returns {{ ok: boolean, divPp: number|null, reason: string|null, effCap: number|null, tier: number|null, override: boolean }}
  */
-function _sharpDivergenceGate({ oddsObj, modelP, impliedP, maxPp, context = {} }) {
+// rawModelP: the model prob BEFORE lib/edge-shrink anchoring. The anchor keeps only ~30% of the gap
+// to the fair line, so measuring the anchored prob let a 40pp model/market disagreement pass a 10pp cap.
+function _sharpDivergenceGate({ oddsObj, modelP, rawModelP, impliedP, maxPp, context = {} }) {
+  if (Number.isFinite(rawModelP) && rawModelP > 0) modelP = rawModelP;
   if (!Number.isFinite(modelP) || !Number.isFinite(impliedP) || modelP <= 0 || impliedP <= 0) return { ok: true, divPp: null, reason: null, effCap: null, tier: null, override: false };
   const bookmaker = String(oddsObj?.bookmaker || '').toLowerCase();
   const isSharp = /pinnacle|betfair/.test(bookmaker);
@@ -545,8 +548,17 @@ function _impliedFromOdds(oddsObj) {
  * @returns {Promise<{passed: boolean, reason: string|null, conf: string|null}>}
  */
 async function _aiSecondOpinion(args) {
-  const { sport, matchLabel, league, pickTeam, pickOdd, pickP, evPct, contextBlock, isLive = false, tolPp = 10, oddsObj = null, impliedP = null, maxDivPp = null, signalCount = 0, eloMinGames = 0 } = args;
+  const { sport, matchLabel, league, pickTeam, pickOdd, pickP, rawPickP = null, evPct, contextBlock, isLive = false, tolPp = 10, oddsObj = null, impliedP = null, maxDivPp = null, signalCount = 0, eloMinGames = 0 } = args;
   const tag = `AUTO-${String(sport).toUpperCase()}`;
+
+  // Divergence vs the sharp line is a model-sanity gate, independent of the AI: it runs even with AI_DISABLED.
+  if (oddsObj && Number.isFinite(impliedP) && Number.isFinite(maxDivPp)) {
+    const _div = _sharpDivergenceGate({
+      oddsObj, modelP: pickP, rawModelP: rawPickP, impliedP, maxPp: maxDivPp,
+      context: { sport, league, signalCount, eloMinGames, teams: matchLabel },
+    });
+    if (!_div.ok) return { passed: false, reason: _div.reason, conf: null };
+  }
 
   // 2026-05-06: AI_DISABLED early-exit. Antes montava prompt + chamada serverPost
   // mesmo com IA desligada → server retornava text vazio → métrica ai_silent_timeout
@@ -562,15 +574,6 @@ async function _aiSecondOpinion(args) {
     && /^(1|true|yes)$/i.test(String(process.env[`${_sportOverrideKey}_AI_ENABLED`] || ''));
   if (process.env.AI_DISABLED === 'true' && !_sportAiEnabled) {
     return { passed: true, reason: 'ai_disabled', conf: null };
-  }
-
-  // Pré-gate: divergência modelo vs Pinnacle/Betfair (sharp anchor). Bloqueia ANTES da IA pra economizar tokens.
-  if (oddsObj && Number.isFinite(impliedP) && Number.isFinite(maxDivPp)) {
-    const _div = _sharpDivergenceGate({
-      oddsObj, modelP: pickP, impliedP, maxPp: maxDivPp,
-      context: { sport, league, signalCount, eloMinGames, teams: matchLabel },
-    });
-    if (!_div.ok) return { passed: false, reason: _div.reason, conf: null };
   }
 
   const prompt = `Análise ${sport.toUpperCase()} — ${matchLabel} (${league}) ${isLive ? '[AO VIVO]' : '[PRÉ-JOGO]'}
@@ -11586,6 +11589,7 @@ async function autoAnalyzeMatch(token, match) {
     // Anchor the final ML prob toward the devigged price (LOL_ML_EDGE_SHRINK, default 0.3) before EV/AI.
     // After the MT scans on purpose: those price off lolModel and carry their own anchor.
     if (Number.isFinite(mlResult.modelP1)) {
+      mlResult.rawModelP1 = mlResult.modelP1;
       mlResult.modelP1 = require('./lib/edge-shrink').anchorTwoWay('lol', 'ml', mlResult.modelP1, parseFloat(oddsToUse?.t1), parseFloat(oddsToUse?.t2));
       mlResult.modelP2 = 1 - mlResult.modelP1;
     }
@@ -11984,6 +11988,7 @@ async function autoAnalyzeMatch(token, match) {
         const _maxDivLol = parseFloat(process.env.LOL_MAX_DIVERGENCE_PP ?? '15');
         const _div = _sharpDivergenceGate({
           oddsObj: oddsToUse, modelP: _modelPV, impliedP: _impPV, maxPp: _maxDivLol,
+          rawModelP: _pickIsT1V ? mlResult.rawModelP1 : 1 - mlResult.rawModelP1,
           context: {
             sport: 'lol', league: match.league || '',
             signalCount: mlResult.factorCount || 0,
@@ -17714,6 +17719,7 @@ async function _pollDotaInner(runOnce = false) {
       if (!isLive && _prematchMlOff('dota2')) continue;
       // Anchor toward the devigged price (DOTA2_ML_EDGE_SHRINK, default 0.3); after the MT scan, which has its own.
       if (Number.isFinite(mlResult.modelP1)) {
+        mlResult.rawModelP1 = mlResult.modelP1;
         mlResult.modelP1 = require('./lib/edge-shrink').anchorTwoWay('dota2', 'ml', mlResult.modelP1, parseFloat(o.t1), parseFloat(o.t2));
         mlResult.modelP2 = 1 - mlResult.modelP1;
       }
@@ -17880,6 +17886,7 @@ Máximo 200 palavras.`;
           // eloMinGames=0 neutro (sem bonus pro signal override em _sharpDivergenceGate).
           const _div = _sharpDivergenceGate({
             oddsObj: o, modelP: _modelPV, impliedP: _impPV, maxPp: _maxDivDota,
+            rawModelP: _pickIsT1V ? mlResult.rawModelP1 : 1 - mlResult.rawModelP1,
             context: {
               sport: 'dota2', league: match.league || '',
               signalCount: mlResult.factorCount || 0,
@@ -18757,6 +18764,7 @@ async function pollMma(runOnce = false) {
         // da IA quando o modelo já tem sinal robusto.
         // Anchor toward the devigged price (MMA_ML_EDGE_SHRINK, default 0.3) before the hybrid/AI/EV paths.
         if (Number.isFinite(mlResultMma.modelP1)) {
+          mlResultMma.rawModelP1 = mlResultMma.modelP1;
           mlResultMma.modelP1 = require('./lib/edge-shrink').anchorTwoWay('mma', 'ml', mlResultMma.modelP1, parseFloat(o.t1), parseFloat(o.t2));
           mlResultMma.modelP2 = 1 - mlResultMma.modelP1;
         }
@@ -19003,6 +19011,7 @@ Máximo 220 palavras. Seja direto e fundamentado.`;
             const _maxDivMma = parseFloat(process.env.MMA_MAX_DIVERGENCE_PP ?? '15');
             const _div = _sharpDivergenceGate({
               oddsObj: o, modelP: _modelPPickV, impliedP: _impPV, maxPp: _maxDivMma,
+              rawModelP: _pickIsT1V ? mlResultMma.rawModelP1 : 1 - mlResultMma.rawModelP1,
               context: {
                 sport: 'mma', league: fight.event || fight.league || '',
                 signalCount: mlResultMma.factorCount || 0,
@@ -19921,7 +19930,9 @@ async function pollTennis(runOnce = false) {
           }
 
           // Tennis market scanner (log-only) — totals games, sets handicap, TB, aces.
-          if (process.env.TENNIS_MARKET_SCAN !== 'false' && tennisModelResult?._markovMarkets) {
+          // Pre-match only: _markovMarkets is the pre-match distribution (the live Markov overrides just the ML p),
+          // so live totals/handicaps were priced as if the match had not started.
+          if (process.env.TENNIS_MARKET_SCAN !== 'false' && !isLiveTennis && tennisModelResult?._markovMarkets) {
             try {
               const markets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&period=0&separate_aces=1`).catch(() => null);
               // Diag: aces feed coverage. Tennis aces tips n=0 em audit Apr/28 90d
@@ -20350,6 +20361,7 @@ async function pollTennis(runOnce = false) {
         if (tennisModelResult && Number.isFinite(tennisModelResult.modelP1)) {
           // Keep 30% of the model's gap to the devigged Pinnacle line (lib/edge-shrink,
           // TENNIS_ML_EDGE_SHRINK / TENNIS_MT_EDGE_SHRINK override).
+          tennisModelResult.rawModelP1 = tennisModelResult.modelP1;
           const _pA = require('./lib/edge-shrink').anchorTwoWay('tennis', 'ml', tennisModelResult.modelP1, o.t1, o.t2);
           tennisModelResult.modelP1 = _pA;
           tennisModelResult.modelP2 = 1 - _pA;
@@ -20366,6 +20378,7 @@ async function pollTennis(runOnce = false) {
             pass: edgePp >= envScoreBase,
             modelP1: tennisModelResult.modelP1,
             modelP2: tennisModelResult.modelP2,
+            rawModelP1: tennisModelResult.rawModelP1,
             score: edgePp,
             factorCount: tennisModelResult.factors?.length || 1,
             direction: tennisModelResult.modelP1 > tennisModelResult.modelP2 ? 't1' : 't2',
@@ -20758,6 +20771,7 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
             const _maxDivTennis = parseFloat(process.env.TENNIS_MAX_DIVERGENCE_PP ?? _maxDivTennisDefault);
             const _div = _sharpDivergenceGate({
               oddsObj: o, modelP: _modelPV, impliedP: _impPV, maxPp: _maxDivTennis,
+              rawModelP: _pickIsT1V ? mlResultTennis.rawModelP1 : 1 - mlResultTennis.rawModelP1,
               context: {
                 sport: 'tennis', league: match.league || match.tournament || '',
                 signalCount: mlResultTennis.factorCount || 0,
@@ -21550,6 +21564,7 @@ async function pollFootball(runOnce = false) {
                 const mix = [mlScore.modelH, mlScore.modelD, mlScore.modelA]
                   .map((v, i) => (v / 100) * (1 - blend) + [fbModel.pH, fbModel.pD, fbModel.pA][i] * blend);
                 const tot = mix.reduce((a, b) => a + b, 0);
+                mlScore.rawModel1x2 = mix.map((x) => x / tot);
                 const [h, d, a] = require('./lib/edge-shrink')
                   .anchorThreeWay('football', 'ml', mix.map((x) => x / tot), [o?.h, o?.d, o?.a]);
                 mlScore.modelH = +(h * 100).toFixed(1);
@@ -22387,6 +22402,7 @@ Máximo 200 palavras.`;
             const _maxDivFb = parseFloat(process.env.FOOTBALL_MAX_DIVERGENCE_PP ?? '10');
             const _div = _sharpDivergenceGate({
               oddsObj: o, modelP: _modelPFb, impliedP: _impPFb, maxPp: _maxDivFb,
+              rawModelP: mlScore.rawModel1x2?.[{ '1X2_H': 0, '1X2_D': 1, '1X2_A': 2 }[tipMarket]],
               context: {
                 sport: 'football', league: match.league || '',
                 signalCount: fbModel?.factorCount || 0,
@@ -22839,6 +22855,8 @@ async function pollTableTennis(runOnce = false) {
         }
         const isTTLive = match.status === 'live';
         if (!isTTLive && _prematchMlOff('tabletennis')) continue; // TT has no MT
+        // Pre-match Elo against in-play odds ignores the score (same reason basket ML live is off).
+        if (isTTLive) continue;
         if (!isOddsFresh(match.odds, isTTLive, 'tabletennis')) {
           log('INFO', 'AUTO-TT', `Odds stale (${oddsAgeStr(match.odds)}): ${match.team1} vs ${match.team2} — pulando`);
           continue;
@@ -22879,7 +22897,8 @@ async function pollTableTennis(runOnce = false) {
         // Prioridade: Elo se confiável (both players in DB, ≥5 jogos cada), senão esportsPreFilter
         const useElo = elo.pass && elo.found1 && elo.found2 && Math.min(elo.eloMatches1, elo.eloMatches2) >= 5;
         // Anchor toward the devigged price (TABLETENNIS_ML_EDGE_SHRINK, default 0.3).
-        const modelP1 = require('./lib/edge-shrink').anchorTwoWay('tabletennis', 'ml', useElo ? elo.modelP1 : mlResult.modelP1, o1, o2);
+        const rawModelP1Tt = useElo ? elo.modelP1 : mlResult.modelP1;
+        const modelP1 = require('./lib/edge-shrink').anchorTwoWay('tabletennis', 'ml', rawModelP1Tt, o1, o2);
         const modelP2 = 1 - modelP1;
         let direction = useElo
           ? (elo.direction === 'p1' ? 't1' : elo.direction === 'p2' ? 't2' : null)
@@ -22927,6 +22946,7 @@ async function pollTableTennis(runOnce = false) {
             pickTeam, pickOdd, pickP, evPct, contextBlock: ctxLines, isLive: isTTLive,
             oddsObj: match.odds,
             impliedP: direction === 't1' ? impliedP1 : impliedP2,
+            rawPickP: direction === 't1' ? rawModelP1Tt : 1 - rawModelP1Tt,
             maxDivPp: parseFloat(process.env.TT_MAX_DIVERGENCE_PP ?? '20'),
           });
           if (!aiR.passed) {
@@ -23584,6 +23604,7 @@ async function pollCs(runOnce = false) {
 
         if (!isLiveCs && _prematchMlOff('cs')) continue;
         // Anchor toward the devigged price (CS_ML_EDGE_SHRINK, default 0.3); after the MT/rounds scans.
+        const rawModelP1Cs = modelP1;
         modelP1 = require('./lib/edge-shrink').anchorTwoWay('cs', 'ml', modelP1, o1, o2);
         modelP2 = 1 - modelP1;
 
@@ -23635,6 +23656,7 @@ async function pollCs(runOnce = false) {
         // Gate A: divergência modelo vs Pinnacle/Betfair (sharp anchor). >12pp = quase sempre erro do modelo.
         const _divCs = _sharpDivergenceGate({
           oddsObj: match.odds, modelP: pickP, impliedP: pickImpliedP, maxPp: CS_MAX_DIVERGENCE_PP,
+          rawModelP: direction === 't1' ? rawModelP1Cs : 1 - rawModelP1Cs,
           context: {
             sport: 'cs', league: match.league || '',
             signalCount: factorCount || 0,
@@ -24601,6 +24623,7 @@ async function pollValorant(runOnce = false) {
 
         if (!isLiveVal && _prematchMlOff('valorant')) continue;
         // Anchor toward the devigged price (VALORANT_ML_EDGE_SHRINK, default 0.3; replaces VALORANT_PROB_SHRINK).
+        const rawModelP1Val = modelP1;
         modelP1 = require('./lib/edge-shrink').anchorTwoWay('valorant', 'ml', modelP1, o1, o2);
         modelP2 = 1 - modelP1;
 
@@ -24816,6 +24839,7 @@ Máximo 180 palavras.`;
             pickTeam, pickOdd, pickP, evPct, contextBlock: ctx, isLive: isLiveVal,
             oddsObj: match.odds,
             impliedP: direction === 't1' ? impliedP1 : impliedP2,
+            rawPickP: direction === 't1' ? rawModelP1Val : 1 - rawModelP1Val,
             maxDivPp: parseFloat(process.env.VAL_MAX_DIVERGENCE_PP ?? '12'),
           });
           if (!aiR.passed) {
@@ -25066,6 +25090,9 @@ async function runAutoDarts() {
             await _waitOthersLiveDone('darts');
             _drainedDarts = true;
           }
+          // The darts ML and MT models are pre-match: against in-play odds they ignore the score and favour
+          // whoever is losing (same reason basket ML live is off). No live darts until a score-aware model exists.
+          if (isLiveDarts) continue;
           const key = `darts_${match.id}`;
           const prev = analyzedDarts.get(key);
           if (prev?.tipSent) continue;
@@ -25088,23 +25115,14 @@ async function runAutoDarts() {
             }
           }
 
-          // Enriquecimento: 3-dart avg recente (últimos 10 jogos) + H2H entre os dois + live score se aplicável
-          const [recentP1, recentP2, h2h, liveScore] = await Promise.all([
+          // Enriquecimento: 3-dart avg recente (últimos 10 jogos) + H2H entre os dois
+          const [recentP1, recentP2, h2h] = await Promise.all([
             match.playerId1 ? sofaDarts.getPlayerRecentAvg(match.playerId1, 10).catch(() => null) : null,
             match.playerId2 ? sofaDarts.getPlayerRecentAvg(match.playerId2, 10).catch(() => null) : null,
             (match.playerId1 && match.playerId2)
               ? sofaDarts.getHeadToHead(match.playerId1, match.playerId2).catch(() => null)
               : null,
-            isLiveDarts && match.sofaEventId
-              ? sofaDarts.getLiveScore(match.sofaEventId).catch(() => null)
-              : null,
           ]);
-
-          if (isLiveDarts && liveScore?.isFinished) {
-            analyzedDarts.set(key, { ts: now, tipSent: false });
-            log('INFO', 'AUTO-DARTS', `Partida finalizada (Sofascore): ${match.team1} vs ${match.team2} — pulando`);
-            continue;
-          }
 
           const enrich = {
             avgP1: recentP1?.avgLast || null,
@@ -25119,9 +25137,6 @@ async function runAutoDarts() {
           };
           if (h2h) {
             log('DEBUG', 'AUTO-DARTS', `H2H ${match.team1} vs ${match.team2}: ${h2h.p1Wins}-${h2h.p2Wins}`);
-          }
-          if (liveScore?.isLive) {
-            log('INFO', 'AUTO-DARTS', `Live ${match.team1} vs ${match.team2}: sets ${liveScore.setsHome}-${liveScore.setsAway} | leg ${liveScore.pointsHome ?? '?'}-${liveScore.pointsAway ?? '?'}`);
           }
 
           const ml = dartsPreFilter(match, enrich);
@@ -25199,6 +25214,7 @@ async function runAutoDarts() {
           const _odd2Da = parseFloat(match.odds.t2) || 0;
           // Anchor toward the devigged price (DARTS_ML_EDGE_SHRINK, default 0.3); after the MT scan.
           if (Number.isFinite(ml.modelP1)) {
+            ml.rawModelP1 = ml.modelP1;
             ml.modelP1 = require('./lib/edge-shrink').anchorTwoWay('darts', 'ml', ml.modelP1, _odd1Da, _odd2Da);
             ml.modelP2 = 1 - ml.modelP1;
           }
@@ -25213,19 +25229,6 @@ async function runAutoDarts() {
           if (!(pickOdd >= _minOddDARTS && pickOdd <= _maxOddDARTS)) { analyzedDarts.set(key, { ts: now, tipSent: false }); continue; }
           const pickP   = ml.direction === 't1' ? ml.modelP1 : ml.modelP2;
           const evPct   = ((pickP * pickOdd - 1) * 100);
-
-          // Guard live: não tippar quem está perdendo em sets por margem ≥ 2
-          if (liveScore?.isLive && liveScore.setsHome != null && liveScore.setsAway != null) {
-            const pickDiff = ml.direction === 't1'
-              ? (liveScore.setsHome - liveScore.setsAway)
-              : (liveScore.setsAway - liveScore.setsHome);
-            if (pickDiff <= -2) {
-              analyzedDarts.set(key, { ts: now, tipSent: false });
-              log('INFO', 'AUTO-DARTS', `Live guard: ${pickTeam} perdendo ${liveScore.setsHome}-${liveScore.setsAway} em sets — tip rejeitada`);
-              logRejection('darts', `${match.team1} vs ${match.team2}`, 'live_set_deficit', { pickDiff, setsHome: liveScore.setsHome, setsAway: liveScore.setsAway });
-              continue;
-            }
-          }
 
           // Audit 2026-04-21: Darts lift vs Elo ≈2.3% (marginal) → EV min default 10% (era 5%); override DARTS_MIN_EV
           const MIN_EV_DARTS = parseFloat(process.env.DARTS_MIN_EV || String(getEvThreshold('darts')));
@@ -25251,14 +25254,14 @@ async function runAutoDarts() {
               `Win rate: ${match.team1}=${enrich.winRateP1 ?? 'n/a'}% (${enrich.gamesP1}j) | ${match.team2}=${enrich.winRateP2 ?? 'n/a'}% (${enrich.gamesP2}j)`,
               enrich.h2hP1Wins != null ? `H2H: ${enrich.h2hP1Wins}-${enrich.h2hP2Wins}` : 'H2H: sem histórico',
               `Modelo: P1=${(ml.modelP1*100).toFixed(1)}% P2=${(ml.modelP2*100).toFixed(1)}% | edge=${ml.score}pp factors=${ml.factorCount}`,
-              liveScore?.isLive ? `LIVE: sets ${liveScore.setsHome}-${liveScore.setsAway} | leg ${liveScore.pointsHome ?? '?'}-${liveScore.pointsAway ?? '?'}` : '',
             ].filter(Boolean).join('\n');
             const _impDarts = _impliedFromOdds(match.odds);
             const aiR = await _aiSecondOpinion({
               sport: 'darts', matchLabel: `${match.team1} vs ${match.team2}`, league: match.league || '?',
-              pickTeam, pickOdd, pickP, evPct, contextBlock: ctxLines, isLive: !!liveScore?.isLive,
+              pickTeam, pickOdd, pickP, evPct, contextBlock: ctxLines,
               oddsObj: match.odds,
               impliedP: _impDarts ? (ml.direction === 't1' ? _impDarts.impliedP1 : _impDarts.impliedP2) : null,
+              rawPickP: ml.direction === 't1' ? ml.rawModelP1 : 1 - ml.rawModelP1,
               maxDivPp: parseFloat(process.env.DARTS_MAX_DIVERGENCE_PP ?? '15'),
             });
             if (!aiR.passed) {
@@ -25418,6 +25421,8 @@ async function runAutoSnooker() {
             await _waitOthersLiveDone('snooker');
             _drainedSnooker = true;
           }
+          // Pre-match ML/MT models never read the score: no live snooker (same reason basket ML live is off).
+          if (isLiveSnooker) continue;
           const key = `snooker_${match.id}`;
           const prev = analyzedSnooker.get(key);
           if (prev?.tipSent) continue;
@@ -25529,6 +25534,7 @@ async function runAutoSnooker() {
           const _odd2Sn = parseFloat(match.odds.t2) || 0;
           // Anchor toward the devigged price (SNOOKER_ML_EDGE_SHRINK, default 0.3); after the MT scan.
           if (Number.isFinite(ml.modelP1)) {
+            ml.rawModelP1 = ml.modelP1;
             ml.modelP1 = require('./lib/edge-shrink').anchorTwoWay('snooker', 'ml', ml.modelP1, _odd1Sn, _odd2Sn);
             ml.modelP2 = 1 - ml.modelP1;
           }
@@ -25563,6 +25569,7 @@ async function runAutoSnooker() {
               pickTeam, pickOdd, pickP, evPct, contextBlock: ctxLines, isLive: isLiveSnooker,
               oddsObj: match.odds,
               impliedP: _impSnooker ? (ml.direction === 't1' ? _impSnooker.impliedP1 : _impSnooker.impliedP2) : null,
+              rawPickP: ml.direction === 't1' ? ml.rawModelP1 : 1 - ml.rawModelP1,
               maxDivPp: parseFloat(process.env.SNOOKER_MAX_DIVERGENCE_PP ?? '15'),
             });
             if (!aiR.passed) {
