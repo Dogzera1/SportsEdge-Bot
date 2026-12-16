@@ -2676,6 +2676,18 @@ async function fetchClvMultiplier(sport, league) {
   return { ts: now, mult: 0, reason: 'fetch_error', n: 0, avgClv: null };
 }
 
+// One rejection per CLV block, named by its cause: an unread guard (fetch_error) is not a severe CLV, and its
+// WARN + DM come from _clvKellyFetchFailed.
+function _logClvBlock(sport, match, adj, code) {
+  const game = `${match.team1} vs ${match.team2}`;
+  if (adj.reason === 'fetch_error') {
+    logRejection(sport, game, 'clv_guard_unavailable', { league: match.league });
+    return;
+  }
+  log('WARN', 'CLV-KELLY', `${sport} blocked by severe CLV: ${game} [${match.league}] CLV ${adj.avgClv}% n=${adj.n}`);
+  logRejection(sport, game, code, { league: match.league, clv: adj.avgClv, n: adj.n });
+}
+
 // 2026-05-12: Steam BOOST helper — espelho inverso do CLV pre-dispatch gate.
 // Sharp money confirmou nosso side (Pinnacle odd CAIU >X% em N min) → boost stake.
 // Block já existente (sharp contra) continua no market-tip-processor.
@@ -3948,8 +3960,7 @@ async function runAutoAnalysis() {
           // Kelly negativo → não apostar
           if (tipStake === '0u') {
             if (_clvAdjLive.mult === 0) {
-              log('WARN', 'CLV-KELLY', `Shadow por CLV severo live: ${match.team1} vs ${match.team2} [${match.league}]`);
-              logRejection('lol', `${match.team1} vs ${match.team2}`, 'clv_shadow_live', { league: match.league, clv: _clvAdjLive.avgClv, n: _clvAdjLive.n });
+              _logClvBlock('lol', match, _clvAdjLive, 'clv_shadow_live');
             } else {
               log('INFO', 'AUTO', `Kelly negativo para ${tipTeam} @ ${tipOdd} — tip abortada`);
             }
@@ -4452,8 +4463,7 @@ async function runAutoAnalysis() {
               : calcKellyFraction(tipEV, tipOdd, kellyFraction, { sport: 'lol', market: 'ML', league: match.league || match.leagueSlug });
             if (tipStake === '0u') {
               if (_clvAdj.mult === 0) {
-                log('WARN', 'CLV-KELLY', `Shadow por CLV severo: ${match.team1} vs ${match.team2} [${match.league}] CLV ${_clvAdj.avgClv}% n=${_clvAdj.n}`);
-                logRejection('lol', `${match.team1} vs ${match.team2}`, 'clv_shadow', { league: match.league, clv: _clvAdj.avgClv, n: _clvAdj.n });
+                _logClvBlock('lol', match, _clvAdj, 'clv_shadow');
               } else {
                 log('INFO', 'AUTO', `Kelly negativo upcoming ${tipTeam} @ ${tipOdd} — tip abortada`);
               }
@@ -21068,8 +21078,7 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
         }
         if (desiredUnitsTennis <= 0) {
           if (_clvAdjTn.mult === 0) {
-            log('WARN', 'CLV-KELLY', `Shadow tennis por CLV severo: ${match.team1} vs ${match.team2} [${match.league}]`);
-            logRejection('tennis', `${match.team1} vs ${match.team2}`, 'clv_shadow', { league: match.league, clv: _clvAdjTn.avgClv, n: _clvAdjTn.n });
+            _logClvBlock('tennis', match, _clvAdjTn, 'clv_shadow');
           }
           await new Promise(r => setTimeout(r, 3000)); continue;
         }
@@ -23966,8 +23975,7 @@ Máximo 200 palavras.`;
         const stake = calcKellyWithP(pickP, pickOdd, csKellyFrac, { sport: 'cs', confKey: aiConf || 'MEDIA', market: 'ML', league: match.league });
         if (stake === '0u') {
           if (_clvAdjCs.mult === 0) {
-            log('WARN', 'CLV-KELLY', `Shadow cs por CLV severo: ${match.team1} vs ${match.team2} [${match.league}]`);
-            logRejection('cs', `${match.team1} vs ${match.team2}`, 'clv_shadow', { league: match.league, clv: _clvAdjCs.avgClv, n: _clvAdjCs.n });
+            _logClvBlock('cs', match, _clvAdjCs, 'clv_shadow');
           }
           analyzedCs.set(key, { ts: now, tipSent: false });
           continue;
@@ -24878,8 +24886,7 @@ Máximo 180 palavras.`;
         const stake = calcKellyWithP(pickP, pickOdd, _valKellyFrac, { sport: 'valorant', confKey: 'MEDIA', market: 'ML', league: match.league });
         if (stake === '0u') {
           if (_clvAdjVal.mult === 0) {
-            log('WARN', 'CLV-KELLY', `Shadow valorant por CLV severo: ${match.team1} vs ${match.team2} [${match.league}]`);
-            logRejection('valorant', `${match.team1} vs ${match.team2}`, 'clv_shadow', { league: match.league, clv: _clvAdjVal.avgClv, n: _clvAdjVal.n });
+            _logClvBlock('valorant', match, _clvAdjVal, 'clv_shadow');
           }
           analyzedValorant.set(key, { ts: now, tipSent: false });
           continue;
@@ -25294,8 +25301,7 @@ async function runAutoDarts() {
           const stake = calcKellyWithP(pickP, pickOdd, _dartsKellyFrac, { sport: 'darts', confKey: 'BAIXA' });
           if (stake === '0u') {
             if (_clvAdjDarts.mult === 0) {
-              log('WARN', 'CLV-KELLY', `Shadow darts por CLV severo: ${match.team1} vs ${match.team2} [${match.league}]`);
-              logRejection('darts', `${match.team1} vs ${match.team2}`, 'clv_shadow', { league: match.league, clv: _clvAdjDarts.avgClv, n: _clvAdjDarts.n });
+              _logClvBlock('darts', match, _clvAdjDarts, 'clv_shadow');
             }
             analyzedDarts.set(key, { ts: now, tipSent: false });
             continue;
