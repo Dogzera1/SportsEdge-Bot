@@ -21428,13 +21428,6 @@ async function pollFootball(runOnce = false) {
         const homeStandings = fixtureInfo ? standingsData[fixtureInfo.homeId] : null;
         const awayStandings = fixtureInfo ? standingsData[fixtureInfo.awayId] : null;
 
-        // Elo local (aprende só com resultados já liquidados no DB)
-        let elo = null;
-        try {
-          const e = await serverGet(`/football-elo?home=${encodeURIComponent(match.team1)}&away=${encodeURIComponent(match.team2)}`).catch(() => null);
-          if (e?.homeRating && e?.awayRating) elo = e;
-        } catch (_) {}
-
         const mlScore = calcFootballScore(
           {
             form:         homeFormData?.form         || null,
@@ -21442,8 +21435,7 @@ async function pollFootball(runOnce = false) {
             goalsFor:     homeFormData?.goalsFor      ?? null,
             goalsAgainst: homeFormData?.goalsAgainst  ?? null,
             position:     homeStandings?.position     ?? null,
-            fatigue:      homeFatigue,
-            elo:          elo?.homeRating ?? null
+            fatigue:      homeFatigue
           },
           {
             form:         awayFormData?.form         || null,
@@ -21451,8 +21443,7 @@ async function pollFootball(runOnce = false) {
             goalsFor:     awayFormData?.goalsFor      ?? null,
             goalsAgainst: awayFormData?.goalsAgainst  ?? null,
             position:     awayStandings?.position     ?? null,
-            fatigue:      awayFatigue,
-            elo:          elo?.awayRating ?? null
+            fatigue:      awayFatigue
           },
           h2hData,
           oddsInput,
@@ -22711,7 +22702,7 @@ Máximo 200 palavras.`;
                   : _fbMlPromoteFilter === false ? 1
                   : (isBucketShadowed('football', match.league) ? 1 : 0),
           modelP1: fbModelP1, modelP2: fbModelP2, modelPPick: fbModelPPick,
-          modelLabel: (elo ? 'football-elo+poisson' : 'football-poisson') + (_fbHybridText ? '+hybrid' : (_fbFromOverride ? '+override' : '')),
+          modelLabel: 'football-poisson' + (_fbHybridText ? '+hybrid' : (_fbFromOverride ? '+override' : '')),
           tipReason: fbTipReason,
           lineShopOdds: _pickSideFb ? (match.odds || null) : null,
           pickSide: _pickSideFb,
@@ -22725,7 +22716,7 @@ Máximo 200 palavras.`;
           gates_evaluated: [
             { gate: 'market_resolved', passed: true, value: _recordMarketType, threshold: 'ML|OVER|UNDER|HANDICAP|1X2_*' },
             { gate: 'kelly_positive', passed: true, value: tipStakeAdjFb, threshold: '> 0u after risk_manager' },
-            { gate: 'model_source', passed: true, value: (elo ? 'elo+poisson' : 'poisson') + (_fbHybridText ? '+hybrid' : (_fbFromOverride ? '+override' : '')), threshold: 'poisson|elo+poisson|hybrid|override' },
+            { gate: 'model_source', passed: true, value: 'poisson' + (_fbHybridText ? '+hybrid' : (_fbFromOverride ? '+override' : '')), threshold: 'poisson|hybrid|override' },
             { gate: 'fb_dist_available', passed: true, value: _fbDist ? '1X2 distribuição completa' : 'binary', threshold: 'RPS-ready when /^1X2_/' },
           ],
         }, 'football');

@@ -316,39 +316,6 @@ function tipProfitReais(tip, unitValue) {
   return null;
 }
 
-// ── Football Elo helper (1X2) ──
-function getElo(team) {
-  const row = stmts.getFootballElo.get(team);
-  return row?.rating ? parseFloat(row.rating) : 1500;
-}
-function getEloGames(team) {
-  const row = stmts.getFootballElo.get(team);
-  return row?.games ? parseInt(row.games, 10) : 0;
-}
-function expectedScore(rA, rB) {
-  return 1 / (1 + Math.pow(10, (rB - rA) / 400));
-}
-function updateEloMatch(homeTeam, awayTeam, winner) {
-  const K = parseFloat(process.env.FOOTBALL_ELO_K || '20') || 20;
-  const homeAdvElo = parseFloat(process.env.FOOTBALL_ELO_HOME_ADV || '50') || 50; // ~6–8pp
-  const rH = getElo(homeTeam);
-  const rA = getElo(awayTeam);
-  const eH = expectedScore(rH + homeAdvElo, rA);
-  const eA = 1 - eH;
-
-  const sH = (winner === homeTeam) ? 1 : (winner === 'Draw' ? 0.5 : 0);
-  const sA = 1 - sH;
-
-  const newH = rH + K * (sH - eH);
-  const newA = rA + K * (sA - eA);
-
-  const gH = getEloGames(homeTeam) + 1;
-  const gA = getEloGames(awayTeam) + 1;
-  stmts.upsertFootballElo.run(homeTeam, newH, gH);
-  stmts.upsertFootballElo.run(awayTeam, newA, gA);
-  return { homeTeam, awayTeam, before: { rH, rA }, after: { newH, newA }, K, homeAdvElo };
-}
-
 /** Escopo SQL: uma linha por partida; evita duplicatas de match_id no dashboard/ROI.
  * Também filtra archived=0 pra esconder tips contaminadas (pré 2026-04-17, bugs de dedup/Kelly).
  * 2026-05-24 audit (dashboard fix 13ad1ff): priority dedup — win/loss/push > null > void.
@@ -10832,23 +10799,6 @@ setInterval(load, 10000);
     try {
       const result = tennisML.getTennisElo(db, p1, p2, surf, imp1, imp2);
       sendJson(res, { p1, p2, surface: surf, ...result });
-    } catch(e) {
-      sendJson(res, { error: e.message }, 500);
-    }
-    return;
-  }
-
-  // ── Football Elo snapshot ──
-  if (p === '/football-elo') {
-    const home = parsed.query.home || '';
-    const away = parsed.query.away || '';
-    if (!home || !away) { sendJson(res, { error: 'home/away obrigatórios' }, 400); return; }
-    try {
-      const homeRating = getElo(home);
-      const awayRating = getElo(away);
-      const homeGames = getEloGames(home);
-      const awayGames = getEloGames(away);
-      sendJson(res, { home, away, homeRating, awayRating, homeGames, awayGames });
     } catch(e) {
       sendJson(res, { error: e.message }, 500);
     }
@@ -36255,19 +36205,6 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
         if (bancaDelta !== 0) {
           const bk = stmts.getBankroll.get(sport);
           log('INFO', 'BANCA', `Settlement [${sport}]: delta R$${bancaDelta >= 0 ? '+' : ''}${bancaDelta.toFixed(2)} → banca agora R$${bk?.current_banca?.toFixed?.(2) || '?'}`);
-        }
-        // Atualiza Elo após settlement de futebol (só para mercados 1X2, não Over/Under)
-        if (sport === 'football' && settled > 0 && winner && winner !== '__loss__') {
-          const homeTeam = home || '';
-          const awayTeam = away || '';
-          const nw = norm(winner);
-          const isTeamOrDraw = winner === 'Draw'
-            || (homeTeam && nw && (nw.includes(norm(homeTeam)) || norm(homeTeam).includes(nw)))
-            || (awayTeam && nw && (nw.includes(norm(awayTeam)) || norm(awayTeam).includes(nw)));
-          if (homeTeam && awayTeam && isTeamOrDraw) {
-            try { updateEloMatch(homeTeam, awayTeam, winner); }
-            catch(e) { log('WARN', 'ELO', `Elo update falhou: ${e.message}`); }
-          }
         }
         _emitSettleMetric('ok', sport, settled);
         sendJson(res, { ok: true, settled, bancaDelta: parseFloat(bancaDelta.toFixed(2)) });
