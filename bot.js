@@ -2601,7 +2601,6 @@ function getLeagueEdgeBonus(sport, league) {
   const hit = _leagueEdgeBonusCache.get(key);
   if (hit && (now - hit.ts) < LEAGUE_EDGE_TTL) return hit.bonus;
   try {
-    const sportKey = sport === 'esports' ? 'esports' : sport; // dota rolled under esports
     const row = db.prepare(`
       SELECT
         COUNT(*) AS n,
@@ -2615,7 +2614,7 @@ function getLeagueEdgeBonus(sport, league) {
         AND result IN ('win','loss')
         AND (archived IS NULL OR archived = 0)
         AND COALESCE(is_shadow, 0) = 0
-    `).get(sportKey, league);
+    `).get(sport, league);
     let bonus = 0;
     const minN = parseInt(process.env.LEAGUE_EDGE_MIN_N || '15', 10);
     if (row && row.n >= minN) {
