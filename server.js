@@ -39837,6 +39837,8 @@ server.requestTimeout = parseInt(process.env.HTTP_REQUEST_TIMEOUT_MS || '60000',
 server.maxConnections = 1000; // Explicit cap on concurrent connections
 // Cloud needs 0.0.0.0; local runs set BIND_HOST=127.0.0.1 (admin API off the LAN).
 const BIND_HOST = process.env.BIND_HOST || '0.0.0.0';
+// /logs reads an in-memory buffer; refill it from the launcher log files so a restart does not blank it.
+try { dashboard.backfillLogBuffer(path.join(__dirname, 'logs')); } catch (e) { log('WARN', 'LOGS', `backfill: ${e.message}`); }
 server.listen(PORT, BIND_HOST, () => {
   log('INFO', 'SERVER', `SportsEdge API em http://${BIND_HOST}:${PORT}`);
   log('INFO', 'SERVER', `Esportes: LoL (Riot API + LoLEsports)`);
