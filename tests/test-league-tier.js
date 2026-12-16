@@ -199,6 +199,23 @@ module.exports = function runTests(t) {
     t.assert(classifyTier('cs2', 'CCT Europe') === 'tier2_secondary', 'CCT');
   });
 
+  t.test('mt-tier-classifier: football/tennis/basket sub-buckets never contradict the canonical tier', () => {
+    const { classifyTier } = require('../lib/mt-tier-classifier');
+    const cases = [
+      ['football', 'Germany - Bundesliga 2', 'tier2_second'],
+      ['football', 'Austrian Bundesliga', 'tier4_lower'],
+      ['football', 'Russian Premier League', 'tier4_lower'],
+      ['football', 'England - Premier League', 'tier1_top5'],
+      ['football', 'Spain - La Liga', 'tier1_la_liga'],
+      ['tennis', 'ITF Rome', 'tier5_itf'],
+      ['tennis', 'Paris Challenger', 'tier4_challenger'],
+      ['tennis', 'ATP Madrid', 'tier1_masters'],
+      ['tennis', 'ATP Madrid - R2', 'tier_quali_or_early'],
+      ['basket', 'NBA', 'tier1_nba'],
+    ];
+    for (const [sp, lg, want] of cases) t.assert(classifyTier(sp, lg) === want, `${sp} ${lg}: ${classifyTier(sp, lg)}`);
+  });
+
   // ── Lacunas 2026-12-08 ──
   t.test('tennis: Masters 1000 "<cidade> Masters" e cidade pura → tier 1', () => {
     t.assert(getLeagueTier('tennis', 'ATP Miami Masters') === 1, 'ATP Miami Masters');
