@@ -658,7 +658,7 @@ Sistema paralelo de detecção de tips em **markets secundários** (handicap, to
     │ Mig 088: regime_tag
     │ Mig 091: tier
     ▼
-[Backtest periódico — scripts/backtest-market-tips.js]
+[Avaliação periódica — npm run eval]
     │
     ▼
 [Auto-promote — lib/mt-auto-promote.js]

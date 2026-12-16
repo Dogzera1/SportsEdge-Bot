@@ -545,7 +545,7 @@ Sistema paralelo em **markets secundários** (handicap, totals, kills, sets, etc
     │  is_live + model_version + regime_tag + tier
     ▼
 [Backtest periódico]
-    │  scripts/backtest-market-tips.js
+    │  npm run eval (lib/perf-eval)
     │  /admin/mt-shadow-comprehensive-audit
     ▼
 [Auto-promote — lib/mt-auto-promote.js]
