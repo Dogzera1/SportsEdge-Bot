@@ -29,6 +29,17 @@ if (!['football', 'cs', 'valorant'].includes(model)) {
 const BASELINE = path.join(ROOT, 'eval', `replay-${model}.json`);
 const minN = Number(opt('min-n', 20));
 const f = (x, d = 4) => (x == null ? '-' : x.toFixed(d));
+const VERDICT = { adds_information: 'o modelo acrescenta informação ao preço da Pinnacle',
+  no_information: 'o modelo NÃO acrescenta nada ao preço da Pinnacle', contrarian: 'o modelo erra de forma sistemática',
+  unclear: 'inconclusivo', insufficient: 'amostra insuficiente (precisa de 300+ jogos com fechamento)' };
+// Benter test (lib/market-blend): weight of the model once the market price is known.
+function printBlend(b) {
+  if (!b) return;
+  const w = b.full ? `peso do modelo a=${f(b.full.a, 3)} [${f(b.full.aLo, 3)}, ${f(b.full.aHi, 3)}]  mercado b=${f(b.full.b, 3)}` : 'sem ajuste';
+  const o = b.oos ? `  fora da amostra (n=${b.oos.n}): skill da mistura vs mercado ${f(b.oos.skill)} [${f(b.oos.skillLo)}, ${f(b.oos.skillHi)}]` : '';
+  console.log(`mistura com a Pinnacle (n=${b.n}): ${w}${o}`);
+  console.log(`veredito: ${VERDICT[b.verdict] || b.verdict}\n`);
+}
 const db = new Database(DB_PATH, { readonly: true });
 const t0 = Date.now();
 
@@ -51,10 +62,12 @@ function printFootball(r) {
   console.log(`coverage: ${r.coverage.predicted}/${r.coverage.testWithOdds} matches with Pinnacle odds predicted\n`);
   console.log(`log-loss model ${f(s.llModel)}  market ${f(s.llMkt)}  skill ${f(s.llSkill)} (>0 = beats market)`);
   console.log(`Brier    model ${f(s.brModel)}  market ${f(s.brMkt)}   mean max gap vs market ${f(s.meanGapPp, 1)}pp\n`);
-  console.log('per league (n >= min-n): n  LL model  LL market  skill');
+  printBlend(r.blend);
+  console.log('per league (n >= min-n): n  LL model  LL market  skill  model weight a [95%]');
   for (const [k, v] of Object.entries(r.byLeague).sort((a, b) => b[1].n - a[1].n)) {
     if (v.n < minN) continue;
-    console.log(`  ${k.padEnd(34).slice(0, 34)} ${String(v.n).padStart(4)}  ${f(v.llModel)}  ${f(v.llMkt)}  ${f(v.llSkill)}`);
+    const bw = v.blend ? `  ${f(v.blend.a, 2)} [${f(v.blend.aLo, 2)}, ${f(v.blend.aHi, 2)}]` : '';
+    console.log(`  ${k.padEnd(34).slice(0, 34)} ${String(v.n).padStart(4)}  ${f(v.llModel)}  ${f(v.llMkt)}  ${f(v.llSkill)}${bw}`);
   }
   const tot = r.segments[Object.keys(r.segments).find((k) => k.startsWith('TOTAL'))];
   if (tot) {
@@ -80,7 +93,8 @@ function printEsports(r) {
   console.log(`log-loss Elo ${f(s.llElo)}  team1 base rate ${f(s.llBase)}  coin ${f(s.llHalf)}   Brier ${f(s.brElo)}`
     + `  ECE ${f(s.ece)}`);
   const m = r.market;
-  console.log(`vs Pinnacle close (n=${m.n}${m.n < minN ? ', no decision' : ''}): LL Elo ${f(m.llElo)}  market ${f(m.llMkt)}\n`);
+  console.log(`vs Pinnacle close (n=${m.n}${m.n < minN ? ', no decision' : ''}): LL Elo ${f(m.llElo)}  market ${f(m.llMkt)}`);
+  printBlend(m.blend);
   console.log('per league (n >= min-n): n  LL Elo  LL base  ECE');
   for (const [k, v] of Object.entries(r.byLeague).sort((a, b) => b[1].n - a[1].n)) {
     if (v.n < minN) continue;
