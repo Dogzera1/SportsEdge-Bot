@@ -221,4 +221,22 @@ module.exports = function (t) {
     assert.deepStrictEqual(out.map(x => `${x.q.matchupId}:${x.q.market}`), ['m:map', 'k:series', 'k:map']);
   });
 
+  t.test('alertContext: move, map in play, score and pre-match prob from the pick side', () => {
+    const c = L.alertContext({ side: 2, deltaPp: 7.26, mapInPlay: 2, score1: 1, score2: 0, prematchOdds: [1.5, 2.6] });
+    assert.strictEqual(c.delta_pp, 7.3);
+    assert.strictEqual(c.map_in_play, 2);
+    assert.strictEqual(c.series_score, '0-1');
+    assert.ok(c.prematch_p > 0.3 && c.prematch_p < 0.4, `away prob ${c.prematch_p}`);
+  });
+
+  t.test('alertContext: no pre-match line or score → nulls, not dropped', () => {
+    const c = L.alertContext({ side: 1, deltaPp: 5, mapInPlay: null, score1: undefined, score2: null, prematchOdds: null });
+    assert.deepStrictEqual(c, { delta_pp: 5, map_in_play: null, series_score: null, prematch_p: null });
+  });
+
+  t.test('buildAlertRecord: context goes to liveFair for /record-tip', () => {
+    const r = L.buildAlertRecord({ ...base, market: 'map', period: 1, seq: 1, context: { delta_pp: 6 } });
+    assert.deepStrictEqual(r.liveFair, { delta_pp: 6 });
+  });
+
 };

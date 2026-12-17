@@ -2215,6 +2215,16 @@ async function _findLivePsMatch(sport, team1, team2) {
   return null;
 }
 
+// OLTP (PK + idx_pinnacle_odds_key). Last series moneyline before the start: the snapshot log only
+// lists pre-match matchups, so this is the pre-match close. [home, away] or null.
+function _livePrematchOdds(matchupId) {
+  const id = Number(matchupId);
+  const ev = db.prepare('SELECT start_at FROM pinnacle_events WHERE matchup_id = ?').get(id);
+  if (!ev?.start_at) return null;
+  const legs = [{ side: 'home', line: null }, { side: 'away', line: null }];
+  return require('./lib/fair-close').closingOdds(db, id, 0, 'moneyline', legs, ev.start_at)?.odds || null;
+}
+
 async function _recordLiveFairTip(sport, q, move) {
   const LF = require('./lib/lol-live-fair');
   const { tag } = _LIVE_FAIR_SPORTS[sport];
@@ -2237,8 +2247,12 @@ async function _recordLiveFairTip(sport, q, move) {
   // Epoch seconds, not a counter: a counter restarts at 1 after a reboot and collides with the
   // still-active row (idx_tips_unique_active) → no tipId. One alert per key per cycle → unique.
   const seq = Math.floor(Date.now() / 1000);
+  const context = LF.alertContext({ side: move.side, deltaPp: move.deltaPp,
+    mapInPlay: q.market === 'map' ? q.period : q.mapInPlay, score1: ps?.score1, score2: ps?.score2,
+    prematchOdds: _livePrematchOdds(q.matchupId) });
   const record = LF.buildAlertRecord({ sport, psId: ps?.psId, market: q.market, period: q.period,
-    side: move.side, team1: q.team1, team2: q.team2, league: q.league, minOdd: p.minOdd, fairP: p.fairP, seq });
+    side: move.side, team1: q.team1, team2: q.team2, league: q.league, minOdd: p.minOdd, fairP: p.fairP, seq,
+    context });
   let tipId = null;
   if (record) {
     const rec = await _postLocalJson(`/record-tip?sport=${sport}`, record).catch(e => ({ error: e.message }));
@@ -30746,6 +30760,7 @@ load();
             };
           }
           if (t.pickSide) ctx.pick_side = t.pickSide;
+          if (t.liveFair && typeof t.liveFair === 'object') ctx.live_fair = t.liveFair;
           if (_autoShadowReason) ctx.auto_shadow_reason = _autoShadowReason;
           // 2026-05-13: emission_source — discrimina path que gerou a tip (ml_only / ml_only_fallback /
           // lol_ai_shadow / hybrid_trained / etc). Habilita A/B analysis cross-path mesmo dentro
