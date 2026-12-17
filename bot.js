@@ -4170,7 +4170,7 @@ async function runAutoAnalysis() {
 
           if (_isShadowDispatch(rec, 'lol', match.league)) {
             log('INFO', 'AUTO', `[SHADOW] ${tipTeam} @ ${tipOdd} | EV:${tipEV} | ${tipStakeAdj} | ${tipConf} — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
-            _sendShadowTipDM('lol', resolveTipsToken('esports'), tipMsg);
+            _sendShadowTipDM('lol', resolveTipsToken('esports'), _dmStake(tipMsg, rec, 'lol'));
           } else {
             let _dmOkLolLs = false;
             for (const [userId, prefs] of subscribedUsers) {
@@ -4556,7 +4556,7 @@ async function runAutoAnalysis() {
             const _betBtnUp = _buildTipBetButton('lol', result.o, _pickSideUp, match, tipStakeAdj, tipOdd);
             if (_isShadowDispatch(recUp, 'lol', match.league)) {
               log('INFO', 'AUTO-TIP', `[SHADOW] LoL upcoming ${tipTeam} @ ${tipOdd} — DM suprimida${recUp?.autoShadowed ? ' (auto-shadow)' : ''}`);
-              _sendShadowTipDM('lol', resolveTipsToken('esports'), tipMsg);
+              _sendShadowTipDM('lol', resolveTipsToken('esports'), _dmStake(tipMsg, recUp, 'lol'));
             } else {
               let _dmOkLolUp = false;
               for (const [userId, prefs] of subscribedUsers) {
@@ -18264,7 +18264,7 @@ Máximo 200 palavras.`;
 
         if (_isShadowDispatch(rec, 'dota2', match.league)) {
           log('INFO', 'AUTO-DOTA', `[SHADOW] ${tipTeam} @ ${tipOdd} | EV:${tipEV} | ${tipStakeAdj} | ${tipConf} — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
-          _sendShadowTipDM('dota2', token, msg);
+          _sendShadowTipDM('dota2', token, _dmStake(msg, rec, 'dota2'));
         } else {
           const _betBtnDota = _buildTipBetButton('dota2', o, isT1bet ? 't1' : 't2', match, tipStakeAdj, tipOdd);
           let _dmOkDota = false;
@@ -18512,7 +18512,7 @@ async function analyzeDotaMapTip(match, token) {
     }
     if (_isShadowDispatch(rec, 'dota2', match.league)) {
       log('INFO', 'AUTO-DOTA-MAP', `[SHADOW] MAPA ${mapN}: ${pickTeam} @ ${pickOdd} — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
-      _sendShadowTipDM('dota2', token, msg);
+      _sendShadowTipDM('dota2', token, _dmStake(msg, rec, 'dota2'));
     } else {
       let _dmOkDotaMap = false;
       for (const [uid, sports] of subscribedUsers) {
@@ -19353,7 +19353,7 @@ Máximo 220 palavras. Seja direto e fundamentado.`;
         // rec.autoShadowed + isBucketShadowed. Mirror LoL/Dota/CS/VAL.
         if (_isShadowDispatch(rec, 'mma', recEventName)) {
           log('INFO', 'AUTO-MMA', `[SHADOW] ${tipTeam} @ ${tipOdd} | EV:${tipEV}% | ${tipConf} — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
-          _sendShadowTipDM('mma', token, tipMsg);
+          _sendShadowTipDM('mma', token, _dmStake(tipMsg, rec, 'mma'));
           analyzedMma.set(key, { ts: now, tipSent: true });
           await new Promise(r => setTimeout(r, 3000));
           continue;
@@ -21191,7 +21191,7 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
           if (_dmOkTen) _markDmDispatched(rec.tipId);
           fireAutoBetHook(db, { tipId: rec.tipId, eventId: match.id, marketId: 'ML', side: pickIsT1 ? 't1' : 't2', expectedOdd: parseFloat(tipOdd), evPct: parseFloat(tipEV), sport: 'tennis', league: match.league });
         } else {
-          _sendShadowTipDM('tennis', token, tipMsg);
+          _sendShadowTipDM('tennis', token, _dmStake(tipMsg, rec, 'tennis'));
         }
         analyzedTennis.set(key, Object.assign({}, analyzedTennis.get(key) || {}, { ts: now, [isLivePhase ? 'tipSentLive' : 'tipSentPre']: true, [isLivePhase ? 'tsLive' : 'tsPre']: now }));
         const shadowReason = _tennisMlShadowEffective
@@ -22786,7 +22786,7 @@ Máximo 200 palavras.`;
         // — helper pega rec.autoShadowed que env-check ignorava.
         if (_isShadowDispatch(recFb, 'football', match.league)) {
           analyzedFootball.set(key, { ts: now, tipSent: true });
-          _sendShadowTipDM('football', token, tipMsg);
+          _sendShadowTipDM('football', token, _dmStake(tipMsg, recFb, 'football'));
           log('INFO', 'AUTO-FOOTBALL', `[SHADOW] ${tipTeam} @ ${tipOdd} | ${_recordMarketType} | EV:${tipEV}% | ${tipConf} (DB log only)${recFb?.autoShadowed ? ' (auto-shadow)' : ''}${_fbMlPromoteFilter === false ? ' (promote-filter-miss)' : ''}`);
           continue;
         }
@@ -23066,7 +23066,7 @@ async function pollTableTennis(runOnce = false) {
         // pra shadow e DM disparava. Helper checa rec.isShadow + rec.autoShadowed.
         if (_isShadowDispatch(rec, 'tabletennis', match.league)) {
           log('INFO', 'AUTO-TT', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${conf} — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
-          _sendShadowTipDM('tabletennis', token, msg);
+          _sendShadowTipDM('tabletennis', token, _dmStake(msg, rec, 'tabletennis'));
           await new Promise(r => setTimeout(r, 3000));
           continue;
         }
@@ -24123,7 +24123,7 @@ Máximo 200 palavras.`;
         if (_isShadowDispatch(rec, 'cs', match.league)) {
           log('INFO', 'AUTO-CS', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${stakeAdj}u | ${conf} | ${tipReason}${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
           _sendShadowTipDM('cs', token, `🎯 *CS*\n*${match.team1} x ${match.team2}*${match.league ? `\n_${match.league}_` : ''}\n\n`
-            + `*Tip*: ${pickTeam} @ ${pickOdd}\nEV: +${evPct.toFixed(1)}% | Stake: ${stakeAdj}u | ${conf}`);
+            + `*Tip*: ${pickTeam} @ ${pickOdd}\nEV: +${evPct.toFixed(1)}% | Stake: ${rec?.stakeAdjustedFrom ? parseFloat(rec.stake) : stakeAdj}u | ${conf}`);
           continue;
         }
 
@@ -25035,7 +25035,7 @@ Máximo 180 palavras.`;
         if (_isShadowDispatch(rec, 'valorant', match.league)) {
           log('INFO', 'AUTO-VAL', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${stakeAdj}u | ${conf} | ${tipReason}${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
           _sendShadowTipDM('valorant', token, `🎯 *VALORANT*\n*${match.team1} x ${match.team2}*${match.league ? `\n_${match.league}_` : ''}\n\n`
-            + `*Tip*: ${pickTeam} @ ${pickOdd}\nEV: +${evPct.toFixed(1)}% | Stake: ${stakeAdj}u | ${conf}`);
+            + `*Tip*: ${pickTeam} @ ${pickOdd}\nEV: +${evPct.toFixed(1)}% | Stake: ${rec?.stakeAdjustedFrom ? parseFloat(rec.stake) : stakeAdj}u | ${conf}`);
           continue;
         }
 
@@ -25396,7 +25396,7 @@ async function runAutoDarts() {
           // pra shadow e DM disparava. Helper checa rec.isShadow + rec.autoShadowed.
           if (_isShadowDispatch(rec, 'darts', match.league)) {
             log('INFO', 'AUTO-DARTS', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
-            _sendShadowTipDM('darts', dartsConfig.token, tipMsg);
+            _sendShadowTipDM('darts', dartsConfig.token, _dmStake(tipMsg, rec, 'darts'));
             await new Promise(r => setTimeout(r, 3000));
             continue;
           }
@@ -25677,7 +25677,7 @@ async function runAutoSnooker() {
           // pra shadow e DM disparava. Helper checa rec.isShadow + rec.autoShadowed.
           if (_isShadowDispatch(rec, 'snooker', match.league)) {
             log('INFO', 'AUTO-SNOOKER', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
-            _sendShadowTipDM('snooker', snookerConfig.token, tipMsg);
+            _sendShadowTipDM('snooker', snookerConfig.token, _dmStake(tipMsg, rec, 'snooker'));
             await new Promise(r => setTimeout(r, 3000));
             continue;
           }
@@ -26132,7 +26132,7 @@ async function runAutoBasket() {
       // pra shadow e DM disparava. Helper checa rec.isShadow + rec.autoShadowed.
       if (_isShadowDispatch(rec, 'basket', match.league)) {
         log('INFO', 'AUTO-BASKET', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% — DM suprimida${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
-        _sendShadowTipDM('basket', basketConfig.token, tipMsg);
+        _sendShadowTipDM('basket', basketConfig.token, _dmStake(tipMsg, rec, 'basket'));
       } else {
         let _dmOkBk = false;
         for (const [userId, prefs] of subscribedUsers) {
