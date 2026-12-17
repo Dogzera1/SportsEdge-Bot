@@ -46,7 +46,8 @@ module.exports = async function (t) {
 
   await t.test('shadow-dm: live line-move tip shows sport, pick, market and minimum odd', async () => {
     const text = sd.liveFairShadowText({ sport: 'cs', team1: 'fnatic', team2: 'PCIFIC', league: 'CCT',
-      marketLabel: 'Mapa 3 (série 1-1)', pick: 'PCIFIC', minOdd: 3.82, fairP: 0.28, tipId: 177 });
+      marketLabel: 'Mapa 3 (série 1-1)', pick: 'PCIFIC', minOdd: 3.82, fairP: 0.28, stake: '1u', tipId: 177 });
+    t.assert(text.includes('Stake: 1u'), text);
     t.assert(text.includes('CS2') && text.includes('ao vivo') && text.includes('fnatic x PCIFIC'), text);
     t.assert(text.includes('PCIFIC — Mapa 3 (série 1-1) @ ≥3.82') && text.includes('#177'), text);
   });
