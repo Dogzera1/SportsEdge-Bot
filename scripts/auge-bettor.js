@@ -92,6 +92,8 @@ async function run() {
     const r = await runOnce({ db, site, env: process.env, nowMs: Date.now(), notify });
     state.lastIterationAt = new Date().toISOString();
     if (r) state.lastResult = r;
+    // A halt could not be written: stop with the row still placing; recoverAtBoot halts it at the next boot.
+    if (r && r.fatal) throw new Error(`auto_bets#${r.id} left placing: halt write failed`);
     // A dead browser fails every next row: exit so start.js restarts us (recoverAtBoot runs again).
     if (site.isClosed()) throw new Error('browser closed');
     if (!r) await sleep(IDLE_MS);

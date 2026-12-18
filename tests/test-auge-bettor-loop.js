@@ -238,6 +238,49 @@ module.exports = async function (t) {
     t.assert(n.texts.length === 1, `notify x${n.texts.length}`);
   });
 
+  await t.test('runOnce: resolve fails → halt resolve_failed, row left placing, next claim halted', async () => {
+    const { id } = queue(db);
+    // Only the resolve write (placing → placed) fails; the claim (queued → placing) goes through.
+    db.exec(`CREATE TRIGGER test_no_resolve BEFORE UPDATE OF status ON auto_bets WHEN NEW.status = 'placed'
+      BEGIN SELECT RAISE(ABORT, 'resolve blocked'); END`);
+    const n = notifier();
+    let r;
+    try {
+      r = await run(fakeSite({ place: { status: 'placed', odd: 1.98, ticketId: 'T-9' } }), LIVE, n);
+    } finally {
+      db.exec('DROP TRIGGER test_no_resolve');
+    }
+    t.assert(r.id === id && r.fatal !== true, JSON.stringify(r));
+    t.assert(rowOf(db, id).status === 'placing', rowOf(db, id).status);
+    const halt = db.prepare('SELECT reason FROM auto_bet_halts WHERE cleared_at IS NULL').get();
+    t.assert(halt && halt.reason === `resolve_failed:${id}`, JSON.stringify(halt));
+    t.assert(n.texts.length === 1 && n.texts[0].includes(`id=${id}`), n.texts.join('|'));
+    clearHalts(db, NOW);
+    const next = queue(db);
+    haltAutoBet(db, halt.reason, NOW);
+    const r2 = await run(fakeSite());
+    t.assert(r2.id === next.id && r2.status === 'rejected' && r2.reason === 'halted', JSON.stringify(r2));
+    clearHalts(db, NOW);
+    db.prepare(`UPDATE auto_bets SET status = 'rejected' WHERE id = ?`).run(id);
+  });
+
+  await t.test('runOnce: halt write fails on unknown → fatal, row left placing, not resolved', async () => {
+    const { id } = queue(db);
+    db.exec(`CREATE TRIGGER test_no_halt BEFORE INSERT ON auto_bet_halts
+      BEGIN SELECT RAISE(ABORT, 'halt insert blocked'); END`);
+    const n = notifier();
+    let r;
+    try {
+      r = await run(fakeSite({ place: { status: 'unknown', reason: 'confirm_timeout' } }), LIVE, n);
+    } finally {
+      db.exec('DROP TRIGGER test_no_halt');
+    }
+    t.assert(r.id === id && r.fatal === true, JSON.stringify(r));
+    t.assert(rowOf(db, id).status === 'placing', rowOf(db, id).status);
+    t.assert(n.texts.length === 1 && n.texts[0].includes(`id=${id}`), n.texts.join('|'));
+    db.prepare(`UPDATE auto_bets SET status = 'rejected' WHERE id = ?`).run(id);
+  });
+
   await t.test('runOnce: notify failure never escapes the loop', async () => {
     const { id } = queue(db);
     const notify = async () => { throw new Error('telegram down'); };
