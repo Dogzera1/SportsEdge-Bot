@@ -39,9 +39,30 @@ module.exports = function (t) {
       { market: 'Total', selection: 'over', line: 2.5, period: null });
   });
 
-  t.test('MT football handicap home -1.5 → Handicap home, line kept from the side', () => {
+  t.test('MT football handicap home -1.5 → Handicap home, home line unchanged', () => {
     check({ sport: 'football', marketId: 'handicap', side: 'home', line: -1.5, marketType: 'HANDICAP' },
       { market: 'Handicap', selection: 'home', line: -1.5, period: null });
+  });
+
+  // football-mt-scanner stores the HOME line on the away side too; auge labels the away line from away's side.
+  t.test('MT football handicap away on home line -1.5 → away +1.5', () => {
+    check({ sport: 'football', marketId: 'handicap', side: 'away', line: -1.5, marketType: 'HANDICAP' },
+      { market: 'Handicap', selection: 'away', line: 1.5, period: null });
+  });
+
+  t.test('MT football handicap away on home line +0.5 → away -0.5', () => {
+    check({ sport: 'football', marketId: 'handicap', side: 'away', line: 0.5, marketType: 'HANDICAP' },
+      { market: 'Handicap', selection: 'away', line: -0.5, period: null });
+  });
+
+  t.test('MT football handicap away on level line 0 → away 0, not -0', () => {
+    const got = toAugeSelection({ sport: 'football', marketId: 'handicap', side: 'away', line: 0 });
+    t.assert(got && Object.is(got.line, 0), JSON.stringify(got));
+  });
+
+  t.test('MT basket handicap team2 keeps its own-side line (scanner emits the side line)', () => {
+    check({ sport: 'basket', marketId: 'handicap', side: 'team2', line: 6.5, marketType: 'HANDICAP' },
+      { market: 'Handicap (incl. prolongamento)', selection: 'away', line: 6.5, period: null });
   });
 
   t.test('MT esports handicap team2 +1.5 → map handicap away', () => {
