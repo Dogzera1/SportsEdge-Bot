@@ -32,7 +32,7 @@ const { getSportUnitValue } = require('./lib/sport-unit');
 // 2026-05-06: hoist requires usados em hot paths pra module scope.
 // Antes vários sites em bot.js faziam `require(...)` per call, custo cumulativo
 // em poll cycles (200 matches × N sports). Module cache lookup é ~1-3μs cada.
-const { fireAutoBetHook } = require('./lib/pinnacle-auto-bet');
+const { fireAutoBetHook } = require('./lib/auto-bet');
 const _gatesRuntimeState = require('./lib/gates-runtime-state');
 const _mtAutoPromote = require('./lib/mt-auto-promote');
 const _mtMarketPromote = require('./lib/mt-market-promote');
@@ -10777,6 +10777,8 @@ async function _runAiShadow(sport, ctx, opts = {}) {
     // server-side (autoShadowed=1 quando gate como ml_bucket_blocked rota pra shadow).
     const REAL_TAG = `AI-REAL-${sportU}`;
     if (_aiReal && tipResp?.tipId && tipResp?.isShadow === 0 && tipResp?.autoShadowed !== 1) {
+      // Same as every other real path: queue for the auto-bettor; a tip it cannot queue fails closed to shadow.
+      fireAutoBetHook(db, { tipId: tipResp.tipId, marketId: 'ML', side: pickSide });
       try {
         // 2026-05-20: TIPS_UNIFIED_TOKEN override pra AI dispatch.
         // Antes AI dispatch usava dmTokenEnv direto (TELEGRAM_TOKEN_ESPORTS pra LoL),
@@ -30467,6 +30469,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         return;
       }
       const _svsShadow = _isShadowDispatch(rec, sport, match.league);
+      if (!_svsShadow) fireAutoBetHook(db, { tipId: rec.tipId, marketId: 'ML', side });
       if (_svsShadow && !_shadowDm.shadowDmEnabled()) return;
       log('INFO', 'SOFT-VS-SHARP',
         `${sport} ${match.team1} vs ${match.team2} (${sideLabel}): ${verdict.book} @ ${verdict.odd} EV=${verdict.evPct.toFixed(1)}% [tip#${rec.tipId}]`);

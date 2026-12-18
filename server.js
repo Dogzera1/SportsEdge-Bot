@@ -2250,14 +2250,24 @@ async function _recordLiveFairTip(sport, q, move) {
   const context = LF.alertContext({ side: move.side, deltaPp: move.deltaPp,
     mapInPlay: q.market === 'map' ? q.period : q.mapInPlay, score1: ps?.score1, score2: ps?.score2,
     prematchOdds: _livePrematchOdds(q.matchupId) });
+  const isReal = /^(1|true|yes)$/i.test(String(process.env[`LIVE_FAIR_REAL_${sport.toUpperCase()}`] || ''));
   const record = LF.buildAlertRecord({ sport, psId: ps?.psId, market: q.market, period: q.period,
     side: move.side, team1: q.team1, team2: q.team2, league: q.league, minOdd: p.minOdd, fairP: p.fairP, seq,
-    context });
+    context, isReal });
   let tipId = null;
+  let recordedReal = false;
+  let stake = record?.stake;
   if (record) {
     const rec = await _postLocalJson(`/record-tip?sport=${sport}`, record).catch(e => ({ error: e.message }));
     tipId = rec?.tipId || null;
     if (!tipId) log('WARN', tag, `record-tip sem tipId: ${rec?.reason || rec?.error || 'n/a'}`);
+    // /record-tip can still route a requested real tip to shadow: the stored flag decides.
+    recordedReal = !!tipId && isReal && rec.isShadow === 0;
+    if (rec?.stake) stake = rec.stake;
+  }
+  if (recordedReal) {
+    require('./lib/auto-bet').fireAutoBetHook(db, { tipId, marketId: record.market_type,
+      side: move.side === 1 ? 't1' : 't2' });
   }
   const score = ps ? `série ${ps.score1}-${ps.score2}` : null;
   const marketLabel = q.market === 'map'
@@ -2273,14 +2283,14 @@ async function _recordLiveFairTip(sport, q, move) {
       if (r.status === 400) r = await httpsPost(url, { chat_id: chatId, text: text.replace(/[*_`]/g, '') }, {}, 10000);
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
     };
-    const r = await sd.sendShadowDM({
+    const r = await (recordedReal ? sd.sendRealDM : sd.sendShadowDM)({
       adminIds: String(process.env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean),
       token: String(process.env[_LIVE_FAIR_SPORTS[sport].tokenEnv] || '').trim(),
       text: sd.liveFairShadowText({ sport, team1: q.team1, team2: q.team2, league: q.league, marketLabel,
-        pick: p.pick, minOdd: p.minOdd, fairP: p.fairP, stake: record.stake, tipId }),
+        pick: p.pick, minOdd: p.minOdd, fairP: p.fairP, stake, tipId }),
       send,
     });
-    if (r.errors.length) log('WARN', tag, `shadow DM: ${r.errors.join('; ')}`);
+    if (r.errors.length) log('WARN', tag, `${recordedReal ? 'real' : 'shadow'} DM: ${r.errors.join('; ')}`);
   }
   log('INFO', tag, `alert ${q.team1} vs ${q.team2} ${marketLabel}: ${p.pick} ≥${p.minOdd.toFixed(2)}` +
     ` (+${move.deltaPp.toFixed(1)}pp) tip=${tipId || '-'}`);
@@ -13147,6 +13157,39 @@ setInterval(load, 10000);
     return;
   }
 
+  // GET /admin/auto-bets?days=7 — auge auto-bet queue, active halts, counts and mean slippage (OLAP).
+  if (p === '/admin/auto-bets' && req.method === 'GET') {
+    const adminOk = isAdminRequest(req) || _isAdminQueryKeyDeprecated(req, parsed, p);
+    if (!adminOk) { sendJson(res, { ok: false, error: 'unauthorized' }, 401); return; }
+    const days = Math.max(1, Math.min(90, parseInt(parsed.query.days || '7', 10) || 7));
+    sendJson(res, { ok: true, days, ...require('./lib/auto-bet').autoBetSummary(db, days) });
+    return;
+  }
+
+  // POST /admin/auto-bets/resolve?id=&status=placed|rejected&odd=&ticket= — settles an `unknown` row once the
+  // ticket was checked on the book (the bettor never retries those).
+  if (p === '/admin/auto-bets/resolve' && req.method === 'POST') {
+    const adminOk = isAdminRequest(req) || _isAdminQueryKeyDeprecated(req, parsed, p);
+    if (!adminOk) { sendJson(res, { ok: false, error: 'unauthorized' }, 401); return; }
+    const { status, odd, ticket } = parsed.query;
+    try {
+      const r = require('./lib/auto-bet').resolveUnknownAutoBet(db, parseInt(parsed.query.id, 10),
+        { status, odd, ticket });
+      log('INFO', 'AUTO-BET', `admin resolve auto_bets#${parsed.query.id} → ${status} odd=${odd ?? '-'}: ` +
+        (r.ok ? 'ok' : r.error));
+      sendJson(res, r, r.ok ? 200 : 400);
+    } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); } // resolveAutoBet throws if the tip is gone
+    return;
+  }
+
+  // POST /admin/auto-bets/clear-halt — re-arms the bettor after the cause (login, captcha, limit) was fixed.
+  if (p === '/admin/auto-bets/clear-halt' && req.method === 'POST') {
+    const adminOk = isAdminRequest(req) || _isAdminQueryKeyDeprecated(req, parsed, p);
+    if (!adminOk) { sendJson(res, { ok: false, error: 'unauthorized' }, 401); return; }
+    sendJson(res, { ok: true, cleared: require('./lib/auto-bet').clearHalts(db) });
+    return;
+  }
+
   // POST /admin/sync-cs-per-map-rounds?days=14&limit=50&dry=1&key=<ADMIN_KEY>
   // 2026-05-21: ingestion HLTV per-map round scores → match_results.result_meta_json.
   // Habilita settle handicap_rounds_mapN + total_rounds_mapN markets (CS/Val).
@@ -13165,115 +13208,6 @@ setInterval(load, 10000);
         sendJson(res, { ok: true, days, limit, dry: dryRun, ...r });
       } catch (e) { sendJson(res, { error: e.message }, 500); }
     })();
-    return;
-  }
-
-  // GET /admin/pinnacle-auto-bet-status?key=<KEY>
-  // 2026-05-21: status do auto-bet Pinnacle — envs, contadores, executor health.
-  if (p === '/admin/pinnacle-auto-bet-status' && req.method === 'GET') {
-    const adminOk = isAdminRequest(req) || _isAdminQueryKeyDeprecated(req, parsed, p);
-    if (!adminOk) { sendJson(res, { ok: false, error: 'unauthorized' }, 401); return; }
-    (async () => {
-      try {
-        const today = new Date().toISOString().slice(0, 10);
-        const daily = db.prepare(`
-          SELECT COUNT(*) AS n, COALESCE(SUM(stake_reais), 0) AS totalBrl
-          FROM tips WHERE pinnacle_bet_id IS NOT NULL AND date(sent_at) = ?
-        `).get(today) || { n: 0, totalBrl: 0 };
-        const enabled = /^(1|true|yes)$/i.test(String(process.env.PINNACLE_AUTO_BET_ENABLED ?? ''));
-        const dry = !/^(0|false|no)$/i.test(String(process.env.PINNACLE_AUTO_BET_DRY ?? 'true'));
-        const executorUrl = (process.env.PINNACLE_EXECUTOR_URL || '').trim();
-
-        // Active executor healthcheck (5s timeout)
-        let executorHealth = null;
-        if (executorUrl) {
-          try {
-            const u = new URL(executorUrl.replace(/\/+$/, '') + '/healthz');
-            const isHttps = u.protocol === 'https:';
-            const lib = isHttps ? require('https') : require('http');
-            executorHealth = await new Promise((resolve) => {
-              const req2 = lib.request({
-                host: u.hostname, port: u.port || (isHttps ? 443 : 80),
-                path: u.pathname, method: 'GET', timeout: 5000, rejectUnauthorized: false,
-              }, r2 => {
-                let d = '';
-                r2.on('data', c => d += c);
-                r2.on('end', () => {
-                  try { resolve({ status: r2.statusCode, ...JSON.parse(d) }); }
-                  catch (_) { resolve({ status: r2.statusCode, raw: d.slice(0, 200) }); }
-                });
-              });
-              req2.on('error', e => resolve({ status: 0, err: e.message }));
-              req2.on('timeout', () => { req2.destroy(); resolve({ status: 0, err: 'timeout' }); });
-              req2.end();
-            });
-          } catch (e) { executorHealth = { status: 0, err: e.message }; }
-        }
-
-        // Determine real phase
-        let phase;
-        if (!enabled) phase = 'disabled (master kill switch off)';
-        else if (dry) phase = 'phase_1_dry_run (logs only)';
-        else if (!executorUrl) phase = 'phase_2_blocked (PINNACLE_EXECUTOR_URL not set)';
-        else if (!executorHealth || executorHealth.status !== 200) phase = 'phase_2_executor_unreachable';
-        else if (executorHealth.mode === 'mock') phase = 'phase_2_mock (fake tickets, validate pipeline)';
-        else if (executorHealth.mode === 'playwright') phase = 'phase_2_playwright (REAL BETS)';
-        else if (executorHealth.mode === 'api') phase = 'phase_2_api (REAL BETS via Pinnacle API)';
-        else phase = `phase_2 (executor mode=${executorHealth.mode || '?'})`;
-
-        sendJson(res, {
-          ok: true,
-          config: {
-            enabled,
-            dry_run: dry,
-            require_confirm: !/^(0|false|no)$/i.test(String(process.env.PINNACLE_AUTO_BET_REQUIRE_CONFIRM ?? 'true')),
-            max_stake_brl: parseFloat(process.env.PINNACLE_MAX_STAKE_BRL || '20'),
-            daily_cap_brl: parseFloat(process.env.PINNACLE_DAILY_CAP_BRL || '100'),
-            daily_cap_count: parseInt(process.env.PINNACLE_DAILY_CAP_COUNT || '10', 10),
-            hourly_cap_count: parseInt(process.env.PINNACLE_HOURLY_CAP_COUNT || '3', 10),
-            min_ev_pct: parseFloat(process.env.PINNACLE_MIN_EV_PCT || '5'),
-            max_slippage_pct: parseFloat(process.env.PINNACLE_MAX_SLIPPAGE_PCT || '2'),
-            executor_url: executorUrl || null,
-            phase,
-          },
-          executor_health: executorHealth,
-          daily_usage: {
-            bets_count: daily.n,
-            stake_total_brl: +(daily.totalBrl || 0).toFixed(2),
-          },
-          warnings: [
-            !enabled ? 'PINNACLE_AUTO_BET_ENABLED=false (master kill switch active)' : null,
-            dry ? 'DRY mode: logs payloads, no real bets' : null,
-            enabled && !dry && !executorUrl ? '⚠️ ENABLED + !DRY mas PINNACLE_EXECUTOR_URL não setado — bets bloqueados em executor_url_not_configured' : null,
-            enabled && !dry && executorUrl && (!executorHealth || executorHealth.status !== 200) ? `⚠️ EXECUTOR UNREACHABLE: ${executorHealth?.err || 'HTTP ' + executorHealth?.status}` : null,
-            enabled && !dry && executorHealth?.status === 200 && executorHealth.mode === 'playwright' ? '🔴 REAL BETS ATIVADOS via Playwright' : null,
-            enabled && !dry && executorHealth?.status === 200 && executorHealth.mode === 'mock' ? '🟡 MOCK MODE — fake tickets gerados (não bets reais)' : null,
-          ].filter(Boolean),
-        });
-      } catch (e) { sendJson(res, { error: e.message }, 500); }
-    })();
-    return;
-  }
-
-  // POST /admin/pinnacle-bet-confirm?tip_id=N&ticket_id=X&actual_odd=Y&status=placed&key=<KEY>
-  // 2026-05-21: marca tip como aposta executada externally (manual workflow).
-  // Phase 2 Playwright chamará markBetExecuted programaticamente; este endpoint cobre manual.
-  if (p === '/admin/pinnacle-bet-confirm' && req.method === 'POST') {
-    const adminOk = isAdminRequest(req) || _isAdminQueryKeyDeprecated(req, parsed, p);
-    if (!adminOk) { sendJson(res, { ok: false, error: 'unauthorized' }, 401); return; }
-    const tipId = parseInt(parsed.query.tip_id || '', 10);
-    const ticketId = String(parsed.query.ticket_id || '').trim();
-    const actualOdd = parseFloat(parsed.query.actual_odd || '');
-    const status = String(parsed.query.status || 'placed').trim();
-    if (!Number.isFinite(tipId) || tipId <= 0) { sendJson(res, { error: 'tip_id obrigatório' }, 400); return; }
-    if (!ticketId) { sendJson(res, { error: 'ticket_id obrigatório' }, 400); return; }
-    try {
-      const { markBetExecuted } = require('./lib/pinnacle-auto-bet');
-      const ok = markBetExecuted(db, tipId, { ticket_id: ticketId, actual_odd: actualOdd, status });
-      if (!ok) { sendJson(res, { error: 'markBetExecuted failed' }, 500); return; }
-      const tip = db.prepare(`SELECT id, pinnacle_bet_id, pinnacle_bet_status, pinnacle_actual_odd, pinnacle_bet_at FROM tips WHERE id = ?`).get(tipId);
-      sendJson(res, { ok: true, tip });
-    } catch (e) { sendJson(res, { error: e.message }, 500); }
     return;
   }
 

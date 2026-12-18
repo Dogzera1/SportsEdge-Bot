@@ -11,6 +11,13 @@ module.exports = async function (t) {
     t.assert(r.sent === 0 && sent.length === 0, JSON.stringify(r));
   });
 
+  await t.test('real-dm: sent with the REAL header even when SHADOW_TIPS_DM is off', async () => {
+    const sent = [];
+    const r = await sd.sendRealDM({ adminIds: ['1'], token: 'tk', text: 'Tip body',
+      send: async (tk, id, text) => sent.push(text) });
+    t.assert(r.sent === 1 && sent[0] === `${sd.REAL_DM_HEADER}\n\nTip body`, JSON.stringify(sent));
+  });
+
   await t.test('shadow-dm: every message starts with the not-to-bet header', async () => {
     const sent = [];
     await sd.sendShadowDM({ adminIds: ['1', '2'], token: 'tk', text: 'Tip body', send: async (tk, id, text) => sent.push({ tk, id, text }), env: ON });
