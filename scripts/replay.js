@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * npm run replay -- <football|cs|valorant> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--min-n 20] [--save-baseline] [--json]
+ * npm run replay -- <football|cs|valorant|basket> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--min-n 20] [--save-baseline]
+ *   [--json]
  *   football: [--fold-days 7] [--years-back N] [--min-games N]
  *   cs/valorant: [--k-base N] [--k-min N] [--k-scale N] [--min-games N]
+ *   basket: NBA margin/total market model (lib/basket-trained), vs Pinnacle's main spread where logged
  *
  * Walk-forward replay of a production model (lib/model-replay): every prediction sees only the past.
  * Run before and after a model change (--save-baseline before); the diff is the verdict. Read-only on the DB.
@@ -12,7 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
-const { replayFootball, replayEsportsElo } = require('../lib/model-replay');
+const { replayFootball, replayEsportsElo, replayBasket } = require('../lib/model-replay');
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : dflt; };
@@ -22,8 +24,8 @@ const flag = (name) => args.includes(`--${name}`);
 const ROOT = path.join(__dirname, '..');
 const DB_PATH = (process.env.DB_PATH || path.join(ROOT, 'sportsedge.db')).trim();
 const model = args[0];
-if (!['football', 'cs', 'valorant'].includes(model)) {
-  console.error('usage: npm run replay -- <football|cs|valorant> [options]');
+if (!['football', 'cs', 'valorant', 'basket'].includes(model)) {
+  console.error('usage: npm run replay -- <football|cs|valorant|basket> [options]');
   process.exit(1);
 }
 const BASELINE = path.join(ROOT, 'eval', `replay-${model}.json`);
@@ -102,15 +104,59 @@ function printEsports(r) {
   }
 }
 
-const r = model === 'football' ? runFootball() : runEsports();
-if (flag('json')) { process.stdout.write(JSON.stringify(r, null, 2)); process.exit(0); }
-if (model === 'football') printFootball(r); else printEsports(r);
+function runBasket() {
+  // The market model's live settings (rolling window, home edge, σ) come from the params file it serves with.
+  const paramsFile = path.join(path.dirname(path.resolve(DB_PATH)), 'basket-trained-params.json');
+  const params = JSON.parse(fs.readFileSync(paramsFile, 'utf8'));
+  return replayBasket(db, { fromIso: opt('from', '2024-12-01'), toIso: opt('to', new Date().toISOString()), params });
+}
 
-// The comparable number per model: log-loss skill vs market (football), Elo log-loss (esports, lower = better).
-const headline = (x) => (model === 'football' ? x.summary.llSkill : -x.summary.llElo);
+function printBasket(r) {
+  const s = r.summary;
+  const p = r.params;
+  console.log(`basket market model replay — rolling ${p.rolling}, home edge ${p.homeAdvPts} pts,`
+    + ` σ margin ${p.sigmaMargin} / total ${p.sigmaTotal} (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+  console.log(`coverage: ${r.coverage.predicted}/${r.coverage.inWindow} games in the window predicted (rest cold)\n`);
+  console.log(`P(home win) log-loss model ${f(s.llModel)}  home base rate ${f(s.llBase)}  coin ${f(s.llHalf)}`
+    + `   Brier ${f(s.brModel)} vs base ${f(s.brBase)}  ECE ${f(s.ece)}`);
+  for (const [k, v] of [['margin', s.margin], ['total', s.total]]) {
+    console.log(`${k.padEnd(6)} MAE ${f(v.mae, 2)}  bias ${f(v.bias, 2)} (pred − actual)`
+      + `  realized σ: rmse ${f(v.rmse, 2)}`
+      + `  sd ${f(v.sd, 2)}  vs fixed ${k === 'margin' ? p.sigmaMargin : p.sigmaTotal}`);
+  }
+  console.log('\ncalibration P(home win): bin  n  mean p  hit rate');
+  for (const b of r.calibration) {
+    const bin = `${b.lo.toFixed(1)}-${b.hi.toFixed(1)}`;
+    console.log(`  ${bin}  ${String(b.n).padStart(5)}  ${f(b.meanP, 3)}  ${f(b.hitRate, 3)}`);
+  }
+  console.log('\nper season: n  LL model  LL base  margin MAE  bias  rmse');
+  for (const [k, v] of Object.entries(r.bySeason)) {
+    console.log(`  ${k}  ${String(v.n).padStart(5)}  ${f(v.llModel)}  ${f(v.llBase)}  ${f(v.margin.mae, 2)}`
+      + `  ${f(v.margin.bias, 2)}  ${f(v.margin.rmse, 2)}`);
+  }
+  const m = r.market;
+  console.log(`\nvs Pinnacle main spread at start (n=${m.n}${m.n < minN ? ', no decision' : ''};`
+    + ` no matchup ${m.noMatchup}, no spread ${m.noSpread}, pushes ${m.pushes}):`
+    + ` P(home covers) LL model ${f(m.llModel)}  market ${f(m.llMkt)}`
+    + `   Brier ${f(m.brModel)} vs ${f(m.brMkt)}`);
+  console.log(`margin: model μ vs Pinnacle line mean |gap| ${f(m.meanAbsGapPts, 2)} pts;`
+    + ` MAE vs result model ${f(m.maeModel, 2)}  Pinnacle ${f(m.maeMkt, 2)}`);
+  printBlend(m.blend);
+}
+
+const RUN = { football: runFootball, cs: runEsports, valorant: runEsports, basket: runBasket };
+const PRINT = { football: printFootball, cs: printEsports, valorant: printEsports, basket: printBasket };
+const r = RUN[model]();
+if (flag('json')) { process.stdout.write(JSON.stringify(r, null, 2)); process.exit(0); }
+PRINT[model](r);
+
+// The comparable number per model: log-loss skill vs market (football), Elo log-loss (esports) and P(home win)
+// log-loss (basket), negated so higher = better.
+const HEADLINE = { football: ['skill', (x) => x.summary.llSkill], basket: ['-LL model', (x) => -x.summary.llModel] };
+const [hName, headline] = HEADLINE[model] || ['-LL Elo', (x) => -x.summary.llElo];
 if (fs.existsSync(BASELINE)) {
   const b = JSON.parse(fs.readFileSync(BASELINE, 'utf8'));
-  console.log(`\nvs baseline ${b.savedAt}: ${model === 'football' ? 'skill' : '-LL Elo'} ${f(headline(b))} → ${f(headline(r))}`
+  console.log(`\nvs baseline ${b.savedAt}: ${hName} ${f(headline(b))} → ${f(headline(r))}`
     + `  (Δ ${f(headline(r) - headline(b))}, >0 = better)  n ${b.summary.n} → ${r.summary.n}`);
 }
 if (flag('save-baseline')) {
