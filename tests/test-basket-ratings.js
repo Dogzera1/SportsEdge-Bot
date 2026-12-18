@@ -1,10 +1,11 @@
 'use strict';
-// lib/basket-ratings: opponent-adjusted ridge fit, point-in-time walk-forward, σ from residuals.
+// lib/basket-ratings: opponent-adjusted ridge fit, point-in-time walk-forward, σ from residuals, and the
+// cached production entry point behind GET /basket-trained-markets.
 
 const assert = require('assert');
-const { annotateRest, fitRatings, predictRatings, sigmaFromResiduals, intervalCoverage } =
-  require('../lib/basket-ratings');
-const { ratingsWalkForward } = require('../lib/model-replay');
+const Database = require('better-sqlite3');
+const { annotateRest, fitRatings, predictRatings, sigmaFromResiduals, intervalCoverage, ratingsWalkForward,
+  predictBasketRatingsMarkets, invalidateRatingsCache, MODEL_VERSION } = require('../lib/basket-ratings');
 
 const DAY = 86400e3;
 const T0 = Date.parse('2026-01-01');
@@ -31,6 +32,15 @@ function league(rounds, pts = (h, a) => [100 + 3 + OFF[h] - DEF[a], 100 + OFF[a]
 }
 
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) < eps;
+
+function toDb(games) {
+  const db = new Database(':memory:');
+  db.exec(`CREATE TABLE basket_match_history (season INTEGER, game_date TEXT, home_team TEXT, away_team TEXT,
+    home_team_norm TEXT, away_team_norm TEXT, home_score INTEGER, away_score INTEGER)`);
+  const ins = db.prepare(`INSERT INTO basket_match_history VALUES (2026, ?, ?, ?, ?, ?, ?, ?)`);
+  for (const g of games) ins.run(g.game_date, g.home, g.away, g.home, g.away, g.hs, g.as);
+  return db;
+}
 
 module.exports = function (t) {
   t.test('ridge fit recovers known ratings and home edge on a noiseless league', () => {
@@ -87,5 +97,40 @@ module.exports = function (t) {
     const rows = [0, 0.5, 1, 2].map((x) => ({ actual: x, mu: 0, sigma: 1 }));
     const c = intervalCoverage(rows);
     t.assert(c.in50 === 0.5 && c.in80 === 0.75, JSON.stringify(c));
+  });
+
+  const games = league(3);
+  const NOW = games[games.length - 1].ts + DAY;
+
+  t.test('route contract: μ/σ for margin and total plus the model tag; unknown team is cold', () => {
+    invalidateRatingsCache();
+    const db = toDb(games);
+    const r = predictBasketRatingsMarkets(db, 'A', 'd', { nowMs: NOW });
+    t.assert(r.isCold === false && r.model === MODEL_VERSION && r.model === 'basket_ratings_v1', JSON.stringify(r));
+    for (const k of ['totalMu', 'totalSigma', 'marginMu', 'marginSigma']) t.assert(Number.isFinite(r[k]), k);
+    t.assert(r.marginMu > 0 && r.marginSigma > 0, 'a is the stronger side at home');
+    const cold = predictBasketRatingsMarkets(db, 'a', 'zz', { nowMs: NOW });
+    t.assert(cold.isCold === true && cold.aGames === 0 && cold.model === MODEL_VERSION, JSON.stringify(cold));
+  });
+
+  t.test('back-to-back is set from the game start: the team played the day before', () => {
+    invalidateRatingsCache();
+    const db = toDb(games);
+    const lastA = Math.max(...games.filter((g) => g.home === 'a' || g.away === 'a').map((g) => g.ts));
+    const r = predictBasketRatingsMarkets(db, 'a', 'b', { nowMs: NOW, startIso: new Date(lastA + DAY).toISOString() });
+    t.assert(r.debug.b2bH === true, JSON.stringify(r.debug));
+  });
+
+  t.test('the fit is cached; new results or a fit older than 6h trigger a refit', () => {
+    invalidateRatingsCache();
+    const db = toDb(games);
+    const fitAt = (nowMs) => predictBasketRatingsMarkets(db, 'a', 'b', { nowMs }).debug.fitAt;
+    const first = fitAt(NOW);
+    t.assert(fitAt(NOW + 3600e3) === first, 'same history, 1h later: cached');
+    db.prepare(`INSERT INTO basket_match_history VALUES (2026, ?, 'c', 'd', 'c', 'd', 101, 99)`)
+      .run(new Date(NOW).toISOString().slice(0, 10));
+    const second = fitAt(NOW + 2 * 3600e3);
+    t.assert(second !== first, 'a new result refits');
+    t.assert(fitAt(NOW + 9 * 3600e3) !== second, 'older than 6h refits');
   });
 };

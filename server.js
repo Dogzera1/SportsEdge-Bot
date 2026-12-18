@@ -10434,16 +10434,17 @@ setInterval(load, 10000);
     return;
   }
 
-  // GET /basket-trained-markets?home=X&away=Y
-  // Retorna { totalMu, totalSigma, marginMu, marginSigma, isCold } pra MT pricing.
-  // Usado pelo runAutoBasket → scanBasketMarkets → tips de totals/handicaps.
+  // GET /basket-trained-markets?home=X&away=Y[&start=ISO]
+  // Retorna { totalMu, totalSigma, marginMu, marginSigma, isCold, model } pra MT pricing
+  // (lib/basket-ratings, basket_ratings_v1; fit cacheado, ver predictBasketRatingsMarkets).
+  // start = início do jogo, pra marcar back-to-back. Usado pelo runAutoBasket → scanBasketMarkets.
   if (p === '/basket-trained-markets') {
     const home = parsed.query.home || '';
     const away = parsed.query.away || '';
     if (!home || !away) { sendJson(res, { error: 'home/away obrigatórios' }, 400); return; }
     try {
-      const tr = require('./lib/basket-trained');
-      const r = tr.predictTrainedBasketMarkets(db, home, away);
+      const { predictBasketRatingsMarkets } = require('./lib/basket-ratings');
+      const r = predictBasketRatingsMarkets(db, home, away, { startIso: parsed.query.start || null });
       if (!r) { sendJson(res, { ok: false, error: 'compute_failed' }); return; }
       sendJson(res, r);
     } catch (e) { sendJson(res, { error: e.message }, 500); }

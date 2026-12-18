@@ -25758,15 +25758,18 @@ async function runAutoBasket() {
 
       // ── MT scan (handicap + totals) ──
       // 2026-05-03: scanner Pinnacle markets via Normal CDF (μ_total, σ_total,
-      // μ_margin, σ_margin) computados em rolling pace/defense per team. Roda
-      // independente do ML — totals/handicaps podem ter edge mesmo quando ML
+      // μ_margin, σ_margin); desde 2026-12-18 de ratings ajustados pelo adversário
+      // (lib/basket-ratings, basket_ratings_v1 — rows shadow levam esse model_version).
+      // Roda independente do ML — totals/handicaps podem ter edge mesmo quando ML
       // está calibrado. Fase 1 shadow-only (BASKET_MT_SHADOW_ONLY=true default);
       // promote-real só após n≥30 settled+CLV≥0+ROI≥0 em 2sem.
       // Pre-match only: μ/σ (and the quarter split below) ignore the score and clock, so live lines
       // were priced as if the game had not started (same reason basket ML live is off).
       if (!isLiveBasket) try {
+        const _startQs = match.time ? `&start=${encodeURIComponent(match.time)}` : '';
         const trMkt = await serverGet(
-          `/basket-trained-markets?home=${encodeURIComponent(match.team1)}&away=${encodeURIComponent(match.team2)}`
+          `/basket-trained-markets?home=${encodeURIComponent(match.team1)}`
+          + `&away=${encodeURIComponent(match.team2)}${_startQs}`
         ).catch(() => null);
         if (trMkt && !trMkt.isCold && Number.isFinite(trMkt.totalMu) && Number.isFinite(trMkt.marginMu)) {
           const pinMkt = await serverGet(
@@ -25796,7 +25799,8 @@ async function runAutoBasket() {
               try {
                 const { logShadowTip } = require('./lib/market-tips-shadow');
                 for (const t of found) {
-                  logShadowTip(db, { sport: 'basket', match, bestOf: null, tip: t, isLive: isLiveBasket });
+                  logShadowTip(db, { sport: 'basket', match, bestOf: null, tip: t, isLive: isLiveBasket,
+                    modelVersion: trMkt.model });
                 }
               } catch (e) { log('WARN', 'MT-SHADOW', `basket logShadowTip: ${e.message}`); }
               for (const t of found.slice(0, 5)) {
@@ -25901,7 +25905,8 @@ async function runAutoBasket() {
                   // Market names já carregam _q<N> suffix do scanner — dedup
                   // match-level seleciona top-EV across Q1..Q4.
                   for (const t of qTips) {
-                    logShadowTip(db, { sport: 'basket', match, bestOf: null, tip: t, isLive: isLiveBasket });
+                    logShadowTip(db, { sport: 'basket', match, bestOf: null, tip: t, isLive: isLiveBasket,
+                      modelVersion: trMkt.model });
                   }
                 } catch (e) { log('WARN', 'MT-SHADOW', `basket-q${q} logShadowTip: ${e.message}`); }
                 const _qShadowOnly = !/^(0|false|no)$/i.test(String(process.env.BASKET_QUARTER_SHADOW ?? 'true'));

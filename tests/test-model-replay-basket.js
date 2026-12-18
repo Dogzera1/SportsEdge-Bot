@@ -1,13 +1,9 @@
 'use strict';
-// lib/model-replay replayBasket: point-in-time pricing with the production market model, and its scoring.
+// lib/model-replay replayBasket: point-in-time pricing with the legacy rolling market model, and its scoring.
 
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
 const assert = require('assert');
 const Database = require('better-sqlite3');
 const { replayBasket, scoreBasket, mainSpreadFromLog } = require('../lib/model-replay');
-const basketTrained = require('../lib/basket-trained');
 
 const TEAMS = ['aa', 'bb', 'cc', 'dd', 'ee', 'ff'];
 const PARAMS = { rolling_window: 5, home_adv_pts: 2.5 };
@@ -47,24 +43,20 @@ module.exports = function (t) {
     t.assert(JSON.stringify(base.predictions) !== JSON.stringify(wild.predictions), 'later days do see the change');
   });
 
-  t.test('each replay prediction equals predictTrainedBasketMarkets as of that game date', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'basket-replay-'));
-    fs.writeFileSync(path.join(dir, 'basket-trained-params.json'), JSON.stringify(PARAMS));
-    const prevDbPath = process.env.DB_PATH;
-    process.env.DB_PATH = path.join(dir, 'x.db');
-    basketTrained.invalidateCache();
-    try {
-      const db = makeDb();
-      const r = run(db);
-      t.assert(r.predictions.length > 20, `n=${r.predictions.length}`);
-      for (const p of r.predictions) {
-        assert.deepStrictEqual(p.pred, basketTrained.predictTrainedBasketMarkets(db, p.home, p.away, p.date));
-      }
-    } finally {
-      if (prevDbPath == null) delete process.env.DB_PATH; else process.env.DB_PATH = prevDbPath;
-      basketTrained.invalidateCache();
-      fs.rmSync(dir, { recursive: true, force: true });
+  t.test('legacy rolling model: μ from points for/against means + half the home edge each side, σ 13/18', () => {
+    const db = makeDb(() => [0, 0]);
+    db.exec('DELETE FROM basket_match_history');
+    const ins = db.prepare(`INSERT INTO basket_match_history (season, game_date, home_team, away_team, home_team_norm,
+        away_team_norm, home_score, away_score) VALUES (2026, ?, ?, ?, ?, ?, ?, ?)`);
+    for (let d = 1; d <= 5; d++) {
+      ins.run(`2026-01-0${d}`, 'x', 'z', 'x', 'z', 110, 100);
+      ins.run(`2026-01-0${d}`, 'y', 'w', 'y', 'w', 90, 100);
     }
+    ins.run('2026-01-07', 'x', 'y', 'x', 'y', 100, 100);
+    const p = run(db).predictions.find((r) => r.home === 'x' && r.away === 'y').pred;
+    // home (110 + 100)/2 + 1.25 = 106.25, away (90 + 100)/2 − 1.25 = 93.75
+    t.assert(p.marginMu === 12.5 && p.totalMu === 200 && p.marginSigma === 13 && p.totalSigma === 18,
+      JSON.stringify(p));
   });
 
   t.test('scoreBasket: log-loss, margin MAE/bias/rmse and total stats on a hand-checked pair', () => {
