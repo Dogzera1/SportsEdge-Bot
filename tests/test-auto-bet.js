@@ -169,9 +169,64 @@ module.exports = function (t) {
     t.assert(r.queued === false && r.reason === 'halted', JSON.stringify(r));
   });
 
-  t.test('fireAutoBetHook: a DB error does not throw into the tip flow', () => {
+  t.test('enqueue: NULL is_shadow / archived fail closed', () => {
+    const fx = freshDb();
+    const tip = insertTip(fx.db);
+    const r1 = enqueueAutoBet(fx.db, { ...tip, is_shadow: null }, OPTS, ON, NOW);
+    const r2 = enqueueAutoBet(fx.db, { ...tip, archived: null }, OPTS, ON, NOW);
+    fx.cleanup();
+    t.assert(r1.queued === false && r1.reason === 'shadow', JSON.stringify(r1));
+    t.assert(r2.queued === false && r2.reason === 'archived', JSON.stringify(r2));
+  });
+
+  t.test('enqueue: match cut happens before the daily cap check', () => {
+    const fx = freshDb();
+    insertBet(fx.db, { stake_brl: 45, status: 'placed', created_at: '2026-12-17T12:00:00.000Z' });
+    // Queued for this match before BRT midnight: counts for the match cap, not for today's cap.
+    insertBet(fx.db, { match_key: 'cs_ps_9', stake_brl: 5, created_at: '2026-12-17T01:00:00.000Z' });
+    const tip = insertTip(fx.db, { stake: '2u', match_id: 'cs_ps_9' });
+    const r = enqueueAutoBet(fx.db, tip, OPTS, ON, NOW);
+    const row = r.queued ? fx.db.prepare('SELECT * FROM auto_bets WHERE id = ?').get(r.id) : null;
+    fx.cleanup();
+    t.assert(row && Math.abs(row.stake_brl - 5) < 1e-9, `r=${JSON.stringify(r)}`);
+  });
+
+  t.test('enqueue: daily cap is inclusive (R$40 used + R$10 tip → queued)', () => {
+    const fx = freshDb();
+    insertBet(fx.db, { stake_brl: 40, status: 'placed', created_at: '2026-12-17T12:00:00.000Z' });
+    const r = enqueueAutoBet(fx.db, insertTip(fx.db, { stake: '2u' }), OPTS, ON, NOW);
+    fx.cleanup();
+    t.assert(r.queued === true, JSON.stringify(r));
+  });
+
+  t.test('enqueue: stake below R$1 after cuts → below_min', () => {
+    const fx = freshDb();
+    const r = enqueueAutoBet(fx.db, insertTip(fx.db, { stake: '0.1u' }), OPTS, ON, NOW);
+    fx.cleanup();
+    t.assert(r.queued === false && r.reason === 'below_min', JSON.stringify(r));
+  });
+
+  t.test('enqueue: stake text must be a plain unit count', () => {
+    const fx = freshDb();
+    const bad = enqueueAutoBet(fx.db, insertTip(fx.db, { stake: '.5u' }), OPTS, ON, NOW);
+    const comma = enqueueAutoBet(fx.db, insertTip(fx.db, { stake: '1,5u' }), OPTS, ON, NOW);
+    const row = comma.queued ? fx.db.prepare('SELECT * FROM auto_bets WHERE id = ?').get(comma.id) : null;
+    fx.cleanup();
+    t.assert(bad.queued === false && bad.reason === 'invalid_stake', JSON.stringify(bad));
+    t.assert(row && Math.abs(row.stake_brl - 7.5) < 1e-9, `comma=${JSON.stringify(comma)}`);
+  });
+
+  t.test('fireAutoBetHook: a DB error does not throw into the tip flow and is logged at WARN', () => {
     const fx = freshDb();
     fx.cleanup();
-    fireAutoBetHook(fx.db, { tipId: 1, marketId: 'ML', side: 't1' });
+    const lines = [];
+    const origLog = console.log;
+    console.log = (...a) => lines.push(a.join(' '));
+    try {
+      fireAutoBetHook(fx.db, { tipId: 1, marketId: 'ML', side: 't1' });
+    } finally {
+      console.log = origLog;
+    }
+    t.assert(lines.some(l => l.includes('[WARN] [AUTO-BET] tip#1 enqueue failed')), lines.join('\n'));
   });
 };
