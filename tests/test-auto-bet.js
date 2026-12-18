@@ -7,6 +7,7 @@ const os = require('os');
 const {
   minOddFor, matchKeyOf, sourceOf, enqueueAutoBet, fireAutoBetHook,
   claimNextAutoBet, resolveAutoBet, recoverStalePlacing, isHalted, haltAutoBet, clearHalts,
+  resolveUnknownAutoBet, autoBetSummary,
 } = require('../lib/auto-bet');
 
 const NOW = Date.parse('2026-12-17T15:00:00Z');
@@ -392,5 +393,73 @@ module.exports = function (t) {
     fx.cleanup();
     t.assert(before === false && during === true && after === false, `${before} ${during} ${after}`);
     t.assert(halt.reason === 'captcha' && halt.cleared_at === new Date(NOW + 1000).toISOString(), JSON.stringify(halt));
+  });
+
+  t.test('admin resolve rejects non-unknown rows', () => {
+    const fx = freshDb();
+    const { id } = claimedBet(fx);
+    const r = resolveUnknownAutoBet(fx.db, id, { status: 'placed', odd: 2.0, ticket: 'T1' }, NOW + 2000);
+    const bet = betById(fx.db, id);
+    fx.cleanup();
+    t.assert(r.ok === false && /unknown/.test(r.error) && bet.status === 'placing', JSON.stringify({ r, bet }));
+  });
+
+  t.test('admin resolve: unknown → placed with odd and ticket', () => {
+    const fx = freshDb();
+    const { tip, id } = claimedBet(fx);
+    recoverStalePlacing(fx.db, NOW + 1500);
+    const r = resolveUnknownAutoBet(fx.db, id, { status: 'placed', odd: 1.95, ticket: 'T1' }, NOW + 2000);
+    const bet = betById(fx.db, id);
+    const after = tipById(fx.db, tip.id);
+    fx.cleanup();
+    t.assert(r.ok === true && bet.status === 'placed' && bet.ticket_id === 'T1', JSON.stringify({ r, bet }));
+    t.assert(Math.abs(bet.placed_odd - 1.95) < 1e-9 && Math.abs(after.odds - 1.95) < 1e-9, JSON.stringify(after));
+  });
+
+  t.test('admin resolve: placed needs a finite odd > 1; only placed/rejected allowed', () => {
+    const fx = freshDb();
+    const { id } = claimedBet(fx);
+    recoverStalePlacing(fx.db, NOW + 1500);
+    const noOdd = resolveUnknownAutoBet(fx.db, id, { status: 'placed', odd: 'abc' }, NOW + 2000);
+    const failed = resolveUnknownAutoBet(fx.db, id, { status: 'failed' }, NOW + 2000);
+    const bet = betById(fx.db, id);
+    fx.cleanup();
+    t.assert(!noOdd.ok && !failed.ok && bet.status === 'unknown', JSON.stringify({ noOdd, failed, bet }));
+  });
+
+  t.test('admin resolve: unknown → rejected returns the tip to shadow', () => {
+    const fx = freshDb();
+    const { tip, id } = claimedBet(fx);
+    recoverStalePlacing(fx.db, NOW + 1500);
+    const r = resolveUnknownAutoBet(fx.db, id, { status: 'rejected' }, NOW + 2000);
+    const after = tipById(fx.db, tip.id);
+    fx.cleanup();
+    t.assert(r.ok === true && after.is_shadow === 1, JSON.stringify({ r, after }));
+  });
+
+  t.test('admin resolve: missing row → error, no throw', () => {
+    const fx = freshDb();
+    const r = resolveUnknownAutoBet(fx.db, 424242, { status: 'rejected' }, NOW);
+    fx.cleanup();
+    t.assert(r.ok === false && /not found/.test(r.error), JSON.stringify(r));
+  });
+
+  t.test('autoBetSummary: window, counts by status/reason, mean slippage of placed rows', () => {
+    const fx = freshDb();
+    insertBet(fx.db, { status: 'placed' });
+    insertBet(fx.db, { status: 'placed' });
+    insertBet(fx.db, { status: 'rejected' });
+    insertBet(fx.db, { status: 'placed', created_at: new Date(NOW - 10 * 86400000).toISOString() });
+    fx.db.prepare(`UPDATE auto_bets SET placed_odd = 1.9 WHERE status = 'placed'`).run();
+    fx.db.prepare(`UPDATE auto_bets SET placed_odd = 2.1 WHERE id = 1`).run();
+    fx.db.prepare(`UPDATE auto_bets SET reason = 'odd_below_floor' WHERE status = 'rejected'`).run();
+    haltAutoBet(fx.db, 'captcha', NOW);
+    const s = autoBetSummary(fx.db, 7, NOW);
+    fx.cleanup();
+    t.assert(s.halted === true && s.halts.length === 1 && s.rows.length === 3, JSON.stringify(s));
+    t.assert(s.summary.byStatus.placed === 2 && s.summary.byStatus.rejected === 1, JSON.stringify(s.summary));
+    t.assert(s.summary.byReason.odd_below_floor === 1, JSON.stringify(s.summary));
+    // requested 2.0 → placed 2.1 (+5%) and 1.9 (−5%): mean 0.
+    t.assert(Math.abs(s.summary.slippagePct) < 1e-9, JSON.stringify(s.summary));
   });
 };

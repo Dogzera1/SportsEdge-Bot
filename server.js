@@ -2250,14 +2250,24 @@ async function _recordLiveFairTip(sport, q, move) {
   const context = LF.alertContext({ side: move.side, deltaPp: move.deltaPp,
     mapInPlay: q.market === 'map' ? q.period : q.mapInPlay, score1: ps?.score1, score2: ps?.score2,
     prematchOdds: _livePrematchOdds(q.matchupId) });
+  const isReal = /^(1|true|yes)$/i.test(String(process.env[`LIVE_FAIR_REAL_${sport.toUpperCase()}`] || ''));
   const record = LF.buildAlertRecord({ sport, psId: ps?.psId, market: q.market, period: q.period,
     side: move.side, team1: q.team1, team2: q.team2, league: q.league, minOdd: p.minOdd, fairP: p.fairP, seq,
-    context });
+    context, isReal });
   let tipId = null;
+  let recordedReal = false;
+  let stake = record?.stake;
   if (record) {
     const rec = await _postLocalJson(`/record-tip?sport=${sport}`, record).catch(e => ({ error: e.message }));
     tipId = rec?.tipId || null;
     if (!tipId) log('WARN', tag, `record-tip sem tipId: ${rec?.reason || rec?.error || 'n/a'}`);
+    // /record-tip can still route a requested real tip to shadow: the stored flag decides.
+    recordedReal = !!tipId && isReal && rec.isShadow === 0;
+    if (rec?.stake) stake = rec.stake;
+  }
+  if (recordedReal) {
+    require('./lib/auto-bet').fireAutoBetHook(db, { tipId, marketId: record.market_type,
+      side: move.side === 1 ? 't1' : 't2' });
   }
   const score = ps ? `série ${ps.score1}-${ps.score2}` : null;
   const marketLabel = q.market === 'map'
@@ -2273,14 +2283,14 @@ async function _recordLiveFairTip(sport, q, move) {
       if (r.status === 400) r = await httpsPost(url, { chat_id: chatId, text: text.replace(/[*_`]/g, '') }, {}, 10000);
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
     };
-    const r = await sd.sendShadowDM({
+    const r = await (recordedReal ? sd.sendRealDM : sd.sendShadowDM)({
       adminIds: String(process.env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean),
       token: String(process.env[_LIVE_FAIR_SPORTS[sport].tokenEnv] || '').trim(),
       text: sd.liveFairShadowText({ sport, team1: q.team1, team2: q.team2, league: q.league, marketLabel,
-        pick: p.pick, minOdd: p.minOdd, fairP: p.fairP, stake: record.stake, tipId }),
+        pick: p.pick, minOdd: p.minOdd, fairP: p.fairP, stake, tipId }),
       send,
     });
-    if (r.errors.length) log('WARN', tag, `shadow DM: ${r.errors.join('; ')}`);
+    if (r.errors.length) log('WARN', tag, `${recordedReal ? 'real' : 'shadow'} DM: ${r.errors.join('; ')}`);
   }
   log('INFO', tag, `alert ${q.team1} vs ${q.team2} ${marketLabel}: ${p.pick} ≥${p.minOdd.toFixed(2)}` +
     ` (+${move.deltaPp.toFixed(1)}pp) tip=${tipId || '-'}`);
@@ -13143,6 +13153,37 @@ setInterval(load, 10000);
         sendJson(res, { ok: true, maxPages, ...r });
       } catch (e) { sendJson(res, { error: e.message }, 500); }
     })();
+    return;
+  }
+
+  // GET /admin/auto-bets?days=7 — auge auto-bet queue, active halts, counts and mean slippage (OLAP).
+  if (p === '/admin/auto-bets' && req.method === 'GET') {
+    const adminOk = isAdminRequest(req) || _isAdminQueryKeyDeprecated(req, parsed, p);
+    if (!adminOk) { sendJson(res, { ok: false, error: 'unauthorized' }, 401); return; }
+    const days = Math.max(1, Math.min(90, parseInt(parsed.query.days || '7', 10) || 7));
+    sendJson(res, { ok: true, days, ...require('./lib/auto-bet').autoBetSummary(db, days) });
+    return;
+  }
+
+  // POST /admin/auto-bets/resolve?id=&status=placed|rejected&odd=&ticket= — settles an `unknown` row once the
+  // ticket was checked on the book (the bettor never retries those).
+  if (p === '/admin/auto-bets/resolve' && req.method === 'POST') {
+    const adminOk = isAdminRequest(req) || _isAdminQueryKeyDeprecated(req, parsed, p);
+    if (!adminOk) { sendJson(res, { ok: false, error: 'unauthorized' }, 401); return; }
+    const { status, odd, ticket } = parsed.query;
+    try {
+      const r = require('./lib/auto-bet').resolveUnknownAutoBet(db, parseInt(parsed.query.id, 10),
+        { status, odd, ticket });
+      sendJson(res, r, r.ok ? 200 : 400);
+    } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); } // resolveAutoBet throws if the tip is gone
+    return;
+  }
+
+  // POST /admin/auto-bets/clear-halt — re-arms the bettor after the cause (login, captcha, limit) was fixed.
+  if (p === '/admin/auto-bets/clear-halt' && req.method === 'POST') {
+    const adminOk = isAdminRequest(req) || _isAdminQueryKeyDeprecated(req, parsed, p);
+    if (!adminOk) { sendJson(res, { ok: false, error: 'unauthorized' }, 401); return; }
+    sendJson(res, { ok: true, cleared: require('./lib/auto-bet').clearHalts(db) });
     return;
   }
 

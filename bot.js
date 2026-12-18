@@ -30462,6 +30462,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         return;
       }
       const _svsShadow = _isShadowDispatch(rec, sport, match.league);
+      if (!_svsShadow) fireAutoBetHook(db, { tipId: rec.tipId, marketId: 'ML', side });
       if (_svsShadow && !_shadowDm.shadowDmEnabled()) return;
       log('INFO', 'SOFT-VS-SHARP',
         `${sport} ${match.team1} vs ${match.team2} (${sideLabel}): ${verdict.book} @ ${verdict.odd} EV=${verdict.evPct.toFixed(1)}% [tip#${rec.tipId}]`);

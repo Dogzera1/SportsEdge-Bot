@@ -239,4 +239,14 @@ module.exports = function (t) {
     assert.deepStrictEqual(r.liveFair, { delta_pp: 6 });
   });
 
+  t.test('buildAlertRecord: isReal → isShadow 0', () => {
+    const r = L.buildAlertRecord({ ...base, market: 'map', period: 1, seq: 1, isReal: true });
+    assert.strictEqual(r.isShadow, 0);
+  });
+
+  t.test('buildAlertRecord: shadow by default', () => {
+    const r = L.buildAlertRecord({ ...base, market: 'map', period: 1, seq: 1 });
+    assert.strictEqual(r.isShadow, 1);
+  });
+
 };
