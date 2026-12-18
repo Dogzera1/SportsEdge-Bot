@@ -10777,6 +10777,8 @@ async function _runAiShadow(sport, ctx, opts = {}) {
     // server-side (autoShadowed=1 quando gate como ml_bucket_blocked rota pra shadow).
     const REAL_TAG = `AI-REAL-${sportU}`;
     if (_aiReal && tipResp?.tipId && tipResp?.isShadow === 0 && tipResp?.autoShadowed !== 1) {
+      // Same as every other real path: queue for the auto-bettor; a tip it cannot queue fails closed to shadow.
+      fireAutoBetHook(db, { tipId: tipResp.tipId, marketId: 'ML', side: pickSide });
       try {
         // 2026-05-20: TIPS_UNIFIED_TOKEN override pra AI dispatch.
         // Antes AI dispatch usava dmTokenEnv direto (TELEGRAM_TOKEN_ESPORTS pra LoL),
