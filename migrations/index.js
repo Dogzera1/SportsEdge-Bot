@@ -3831,6 +3831,45 @@ const migrations = [
       `);
     },
   },
+  {
+    id: '146_auto_bets',
+    up(db) {
+      // Audit trail of the auge auto-bet (docs/superpowers/specs/2026-12-17-auge-auto-bet-design.md):
+      // one row per tip queued for placement, UNIQUE(tip_id) so a tip is never bet twice; halts record
+      // kill-switch trips until cleared.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS auto_bets (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          tip_id INTEGER NOT NULL UNIQUE,
+          book TEXT NOT NULL,
+          match_key TEXT NOT NULL,
+          sport TEXT NOT NULL,
+          source TEXT NOT NULL CHECK(source IN ('svs','model','mt','livefair')),
+          status TEXT NOT NULL CHECK(status IN ('queued','placing','placed','rejected','failed','unknown')),
+          reason TEXT,
+          requested_odd REAL NOT NULL,
+          min_odd REAL NOT NULL,
+          placed_odd REAL,
+          stake_units REAL NOT NULL,
+          stake_brl REAL NOT NULL,
+          ticket_id TEXT,
+          is_live INTEGER NOT NULL DEFAULT 0,
+          request_json TEXT NOT NULL,
+          detail_json TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_auto_bets_status_created ON auto_bets(status, created_at);
+        CREATE INDEX IF NOT EXISTS idx_auto_bets_match_key ON auto_bets(match_key);
+        CREATE TABLE IF NOT EXISTS auto_bet_halts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          reason TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          cleared_at TEXT
+        );
+      `);
+    },
+  },
 ];
 
 function applyMigrations(db) {
