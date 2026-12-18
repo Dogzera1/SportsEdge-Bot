@@ -250,6 +250,120 @@ module.exports = function (t) {
     t.assert(lines.some(l => l.includes('[WARN] [AUTO-BET] tip#1 enqueue failed')), lines.join('\n'));
   });
 
+  // A real tip the hook cannot queue has no bet behind it: it must leave the real-only books.
+  const hookRun = (fx, tip, opts = OPTS) => fireAutoBetHook(fx.db,
+    { tipId: tip.id, marketId: opts.marketId, side: opts.side, line: opts.line }, ON, NOW);
+  function assertRejected(fx, tip, reasonRe) {
+    const after = fx.db.prepare('SELECT * FROM tips WHERE id = ?').get(tip.id);
+    const bet = fx.db.prepare('SELECT * FROM auto_bets WHERE tip_id = ?').get(tip.id);
+    const ctx = JSON.parse(after.tip_context_json || '{}');
+    t.assert(after.is_shadow === 1, `tip still real: ${JSON.stringify(after)}`);
+    t.assert(ctx.auto_bet && ctx.auto_bet.status === 'rejected' && reasonRe.test(ctx.auto_bet.reason),
+      after.tip_context_json);
+    t.assert(bet && bet.status === 'rejected' && reasonRe.test(bet.reason) && bet.stake_brl === 0, JSON.stringify(bet));
+  }
+
+  t.test('hook fail-closed: halted → tip to shadow + rejected row', () => {
+    const fx = freshDb();
+    haltAutoBet(fx.db, 'captcha', NOW);
+    const tip = insertTip(fx.db, { tip_context_json: JSON.stringify({ factors: [{ label: 'x' }] }) });
+    hookRun(fx, tip);
+    assertRejected(fx, tip, /^halted$/);
+    const ctx = JSON.parse(fx.db.prepare('SELECT tip_context_json FROM tips WHERE id = ?').get(tip.id).tip_context_json);
+    fx.cleanup();
+    t.assert(Array.isArray(ctx.factors) && ctx.factors[0].label === 'x', 'prior context lost');
+  });
+
+  t.test('hook fail-closed: cap reasons (match_cap, daily_cap) → shadow + rejected row', () => {
+    const fx = freshDb();
+    insertBet(fx.db, { match_key: 'cs_ps_77', stake_brl: 10, status: 'placed' });
+    const capped = insertTip(fx.db, { match_id: 'cs_ps_77' });
+    hookRun(fx, capped);
+    assertRejected(fx, capped, /^match_cap$/);
+    insertBet(fx.db, { stake_brl: 40, status: 'placed', created_at: '2026-12-17T12:00:00.000Z' });
+    const daily = insertTip(fx.db, { stake: '2u' });
+    hookRun(fx, daily);
+    assertRejected(fx, daily, /^daily_cap$/);
+    fx.cleanup();
+  });
+
+  t.test('hook fail-closed: stake reasons (invalid_stake, below_min) → shadow + rejected row', () => {
+    const fx = freshDb();
+    const bad = insertTip(fx.db, { stake: 'abc' });
+    hookRun(fx, bad);
+    assertRejected(fx, bad, /^invalid_stake$/);
+    const tiny = insertTip(fx.db, { stake: '0.1u' });
+    hookRun(fx, tiny);
+    assertRejected(fx, tiny, /^below_min$/);
+    fx.cleanup();
+  });
+
+  t.test('hook fail-closed: live model tip → shadow + rejected live_not_supported', () => {
+    const fx = freshDb();
+    const live = insertTip(fx.db, { is_live: 1 });
+    hookRun(fx, live);
+    assertRejected(fx, live, /^live_not_supported$/);
+    fx.cleanup();
+  });
+
+  t.test('hook fail-closed: enqueue throws → shadow + rejected enqueue_error', () => {
+    const fx = freshDb();
+    fx.db.exec(`CREATE TRIGGER test_no_queue BEFORE INSERT ON auto_bets WHEN NEW.status = 'queued'
+      BEGIN SELECT RAISE(ABORT, 'queue insert blocked'); END`);
+    const tip = insertTip(fx.db);
+    hookRun(fx, tip);
+    assertRejected(fx, tip, /^enqueue_error:.*queue insert blocked/);
+    fx.cleanup();
+  });
+
+  t.test('hook: disabled, shadow and duplicate leave the tip alone', () => {
+    const fx = freshDb();
+    const off = insertTip(fx.db);
+    fireAutoBetHook(fx.db, { tipId: off.id, marketId: 'ML', side: 't1' }, {}, NOW);
+    const shadow = insertTip(fx.db, { is_shadow: 1 });
+    hookRun(fx, shadow);
+    const twice = insertTip(fx.db);
+    hookRun(fx, twice);
+    hookRun(fx, twice);
+    const st = (id) => fx.db.prepare('SELECT is_shadow FROM tips WHERE id = ?').get(id).is_shadow;
+    const stillReal = st(off.id) === 0 && st(twice.id) === 0;
+    const rows = fx.db.prepare('SELECT tip_id, status FROM auto_bets').all();
+    fx.cleanup();
+    t.assert(stillReal, 'real tip flipped');
+    t.assert(rows.length === 1 && rows[0].tip_id === twice.id && rows[0].status === 'queued', JSON.stringify(rows));
+  });
+
+  t.test('match cap spans sources: svs + live-fair + model rows of one match share R$10', () => {
+    const fx = freshDb();
+    const base = { participant1: 'Team Alpha', participant2: 'Team Bravo' };
+    const START = '2026-12-17T18:00:00Z';
+    const setStart = (tip) => {
+      fx.db.prepare('UPDATE tips SET match_start_at = ? WHERE id = ?').run(START, tip.id);
+      return { ...tip, match_start_at: START };
+    };
+    const svs = setStart(insertTip(fx.db, { ...base, match_id: 'pin_cs_1::softvssharp::t1' }));
+    const lf = setStart(insertTip(fx.db, { ...base, match_id: 'cs_ps_2_MAP1::livefair::1', is_live: 1,
+      participant1: 'TEAM BRAVO', participant2: 'team-alpha', market_type: 'MAP1_WINNER' }));
+    const model = setStart(insertTip(fx.db, { ...base, match_id: 'cs_ps_2' }));
+    const r1 = enqueueAutoBet(fx.db, svs, OPTS, ON, NOW);
+    const r2 = enqueueAutoBet(fx.db, lf, OPTS, ON, NOW);
+    const r3 = enqueueAutoBet(fx.db, model, OPTS, ON, NOW);
+    const req = r1.queued ? JSON.parse(fx.db.prepare('SELECT request_json FROM auto_bets WHERE id = ?').get(r1.id)
+      .request_json) : {};
+    fx.cleanup();
+    t.assert(r1.queued && r2.queued, JSON.stringify({ r1, r2 }));
+    t.assert(req.matchGroup === 'cs|teamalpha|teambravo|2026-12-17', JSON.stringify(req));
+    t.assert(r3.queued === false && r3.reason === 'match_cap', JSON.stringify(r3));
+  });
+
+  t.test('match group: without a start time the match key is the group', () => {
+    const fx = freshDb();
+    const r = enqueueAutoBet(fx.db, insertTip(fx.db, { match_id: 'cs_ps_31' }), OPTS, ON, NOW);
+    const req = JSON.parse(fx.db.prepare('SELECT request_json FROM auto_bets WHERE id = ?').get(r.id).request_json);
+    fx.cleanup();
+    t.assert(req.matchGroup === 'cs_ps_31', JSON.stringify(req));
+  });
+
   // Queues a real tip and claims it, as the bettor does before opening the bet slip.
   function claimedBet(fx, tipOverrides = {}) {
     const tip = insertTip(fx.db, tipOverrides);

@@ -30,7 +30,9 @@ function insertTip(db, o = {}) {
   const r = {
     sport: 'cs', match_id: `cs_ps_${500 + seq}`, market_type: 'ML', stake: '1u', odds: 2.0,
     is_shadow: 0, is_live: 0, archived: 0, participant1: 'Team Alpha', participant2: 'Team Bravo',
-    event_name: 'League', tip_participant: 'Team Alpha', match_start_at: '2026-12-17T18:00:00Z', ...o,
+    event_name: 'League', tip_participant: 'Team Alpha',
+    // One kickoff day per tip: the same teams on the same day would share the cross-source match cap.
+    match_start_at: new Date(Date.parse('2026-12-18T18:00:00Z') + seq * 86400000).toISOString(), ...o,
   };
   const info = db.prepare(`INSERT INTO tips (sport, match_id, market_type, stake, odds, is_shadow, is_live,
     archived, participant1, participant2, event_name, tip_participant, match_start_at)
