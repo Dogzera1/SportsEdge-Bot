@@ -9,6 +9,11 @@ require('dotenv').config({ override: true });
  *   node scripts/auge-bettor.js            run the loop (headless)
  *   node scripts/auge-bettor.js --login    open the profile in a window to log in; exits when it is closed.
  *                                          Stop the bettor first: Chromium locks the profile to one process.
+ *
+ * Kill switch while running: the halt table. The bettor inserts a halt on logged out / captcha / limited and on every
+ * unknown outcome, an admin can insert one with lib/auto-bet haltAutoBet, and POST /admin/auto-bets/clear-halt re-arms
+ * it; while a halt is active nothing is queued and claimed rows are rejected 'halted'. AUTO_BET_ENABLED is read only
+ * at boot (start.js decides whether to spawn this process; lib/auto-bet stops queueing when it is off).
  */
 
 const fs = require('fs');
@@ -39,9 +44,8 @@ async function notify(text, { sport } = {}) {
   const url = `https://api.telegram.org/bot${token}/sendMessage`;
   const errors = [];
   for (const chatId of adminIds) {
-    let r = await httpsPost(url, { chat_id: chatId, text, parse_mode: 'Markdown' }, {}, 10000);
-    // Markdown parse error (names or ids with "_" / "*") → the same text without parsing.
-    if (r.status === 400) r = await httpsPost(url, { chat_id: chatId, text }, {}, 10000);
+    // Plain text: ids like auto_bets and admin URLs break Markdown, which would cost a failed call every time.
+    const r = await httpsPost(url, { chat_id: chatId, text }, {}, 10000);
     if (r.status !== 200) errors.push(`${chatId}: HTTP ${r.status}`);
   }
   if (errors.length) throw new Error(errors.join('; '));
@@ -77,8 +81,10 @@ async function login() {
 
 async function run() {
   const { db } = initDatabase(DB_PATH);
-  await recoverAtBoot({ db, nowMs: Date.now(), notify });
+  // The profile lock comes first: a second bettor dies here instead of marking the first one's in-flight row
+  // unknown in recoverAtBoot.
   const site = await openAugeSite({ profileDir: PROFILE_DIR, headless: true });
+  await recoverAtBoot({ db, nowMs: Date.now(), notify });
   writeHeartbeat();
   setInterval(writeHeartbeat, HEARTBEAT_MS).unref();
   log('INFO', 'AUTO-BET', `auge bettor up (profile ${PROFILE_DIR})`);

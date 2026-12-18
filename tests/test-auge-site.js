@@ -50,6 +50,13 @@ module.exports = function (t) {
       === null, 'ambiguous pair picked');
   });
 
+  t.test('pickEvent: a name that fits both sides orients nothing → null', () => {
+    // "Liquid" fits both "Team Liquid" and "Liquid Fire": which side it is cannot be decided.
+    const cards = [card(CS, 'Amanhã, 15:00', 'Team Liquid', 'Liquid Fire')];
+    t.assert(pickEvent(cards, { sport: 'cs', team1: 'Liquid', team2: 'Liquid Fire', startAt: null }, NOW) === null,
+      'ambiguous orientation accepted');
+  });
+
   t.test('parseLine: plain and list-view lines', () => {
     t.assert(parseLine('-1.5') === -1.5 && parseLine('(-1.5)1') === -1.5 && parseLine('2') === 2, 'lines');
     t.assert(parseLine('−0.25') === -0.25 && parseLine('Magic') === null, 'minus sign / name');
