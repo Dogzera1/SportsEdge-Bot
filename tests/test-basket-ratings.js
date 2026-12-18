@@ -5,7 +5,8 @@
 const assert = require('assert');
 const Database = require('better-sqlite3');
 const { annotateRest, fitRatings, predictRatings, sigmaFromResiduals, intervalCoverage, ratingsWalkForward,
-  predictBasketRatingsMarkets, invalidateRatingsCache, MODEL_VERSION } = require('../lib/basket-ratings');
+  predictBasketRatingsMarkets, invalidateRatingsCache, MODEL_VERSION, loadBasketGames } =
+  require('../lib/basket-ratings');
 
 const DAY = 86400e3;
 const T0 = Date.parse('2026-01-01');
@@ -35,10 +36,12 @@ const near = (a, b, eps = 1e-3) => Math.abs(a - b) < eps;
 
 function toDb(games) {
   const db = new Database(':memory:');
-  db.exec(`CREATE TABLE basket_match_history (season INTEGER, game_date TEXT, home_team TEXT, away_team TEXT,
-    home_team_norm TEXT, away_team_norm TEXT, home_score INTEGER, away_score INTEGER)`);
-  const ins = db.prepare(`INSERT INTO basket_match_history VALUES (2026, ?, ?, ?, ?, ?, ?, ?)`);
-  for (const g of games) ins.run(g.game_date, g.home, g.away, g.home, g.away, g.hs, g.as);
+  db.exec(`CREATE TABLE basket_match_history (season INTEGER, season_type TEXT, game_date TEXT, home_team TEXT,
+    away_team TEXT, home_team_norm TEXT, away_team_norm TEXT, home_score INTEGER, away_score INTEGER)`);
+  const ins = db.prepare(`INSERT INTO basket_match_history VALUES (2026, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  for (const g of games) {
+    ins.run(g.season_type || 'regular-season', g.game_date, g.home, g.away, g.home, g.away, g.hs, g.as);
+  }
   return db;
 }
 
@@ -99,7 +102,7 @@ module.exports = function (t) {
     t.assert(c.in50 === 0.5 && c.in80 === 0.75, JSON.stringify(c));
   });
 
-  const games = league(3);
+  const games = league(4);
   const NOW = games[games.length - 1].ts + DAY;
 
   t.test('route contract: μ/σ for margin and total plus the model tag; unknown team is cold', () => {
@@ -121,16 +124,48 @@ module.exports = function (t) {
     t.assert(r.debug.b2bH === true, JSON.stringify(r.debug));
   });
 
-  t.test('the fit is cached; new results or a fit older than 6h trigger a refit', () => {
+  t.test('the fit is cached; new or corrected results, or a fit older than 6h, trigger a refit', () => {
     invalidateRatingsCache();
     const db = toDb(games);
     const fitAt = (nowMs) => predictBasketRatingsMarkets(db, 'a', 'b', { nowMs }).debug.fitAt;
     const first = fitAt(NOW);
     t.assert(fitAt(NOW + 3600e3) === first, 'same history, 1h later: cached');
-    db.prepare(`INSERT INTO basket_match_history VALUES (2026, ?, 'c', 'd', 'c', 'd', 101, 99)`)
+    db.prepare(`INSERT INTO basket_match_history VALUES (2026, 'regular-season', ?, 'c', 'd', 'c', 'd', 101, 99)`)
       .run(new Date(NOW).toISOString().slice(0, 10));
     const second = fitAt(NOW + 2 * 3600e3);
     t.assert(second !== first, 'a new result refits');
-    t.assert(fitAt(NOW + 9 * 3600e3) !== second, 'older than 6h refits');
+    db.prepare(`UPDATE basket_match_history SET home_score = 120 WHERE home_team = 'c' AND home_score = 101`).run();
+    const third = fitAt(NOW + 3 * 3600e3);
+    t.assert(third !== second, 'a score correction refits');
+    t.assert(fitAt(NOW + 10 * 3600e3) !== third, 'older than 6h refits');
+  });
+
+  t.test('preseason games and All-Star "teams" stay out of the fit', () => {
+    const extra = [
+      { game_date: '2026-01-02', home: 'a', away: 'hapoeljerusalem', hs: 150, as: 60, season_type: 'preseason' },
+      { game_date: '2026-01-03', home: 'teamstars', away: 'world', hs: 40, as: 38 },
+    ];
+    const loaded = loadBasketGames(toDb([...games, ...extra]));
+    t.assert(loaded.length === games.length, `loaded ${loaded.length} of ${games.length} + 2 excluded`);
+    t.assert(!loaded.some((g) => ['hapoeljerusalem', 'teamstars'].includes(g.home) || g.away === 'hapoeljerusalem'),
+      'non-NBA rows dropped');
+  });
+
+  t.test('a refit that throws: no μ/σ without an earlier fit; with one, the last fit is served', () => {
+    invalidateRatingsCache();
+    const broken = toDb(games);
+    broken.exec('ALTER TABLE basket_match_history RENAME COLUMN season_type TO st');
+    const r = predictBasketRatingsMarkets(broken, 'a', 'b', { nowMs: NOW });
+    t.assert(r.isCold === true && r.error === 'fit_unavailable' && r.marginMu === undefined, JSON.stringify(r));
+
+    invalidateRatingsCache();
+    const db = toDb(games);
+    const good = predictBasketRatingsMarkets(db, 'a', 'b', { nowMs: NOW });
+    db.exec('ALTER TABLE basket_match_history RENAME COLUMN season_type TO st');
+    db.prepare(`INSERT INTO basket_match_history VALUES (2026, 'regular-season', ?, 'c', 'd', 'c', 'd', 101, 99)`)
+      .run(new Date(NOW).toISOString().slice(0, 10));
+    const after = predictBasketRatingsMarkets(db, 'a', 'b', { nowMs: NOW + 60e3 });
+    t.assert(after.isCold === false && after.marginMu === good.marginMu && after.debug.fitAt === good.debug.fitAt,
+      JSON.stringify(after));
   });
 };

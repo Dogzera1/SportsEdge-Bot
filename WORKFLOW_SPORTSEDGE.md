@@ -611,7 +611,8 @@ Sistema paralelo em **markets secundários** (handicap, totals, kills, sets, etc
 - **LoL:** total kills (player+map, Poisson — `LOL_KILLS_SCAN_MIN_EV=5`), total dragons, total towers, handicap maps
 - **Dota:** total kills, handicap maps
 - **CS2:** total maps, handicap maps
-- **NBA:** spread + totals (Normal CDF μ=rolling pace/def σ=18/13)
+- **NBA:** spread + totals (Normal CDF; μ = ratings ataque/defesa ajustados pelo adversário + mando + back-to-back,
+  σ dos resíduos fora da amostra — `lib/basket-ratings`, `basket_ratings_v1`)
 
 ---
 

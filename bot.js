@@ -25758,7 +25758,7 @@ async function runAutoBasket() {
 
       // ── MT scan (handicap + totals) ──
       // 2026-05-03: scanner Pinnacle markets via Normal CDF (μ_total, σ_total,
-      // μ_margin, σ_margin); desde 2026-12-18 de ratings ajustados pelo adversário
+      // μ_margin, σ_margin); desde 2026-12-17 de ratings ajustados pelo adversário
       // (lib/basket-ratings, basket_ratings_v1 — rows shadow levam esse model_version).
       // Roda independente do ML — totals/handicaps podem ter edge mesmo quando ML
       // está calibrado. Fase 1 shadow-only (BASKET_MT_SHADOW_ONLY=true default);

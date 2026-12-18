@@ -17,9 +17,11 @@ function makeDb(scoreFor = (day, i) => [100 + ((day * 7 + i * 3) % 17), 98 + ((d
       start_at TEXT, first_seen_at TEXT, last_seen_at TEXT);
     CREATE TABLE pinnacle_odds (matchup_id INTEGER, period INTEGER, type TEXT, line REAL, side TEXT, odd REAL,
       captured_at TEXT);`);
-  const ins = db.prepare(`INSERT INTO basket_match_history (season, game_date, home_team, away_team, home_team_norm,
-      away_team_norm, home_score, away_score, league) VALUES (2026, ?, ?, ?, ?, ?, ?, ?, 'nba')`);
-  for (let day = 0; day < 12; day++) {
+  const ins = db.prepare(`INSERT INTO basket_match_history (season, season_type, game_date, home_team, away_team,
+      home_team_norm, away_team_norm, home_score, away_score, league)
+      VALUES (2026, 'regular-season', ?, ?, ?, ?, ?, ?, ?, 'nba')`);
+  // 24 days: every team reaches the 20 regular-season games that mark an NBA team in the loader.
+  for (let day = 0; day < 24; day++) {
     const date = new Date(Date.UTC(2026, 0, 1 + day)).toISOString().slice(0, 10);
     const order = TEAMS.map((_, k) => TEAMS[(k + day) % TEAMS.length]);
     for (let i = 0; i < 3; i++) {
@@ -46,13 +48,14 @@ module.exports = function (t) {
   t.test('legacy rolling model: μ from points for/against means + half the home edge each side, σ 13/18', () => {
     const db = makeDb(() => [0, 0]);
     db.exec('DELETE FROM basket_match_history');
-    const ins = db.prepare(`INSERT INTO basket_match_history (season, game_date, home_team, away_team, home_team_norm,
-        away_team_norm, home_score, away_score) VALUES (2026, ?, ?, ?, ?, ?, ?, ?)`);
-    for (let d = 1; d <= 5; d++) {
-      ins.run(`2026-01-0${d}`, 'x', 'z', 'x', 'z', 110, 100);
-      ins.run(`2026-01-0${d}`, 'y', 'w', 'y', 'w', 90, 100);
+    const ins = db.prepare(`INSERT INTO basket_match_history (season, season_type, game_date, home_team, away_team,
+        home_team_norm, away_team_norm, home_score, away_score) VALUES (2026, 'regular-season', ?, ?, ?, ?, ?, ?, ?)`);
+    for (let d = 1; d <= 20; d++) {
+      const date = `2026-01-${String(d).padStart(2, '0')}`;
+      ins.run(date, 'x', 'z', 'x', 'z', 110, 100);
+      ins.run(date, 'y', 'w', 'y', 'w', 90, 100);
     }
-    ins.run('2026-01-07', 'x', 'y', 'x', 'y', 100, 100);
+    ins.run('2026-01-22', 'x', 'y', 'x', 'y', 100, 100);
     const p = run(db).predictions.find((r) => r.home === 'x' && r.away === 'y').pred;
     // home (110 + 100)/2 + 1.25 = 106.25, away (90 + 100)/2 − 1.25 = 93.75
     t.assert(p.marginMu === 12.5 && p.totalMu === 200 && p.marginSigma === 13 && p.totalSigma === 18,

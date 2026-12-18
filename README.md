@@ -698,7 +698,8 @@ Sistema paralelo de detecção de tips em **markets secundários** (handicap, to
 - **LoL:** total kills (player+map), total dragons, total towers, handicap maps
 - **Dota:** total kills, handicap maps
 - **CS2:** total maps, handicap maps
-- **NBA:** spread + totals (Normal CDF μ=rolling pace/def σ=18/13)
+- **NBA:** spread + totals (Normal CDF; μ = ratings ataque/defesa ajustados pelo adversário + mando + back-to-back,
+  σ dos resíduos fora da amostra — `lib/basket-ratings`, `basket_ratings_v1`)
 
 ### Promoted (2026-05)
 

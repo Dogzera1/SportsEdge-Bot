@@ -110,8 +110,9 @@ compartilhada é cross-sport por construção. Registrar no commit: "Cross-check
 - **Prova de resultado**: mudança de modelo ou de emissão só fecha com `npm run eval` antes/depois
   (`--save-baseline` antes; o eval mostra o diff). Métrica principal: CLV vs fechamento justo da Pinnacle
   (lib/fair-close); ROI é ruído em janelas curtas. Segmento com n<20 não decide nada.
-  Mudança de **modelo**: `npm run replay -- <football|cs|valorant>` (só passado em cada previsão; futebol =
-  skill de log-loss vs Pinnacle, esports = log-loss do Elo de ML; compare na MESMA cobertura). `--save-baseline` antes.
+  Mudança de **modelo**: `npm run replay -- <football|cs|valorant|basket>` (só passado em cada previsão; futebol =
+  skill de log-loss vs Pinnacle, esports = log-loss do Elo de ML, basket = modelo de margem/total atual vs legado;
+  compare na MESMA cobertura). `--save-baseline` antes.
   O replay também roda o **teste Benter** (lib/market-blend): peso do modelo numa mistura com a Pinnacle, fora da
   amostra. `no_information` = o modelo não acrescenta nada ao preço; não dê peso a ele em produção.
 
