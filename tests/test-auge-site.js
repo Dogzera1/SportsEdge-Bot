@@ -1,7 +1,7 @@
 'use strict';
 // lib/auge-site pure helpers (no browser): event card choice, kickoff labels, plate choice in a market card.
 const {
-  sameTeam, parseCardKickoff, pickEvent, parseLine, pickPlate, parseMoney, pressPlaceButton, acquireProfileLock,
+  sameTeam, parseCardKickoff, pickEvent, parseLine, pickPlate, pickTableRow, parseMoney, pressPlaceButton, acquireProfileLock,
   describeLaunchError,
 } = require('../lib/auge-site');
 const fs = require('fs');
@@ -118,6 +118,27 @@ module.exports = async function (t) {
     t.assert(pickPlate(hcp, HCP_HEAD, { selection: 'away', line: 1.5 }, EV) === 3, 'away +1.5');
     t.assert(pickPlate(hcp, HCP_HEAD, { selection: 'home', line: 1.5 }, EV) === 4, 'home +1.5');
     t.assert(pickPlate(hcp, HCP_HEAD, { selection: 'home', line: -3.5 }, EV) === null, 'absent line');
+  });
+
+  // Live "Mapa 3 - linhas principais" table as seen 2026-12-18: header, then rows of label + one plate per team.
+  const txt = (text) => ({ kind: 'text', text });
+  const plate = (oddText) => ({ kind: 'plate', oddText, active: false });
+  const IC = { home: 'Inner Circle', away: 'B8' };
+  const table = [txt('Mapa 3 - linhas principais'), txt('Principal'), txt('Inner Circle'), txt('B8'),
+    txt('Ronda handicap'), plate('2.14'), plate('1.62'), txt('Vencedor'), plate('1.32'), plate('3.10')];
+
+  t.test('pickTableRow: map winner row of the live main-lines table, by column', () => {
+    t.assert(pickTableRow(table, 'Vencedor', { selection: 'away', line: null }, IC) === 3, 'away = 4th plate');
+    t.assert(pickTableRow(table, 'Vencedor', { selection: 'home', line: null }, IC) === 2, 'home = 3rd plate');
+  });
+
+  t.test('pickTableRow: refuses a table that is not the expected shape', () => {
+    const away = { selection: 'away', line: null };
+    t.assert(pickTableRow(table, 'Vencedor', away, { home: 'B8', away: 'Inner Circle' }) === null, 'teams reversed');
+    t.assert(pickTableRow(table.slice(0, 7), 'Vencedor', away, IC) === null, 'no winner row');
+    t.assert(pickTableRow([...table, plate('9')], 'Vencedor', away, IC) === null, 'three plates in the row');
+    t.assert(pickTableRow(table, 'Vencedor', { selection: 'draw', line: null }, IC) === null, 'draw');
+    t.assert(pickTableRow(table, 'Vencedor', { selection: 'away', line: 2.5 }, IC) === null, 'a line');
   });
 
   t.test('pickPlate: totals, and an unknown grid shape refuses', () => {
