@@ -34,7 +34,7 @@ function makeDb(scoreFor = (day, i) => [100 + ((day * 7 + i * 3) % 17), 98 + ((d
   return db;
 }
 
-const run = (db) => replayBasket(db, { fromIso: '2026-01-01', toIso: '2026-02-01', params: PARAMS });
+const run = (db) => replayBasket(db, { fromIso: '2026-01-01', toIso: '2026-02-01', params: PARAMS, model: 'current' });
 
 module.exports = function (t) {
   t.test('a game is priced only from earlier dates: same-day and later scores do not change it', () => {
@@ -103,9 +103,10 @@ module.exports = function (t) {
     const line = -(g.home_score - g.away_score) + 0.5; // home margin + line = 0.5 > 0: home covers
     const ins = db.prepare(`INSERT INTO pinnacle_odds VALUES (1, 0, 'spread', ?, ?, 1.95, '2026-12-13T23:00:00Z')`);
     ins.run(line, 'home'); ins.run(-line, 'away');
-    const r = replayBasket(db, { fromIso: '2026-01-01', toIso: '2027-01-01', params: PARAMS });
-    t.assert(r.market.n === 1, JSON.stringify(r.market));
-    t.assert(Math.abs(r.market.llMkt - Math.log(2)) < 1e-9, `even price on a cover: ${r.market.llMkt}`);
-    t.assert(r.market.rows[0].line === line, JSON.stringify(r.market.rows[0]));
+    const mk = replayBasket(db, { fromIso: '2026-01-01', toIso: '2027-01-01', params: PARAMS, model: 'current' })
+      .models.current.market;
+    t.assert(mk.n === 1, JSON.stringify(mk));
+    t.assert(Math.abs(mk.llMkt - Math.log(2)) < 1e-9, `even price on a cover: ${mk.llMkt}`);
+    t.assert(mk.rows[0].line === line, JSON.stringify(mk.rows[0]));
   });
 };
