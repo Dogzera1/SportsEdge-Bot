@@ -53,7 +53,10 @@ function fakeSite(o = {}) {
   return {
     calls,
     called: (name) => calls.filter(c => c[0] === name),
-    async checkAccount() { calls.push(['checkAccount']); return o.account || { ok: true }; },
+    paces: [],
+    setPace(isLive) { this.paces.push(isLive); },
+    knownEvent() { return o.known || null; },
+    async checkAccount(url) { calls.push(['checkAccount', url]); return o.account || { ok: true }; },
     async findEvent(q) {
       calls.push(['findEvent', q]);
       if ('event' in o) return o.event;
@@ -154,6 +157,37 @@ module.exports = async function (t) {
     t.assert(r.id === id && r.status === 'rejected' && r.reason === 'event_not_found', JSON.stringify(r));
     const q = site.called('findEvent')[0][1];
     t.assert(q.sport === 'cs' && q.team1 === 'Team Alpha' && q.team2 === 'Team Bravo', JSON.stringify(q));
+  });
+
+  await t.test('runOnce: a known event skips the search; the account is checked on its page', async () => {
+    const { id } = queue(db);
+    const known = { url: 'https://auge.bet/known', home: 'Team Alpha', away: 'Team Bravo', swapped: false };
+    const site = fakeSite({ known });
+    const r = await run(site, {});
+    t.assert(r.id === id && r.reason === 'dry_run', JSON.stringify(r));
+    t.assert(site.called('findEvent').length === 0, 'searched a known event');
+    t.assert(site.called('checkAccount')[0][1] === known.url, JSON.stringify(site.called('checkAccount')));
+    t.assert(site.called('placeBet').length === 1, 'did not place on the known event');
+  });
+
+  await t.test('runOnce: unknown event → account on the sportsbook (no url), then search', async () => {
+    queue(db);
+    const site = fakeSite();
+    await run(site, {});
+    t.assert(site.called('checkAccount')[0][1] === undefined, JSON.stringify(site.called('checkAccount')));
+    t.assert(site.called('findEvent').length === 1, 'did not search');
+  });
+
+  await t.test('runOnce: live bets run at the live pace, prematch at the slow one', async () => {
+    queue(db, { match_id: `cs_ps_${900 + seq}_MAP1::livefair::3`, market_type: 'MAP1_WINNER', is_live: 1,
+      match_start_at: '2026-12-17T14:00:00Z' }, { marketId: 'MAP1_WINNER', side: 't1', line: null });
+    const liveSite = fakeSite();
+    await run(liveSite, {});
+    queue(db);
+    const preSite = fakeSite();
+    await run(preSite, {});
+    t.assert(liveSite.paces[0] === true && preSite.paces[0] === false,
+      JSON.stringify([liveSite.paces, preSite.paces]));
   });
 
   await t.test('runOnce: dry run → the slip runs in dry mode, rejected dry_run with what it saw', async () => {
