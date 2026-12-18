@@ -29,6 +29,7 @@ function setupTestDb() {
       participant2 TEXT,
       stake TEXT,
       odds REAL,
+      open_odds REAL,
       result TEXT,
       profit_reais REAL,
       stake_reais REAL,
@@ -111,6 +112,18 @@ module.exports = function runTests(t) {
       t.assert(audit.new_result === 'win', `expected new_result=win, got ${audit.new_result}`);
       const bank = fix.db.prepare(`SELECT current_banca FROM bankroll WHERE sport = 'cs'`).get();
       t.assert(bank.current_banca > 100, `expected banca>100 (bumped), got ${bank.current_banca}`);
+    } finally { teardown(fix); }
+  });
+
+  t.test('auto-bet placed at another odd: open_odds still matches the shadow odd', () => {
+    const fix = setupTestDb();
+    try {
+      fix.db.prepare(`INSERT INTO bankroll (sport, initial_banca, current_banca) VALUES (?, ?, ?)`).run('cs', 100, 100);
+      const { tipId, shadowRow } = seedTipAndShadow(fix.db, { sport: 'cs', market: 'TOTAL', side: 'over', odd: 1.85 });
+      // The auge bettor writes the placed odd into odds and keeps the issued one in open_odds.
+      fix.db.prepare('UPDATE tips SET open_odds = odds, odds = 2.30 WHERE id = ?').run(tipId);
+      const r = require('../lib/mt-result-propagator').propagateMtResultToTips(fix.db, shadowRow, 'win', 0.85);
+      t.assert(r === tipId, `expected tip ${tipId} settled, got ${r}`);
     } finally { teardown(fix); }
   });
 
