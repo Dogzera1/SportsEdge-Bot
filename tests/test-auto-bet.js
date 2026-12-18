@@ -269,7 +269,8 @@ module.exports = function (t) {
     const tip = insertTip(fx.db, { tip_context_json: JSON.stringify({ factors: [{ label: 'x' }] }) });
     hookRun(fx, tip);
     assertRejected(fx, tip, /^halted$/);
-    const ctx = JSON.parse(fx.db.prepare('SELECT tip_context_json FROM tips WHERE id = ?').get(tip.id).tip_context_json);
+    const raw = fx.db.prepare('SELECT tip_context_json FROM tips WHERE id = ?').get(tip.id).tip_context_json;
+    const ctx = JSON.parse(raw);
     fx.cleanup();
     t.assert(Array.isArray(ctx.factors) && ctx.factors[0].label === 'x', 'prior context lost');
   });

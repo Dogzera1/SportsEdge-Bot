@@ -1,13 +1,30 @@
 'use strict';
 // lib/auge-site pure helpers (no browser): event card choice, kickoff labels, plate choice in a market card.
-const { sameTeam, parseCardKickoff, pickEvent, parseLine, pickPlate } = require('../lib/auge-site');
+const {
+  sameTeam, parseCardKickoff, pickEvent, parseLine, pickPlate, parseMoney, pressPlaceButton,
+} = require('../lib/auge-site');
 
 const NOW = Date.parse('2026-12-17T23:00:00Z'); // 20:00 BRT
 
 const card = (href, label, home, away, extra = []) => ({ href, label, lines: [label, home, away, ...extra] });
 const CS = '/sportsbook/counter-strike/counter-strike-2/esl/magic-fnatic-1';
 
-module.exports = function (t) {
+module.exports = async function (t) {
+  t.test('parseMoney: dot and pt-BR comma amounts', () => {
+    t.assert(parseMoney('15.00') === 15 && parseMoney('R$ 10,00') === 10 && parseMoney('R$ 7,50') === 7.5, 'simple');
+    t.assert(parseMoney('R$ 1.234,50') === 1234.5 && parseMoney('1,234.50') === 1234.5, 'thousands');
+    t.assert(Number.isNaN(parseMoney('—')), 'no number');
+  });
+
+  await t.test('pressPlaceButton: never clicks unless dry is explicitly false', async () => {
+    let clicks = 0;
+    const button = { click: async () => { clicks++; } };
+    for (const dry of [true, undefined, null, 'false', 0]) await pressPlaceButton(button, dry);
+    t.assert(clicks === 0, `clicked ${clicks}x in dry mode`);
+    await pressPlaceButton(button, false);
+    t.assert(clicks === 1, `real mode clicks ${clicks}`);
+  });
+
   t.test('parseCardKickoff: relative and dated labels are BRT', () => {
     t.assert(parseCardKickoff('Amanhã, 15:00', NOW) === Date.parse('2026-12-18T18:00:00Z'), 'amanhã');
     t.assert(parseCardKickoff('Hoje, 23:34', NOW) === Date.parse('2026-12-18T02:34:00Z'), 'hoje');

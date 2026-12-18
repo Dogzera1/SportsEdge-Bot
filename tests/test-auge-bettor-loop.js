@@ -59,10 +59,14 @@ function fakeSite(o = {}) {
       if ('event' in o) return o.event;
       return { url: 'https://auge.bet/x', home: 'Team Alpha', away: 'Team Bravo', swapped: false };
     },
-    async readSelection(ev, sel) { calls.push(['readSelection', sel]); return 'read' in o ? o.read : { odd: 1.97 }; },
     async placeBet(ev, sel, opts) {
       calls.push(['placeBet', sel, opts]);
+      if (opts.dry !== true && opts.dry !== false) throw new Error('placeBet without an explicit dry flag');
       if (o.throws) throw new Error(o.throws);
+      if (opts.dry !== false) {
+        return o.dryResult || { status: 'rejected', reason: 'dry_run', seenOdd: 1.97, stakeShown: opts.stakeBrl,
+          placeButtonFound: true };
+      }
       return o.place || { status: 'placed', odd: 1.98, ticketId: 'T-123' };
     },
   };
@@ -152,14 +156,17 @@ module.exports = async function (t) {
     t.assert(q.sport === 'cs' && q.team1 === 'Team Alpha' && q.team2 === 'Team Bravo', JSON.stringify(q));
   });
 
-  await t.test('runOnce: dry run → rejected dry_run with seen odd, placeBet never called', async () => {
+  await t.test('runOnce: dry run → the slip runs in dry mode, rejected dry_run with what it saw', async () => {
     const { id } = queue(db);
-    const site = fakeSite({ read: { odd: 1.97 } });
+    const site = fakeSite();
     const n = notifier();
     const r = await run(site, {}, n);
     t.assert(r.id === id && r.status === 'rejected' && r.reason === 'dry_run', JSON.stringify(r));
-    t.assert(JSON.parse(rowOf(db, id).detail_json).seenOdd === 1.97, rowOf(db, id).detail_json);
-    t.assert(site.called('placeBet').length === 0, 'placeBet called in dry run');
+    const detail = JSON.parse(rowOf(db, id).detail_json);
+    t.assert(detail.seenOdd === 1.97 && detail.stakeShown === 5 && detail.placeButtonFound === true
+      && detail.passesFloor === true, rowOf(db, id).detail_json);
+    const calls = site.called('placeBet');
+    t.assert(calls.length === 1 && calls[0][2].dry === true, JSON.stringify(calls));
     t.assert(n.texts.length === 1 && /1\.97/.test(n.texts[0]), n.texts.join('|'));
   });
 
