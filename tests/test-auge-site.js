@@ -1,8 +1,12 @@
 'use strict';
 // lib/auge-site pure helpers (no browser): event card choice, kickoff labels, plate choice in a market card.
 const {
-  sameTeam, parseCardKickoff, pickEvent, parseLine, pickPlate, parseMoney, pressPlaceButton,
+  sameTeam, parseCardKickoff, pickEvent, parseLine, pickPlate, parseMoney, pressPlaceButton, acquireProfileLock,
+  describeLaunchError,
 } = require('../lib/auge-site');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 const NOW = Date.parse('2026-12-17T23:00:00Z'); // 20:00 BRT
 
@@ -10,6 +14,29 @@ const card = (href, label, home, away, extra = []) => ({ href, label, lines: [la
 const CS = '/sportsbook/counter-strike/counter-strike-2/esl/magic-fnatic-1';
 
 module.exports = async function (t) {
+  // Chromium does not lock a persistent profile against a second headless launch (seen live 2026-12-18).
+  t.test('acquireProfileLock: one holder at a time; a dead holder is taken over', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auge-lock-'));
+    const release = acquireProfileLock(dir);
+    let second = null;
+    try { acquireProfileLock(dir); } catch (e) { second = e.message; }
+    release();
+    const again = acquireProfileLock(dir);
+    again();
+    fs.writeFileSync(path.join(dir, 'sportsedge-bettor.lock'), '999999999');
+    const stale = acquireProfileLock(dir);
+    stale();
+    fs.rmSync(dir, { recursive: true, force: true });
+    t.assert(second && second.includes(String(process.pid)), `second holder not refused: ${second}`);
+  });
+
+  t.test('describeLaunchError: missing Chromium names the install command', () => {
+    const launchErr = new Error('browserType.launchPersistentContext: Executable doesn\'t exist at C:/x');
+    const msg = describeLaunchError(launchErr);
+    t.assert(/npx playwright install chromium/.test(msg), msg);
+    t.assert(describeLaunchError(new Error('boom\nCall log')) === 'boom', 'first line only');
+  });
+
   t.test('parseMoney: dot and pt-BR comma amounts', () => {
     t.assert(parseMoney('15.00') === 15 && parseMoney('R$ 10,00') === 10 && parseMoney('R$ 7,50') === 7.5, 'simple');
     t.assert(parseMoney('R$ 1.234,50') === 1234.5 && parseMoney('1,234.50') === 1234.5, 'thousands');

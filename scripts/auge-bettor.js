@@ -26,6 +26,7 @@ const { openAugeSite, PROFILE_DIR } = require('../lib/auge-site');
 
 const IDLE_MS = 5000;
 const HEARTBEAT_MS = 30 * 1000;
+const CRASH_DM_EVERY_MS = 30 * 60 * 1000;
 const DB_PATH = (process.env.DB_PATH || 'sportsedge.db').trim().replace(/^[\s=]+/, '').trim() || 'sportsedge.db';
 
 // Mirrors bot.js resolveTipsToken (TIPS_UNIFIED_TOKEN, then the sport's bot); lol and dota2 tips go out on the
@@ -51,13 +52,27 @@ async function notify(text, { sport } = {}) {
   if (errors.length) throw new Error(errors.join('; '));
 }
 
+// Same resolution as lib/database: a relative DB_PATH is relative to the project root, not the cwd.
+function besideDb(name) {
+  const dbFile = path.isAbsolute(DB_PATH) ? DB_PATH : path.resolve(__dirname, '..', DB_PATH);
+  return path.join(path.dirname(dbFile), name);
+}
+
+// start.js restarts a dead bettor forever (backoff ≤60s): a cause that persists (profile in use, no Chromium) would
+// DM every minute. The last crash DM time lives on disk because each exit is a new process.
+function crashDmDue(nowMs) {
+  const file = besideDb('auge_bettor_crash_dm.json');
+  const last = fs.existsSync(file) ? Date.parse(JSON.parse(fs.readFileSync(file, 'utf8')).last_dm_at) || 0 : 0;
+  if (nowMs - last < CRASH_DM_EVERY_MS) return false;
+  fs.writeFileSync(file, JSON.stringify({ last_dm_at: new Date(nowMs).toISOString() }));
+  return true;
+}
+
 const state = { startedAt: Date.now(), lastIterationAt: null, lastResult: null };
 
 // Best effort, like launcher_heartbeat.json: a missed write only blinds diagnostics, it never stops a bet.
 function writeHeartbeat() {
-  // Same resolution as lib/database: a relative DB_PATH is relative to the project root, not the cwd.
-  const dbFile = path.isAbsolute(DB_PATH) ? DB_PATH : path.resolve(__dirname, '..', DB_PATH);
-  const file = path.join(path.dirname(dbFile), 'auge_bettor_heartbeat.json');
+  const file = besideDb('auge_bettor_heartbeat.json');
   const mem = process.memoryUsage();
   try {
     fs.writeFileSync(file, JSON.stringify({
@@ -81,8 +96,8 @@ async function login() {
 
 async function run() {
   const { db } = initDatabase(DB_PATH);
-  // The profile lock comes first: a second bettor dies here instead of marking the first one's in-flight row
-  // unknown in recoverAtBoot.
+  // The profile lock (lib/auge-site acquireProfileLock) comes first: a second bettor dies here instead of marking the
+  // first one's in-flight row unknown in recoverAtBoot.
   const site = await openAugeSite({ profileDir: PROFILE_DIR, headless: true });
   await recoverAtBoot({ db, nowMs: Date.now(), notify });
   writeHeartbeat();
@@ -103,7 +118,14 @@ async function run() {
 const main = process.argv.includes('--login') ? login : run;
 main().then(() => process.exit(0), (e) => {
   log('ERROR', 'AUTO-BET', `auge bettor stopped: ${e.stack || e.message}`);
-  notify(`🚨 auge bettor parou: ${e.message}`, {})
+  let due = true;
+  try {
+    due = crashDmDue(Date.now());
+  } catch (err) {
+    log('WARN', 'AUTO-BET', `crash DM throttle unreadable, sending: ${err.message}`);
+  }
+  if (!due) process.exit(1);
+  notify(`🚨 auge bettor parou: ${e.message} (start.js reinicia; próximo aviso de parada em ≥30 min)`, {})
     .catch(err => log('WARN', 'AUTO-BET', `notify failed: ${err.message}`))
     .finally(() => process.exit(1));
 });
