@@ -3265,7 +3265,7 @@ const migrations = [
     up(db) {
       // 2026-05-21: Pinnacle auto-bet tracking columns.
       // Habilita rastreamento de tips que foram apostadas automaticamente
-      // via lib/pinnacle-auto-bet (DRY-RUN default em commit inicial).
+      // via lib/auto-bet (antes lib/pinnacle-auto-bet; DRY-RUN default em commit inicial).
       //
       // Colunas adicionadas (todas nullable, default NULL):
       //   pinnacle_bet_id       TEXT — ticket ID returned by Pinnacle (post-execution)
