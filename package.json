@@ -14,12 +14,14 @@
     "audit-mma": "node scripts/audit-mma-tips.js",
     "test": "node tests/run.js",
     "eval": "node scripts/eval.js",
-    "replay": "node scripts/replay.js"
+    "replay": "node scripts/replay.js",
+    "auge-login": "node scripts/auge-bettor.js --login"
   },
   "dependencies": {
     "@duckdb/node-api": "^1.5.2-r.1",
     "better-sqlite3": "^11.0.0",
-    "dotenv": "^16.0.0"
+    "dotenv": "^16.0.0",
+    "playwright": "^1.66.1"
   },
   "devDependencies": {
     "fast-check": "^3.23.2"

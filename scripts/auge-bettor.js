@@ -1,0 +1,101 @@
+'use strict';
+require('dotenv').config({ override: true });
+
+/**
+ * scripts/auge-bettor.js — the auge bettor process (spawned by start.js when AUTO_BET_ENABLED is on and the book is
+ * auge). Places the queued auto_bets one at a time through a persistent Chromium profile; lib/auge-bettor-loop has
+ * the per-row logic, lib/auge-site the page actions.
+ *
+ *   node scripts/auge-bettor.js            run the loop (headless)
+ *   node scripts/auge-bettor.js --login    open the profile in a window to log in; exits when it is closed.
+ *                                          Stop the bettor first: Chromium locks the profile to one process.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { log, httpsPost } = require('../lib/utils');
+const initDatabase = require('../lib/database');
+const { SPORTS } = require('../lib/sports');
+const { runOnce, recoverAtBoot } = require('../lib/auge-bettor-loop');
+const { openAugeSite, PROFILE_DIR } = require('../lib/auge-site');
+
+const IDLE_MS = 5000;
+const HEARTBEAT_MS = 30 * 1000;
+const DB_PATH = (process.env.DB_PATH || 'sportsedge.db').trim().replace(/^[\s=]+/, '').trim() || 'sportsedge.db';
+
+// Mirrors bot.js resolveTipsToken (TIPS_UNIFIED_TOKEN, then the sport's bot); lol and dota2 tips go out on the
+// esports bot, and any sport without a bot falls back to it.
+function tokenFor(sport) {
+  const unified = (process.env.TIPS_UNIFIED_TOKEN || '').trim();
+  if (unified) return unified;
+  const key = sport === 'lol' || sport === 'dota2' ? 'esports' : sport;
+  return SPORTS[key]?.token || SPORTS.esports?.token || null;
+}
+
+async function notify(text, { sport } = {}) {
+  const token = tokenFor(sport);
+  const adminIds = String(process.env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (!token || !adminIds.length) throw new Error(`no Telegram token/admin for ${sport}`);
+  const url = `https://api.telegram.org/bot${token}/sendMessage`;
+  const errors = [];
+  for (const chatId of adminIds) {
+    let r = await httpsPost(url, { chat_id: chatId, text, parse_mode: 'Markdown' }, {}, 10000);
+    // Markdown parse error (names or ids with "_" / "*") → the same text without parsing.
+    if (r.status === 400) r = await httpsPost(url, { chat_id: chatId, text }, {}, 10000);
+    if (r.status !== 200) errors.push(`${chatId}: HTTP ${r.status}`);
+  }
+  if (errors.length) throw new Error(errors.join('; '));
+}
+
+const state = { startedAt: Date.now(), lastIterationAt: null, lastResult: null };
+
+// Best effort, like launcher_heartbeat.json: a missed write only blinds diagnostics, it never stops a bet.
+function writeHeartbeat() {
+  // Same resolution as lib/database: a relative DB_PATH is relative to the project root, not the cwd.
+  const dbFile = path.isAbsolute(DB_PATH) ? DB_PATH : path.resolve(__dirname, '..', DB_PATH);
+  const file = path.join(path.dirname(dbFile), 'auge_bettor_heartbeat.json');
+  const mem = process.memoryUsage();
+  try {
+    fs.writeFileSync(file, JSON.stringify({
+      ts: new Date().toISOString(), pid: process.pid, uptime_s: Math.round(process.uptime()),
+      rss_mb: Math.round(mem.rss / 1024 / 1024), last_iteration_at: state.lastIterationAt,
+      last_result: state.lastResult,
+    }));
+  } catch (e) {
+    log('WARN', 'AUTO-BET', `heartbeat write failed: ${e.message}`);
+  }
+}
+
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+async function login() {
+  const site = await openAugeSite({ profileDir: PROFILE_DIR, headless: false });
+  await site.openLogin();
+  log('INFO', 'AUTO-BET', `auge profile open at ${PROFILE_DIR}: log in, then close the window`);
+  await site.waitForClose();
+}
+
+async function run() {
+  const { db } = initDatabase(DB_PATH);
+  await recoverAtBoot({ db, nowMs: Date.now(), notify });
+  const site = await openAugeSite({ profileDir: PROFILE_DIR, headless: true });
+  writeHeartbeat();
+  setInterval(writeHeartbeat, HEARTBEAT_MS).unref();
+  log('INFO', 'AUTO-BET', `auge bettor up (profile ${PROFILE_DIR})`);
+  for (;;) {
+    const r = await runOnce({ db, site, env: process.env, nowMs: Date.now(), notify });
+    state.lastIterationAt = new Date().toISOString();
+    if (r) state.lastResult = r;
+    // A dead browser fails every next row: exit so start.js restarts us (recoverAtBoot runs again).
+    if (site.isClosed()) throw new Error('browser closed');
+    if (!r) await sleep(IDLE_MS);
+  }
+}
+
+const main = process.argv.includes('--login') ? login : run;
+main().then(() => process.exit(0), (e) => {
+  log('ERROR', 'AUTO-BET', `auge bettor stopped: ${e.stack || e.message}`);
+  notify(`🚨 auge bettor parou: ${e.message}`, {})
+    .catch(err => log('WARN', 'AUTO-BET', `notify failed: ${err.message}`))
+    .finally(() => process.exit(1));
+});

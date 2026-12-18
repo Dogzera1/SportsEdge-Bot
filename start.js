@@ -383,6 +383,17 @@ function spawnServerWithPortRetry() {
 spawnServerWithPortRetry();
 // Bot inicia via timer após server ficar vivo
 
+// The children load .env with override, so .env wins over the shell here too; the launcher itself never loads it.
+const _dotenvFile = path.join(__dirname, '.env');
+const _dotenvVals = fs.existsSync(_dotenvFile) ? require('dotenv').parse(fs.readFileSync(_dotenvFile)) : {};
+const _envOf = (k) => _dotenvVals[k] ?? process.env[k];
+// The auge bettor drives a real-money browser session: only with the kill switch on and auge as the book
+// (lib/auto-bet queues for auge when AUTO_BET_BOOK is unset). Delayed so Chromium does not boot with server.js.
+const _autoBetOn = /^(1|true|yes)$/i.test(String(_envOf('AUTO_BET_ENABLED') || ''));
+if (_autoBetOn && (_envOf('AUTO_BET_BOOK') || 'auge') === 'auge') {
+  setTimeout(() => spawnChild('auge-bettor', 'scripts/auge-bettor.js'), 15000);
+}
+
 // Keep the launcher process alive and propagate signals
 process.on('SIGTERM', () => process.exit(0));
 process.on('SIGINT',  () => process.exit(0));
