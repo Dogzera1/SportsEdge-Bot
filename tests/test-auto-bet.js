@@ -4,7 +4,10 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const { minOddFor, matchKeyOf, sourceOf, enqueueAutoBet, fireAutoBetHook } = require('../lib/auto-bet');
+const {
+  minOddFor, matchKeyOf, sourceOf, enqueueAutoBet, fireAutoBetHook,
+  claimNextAutoBet, resolveAutoBet, recoverStalePlacing, isHalted, haltAutoBet, clearHalts,
+} = require('../lib/auto-bet');
 
 const NOW = Date.parse('2026-12-17T15:00:00Z');
 const ON = { AUTO_BET_ENABLED: 'true' };
@@ -28,12 +31,12 @@ function insertTip(db, o = {}) {
   const r = {
     sport: 'cs', match_id: `cs_ps_${100 + tipSeq}`, market_type: 'ML', stake: '1u', odds: 2.0,
     is_shadow: 0, is_live: 0, archived: 0, participant1: 'A', participant2: 'B', event_name: 'League',
-    tip_participant: 'A', ...o,
+    tip_participant: 'A', stake_reais: null, open_odds: null, tip_context_json: null, ...o,
   };
   const info = db.prepare(`INSERT INTO tips (sport, match_id, market_type, stake, odds, is_shadow, is_live,
-    archived, participant1, participant2, event_name, tip_participant)
+    archived, participant1, participant2, event_name, tip_participant, stake_reais, open_odds, tip_context_json)
     VALUES (@sport, @match_id, @market_type, @stake, @odds, @is_shadow, @is_live, @archived, @participant1,
-    @participant2, @event_name, @tip_participant)`).run(r);
+    @participant2, @event_name, @tip_participant, @stake_reais, @open_odds, @tip_context_json)`).run(r);
   return db.prepare('SELECT * FROM tips WHERE id = ?').get(info.lastInsertRowid);
 }
 
@@ -228,5 +231,166 @@ module.exports = function (t) {
       console.log = origLog;
     }
     t.assert(lines.some(l => l.includes('[WARN] [AUTO-BET] tip#1 enqueue failed')), lines.join('\n'));
+  });
+
+  // Queues a real tip and claims it, as the bettor does before opening the bet slip.
+  function claimedBet(fx, tipOverrides = {}) {
+    const tip = insertTip(fx.db, tipOverrides);
+    const r = enqueueAutoBet(fx.db, tip, OPTS, ON, NOW);
+    const row = claimNextAutoBet(fx.db, NOW + 1000);
+    return { tip, id: r.id, row };
+  }
+  const tipById = (db, id) => db.prepare('SELECT * FROM tips WHERE id = ?').get(id);
+  const betById = (db, id) => db.prepare('SELECT * FROM auto_bets WHERE id = ?').get(id);
+
+  t.test('claim takes the oldest queued and marks it placing', () => {
+    const fx = freshDb();
+    insertBet(fx.db, { created_at: '2026-12-17T14:00:00.000Z' });
+    insertBet(fx.db, { created_at: '2026-12-17T13:00:00.000Z' });
+    insertBet(fx.db, { created_at: '2026-12-17T12:00:00.000Z', status: 'failed' });
+    const row = claimNextAutoBet(fx.db, NOW);
+    const queued = fx.db.prepare("SELECT COUNT(*) AS n FROM auto_bets WHERE status = 'queued'").get().n;
+    fx.cleanup();
+    t.assert(row && row.status === 'placing' && row.created_at === '2026-12-17T13:00:00.000Z', JSON.stringify(row));
+    t.assert(row.updated_at === new Date(NOW).toISOString(), row.updated_at);
+    t.assert(queued === 1, `queued left: ${queued}`);
+  });
+
+  t.test('claim returns null when none', () => {
+    const fx = freshDb();
+    insertBet(fx.db, { status: 'placed' });
+    const row = claimNextAutoBet(fx.db, NOW);
+    fx.cleanup();
+    t.assert(row === null, JSON.stringify(row));
+  });
+
+  t.test('resolve placed updates tip odd and units, keeps open_odds', () => {
+    const fx = freshDb();
+    const { tip, id } = claimedBet(fx, { stake: '3u', odds: 2.0, stake_reais: 3 });
+    const row = resolveAutoBet(fx.db, id, { status: 'placed', placedOdd: 1.95, ticketId: 'T-1' }, NOW + 2000);
+    const after = tipById(fx.db, tip.id);
+    fx.cleanup();
+    t.assert(row.status === 'placed' && Math.abs(row.placed_odd - 1.95) < 1e-9 && row.ticket_id === 'T-1',
+      JSON.stringify(row));
+    t.assert(Math.abs(after.odds - 1.95) < 1e-9 && after.stake === '2u', JSON.stringify(after));
+    t.assert(Math.abs(after.open_odds - 2.0) < 1e-9, `open_odds ${after.open_odds}`);
+    t.assert(Math.abs(after.stake_reais - 2) < 1e-9, `stake_reais ${after.stake_reais}`);
+    t.assert(after.is_shadow === 0, 'tip left real');
+  });
+
+  t.test('resolve placed keeps an existing open_odds, a NULL stake_reais and formats 1.5u', () => {
+    const fx = freshDb();
+    const { tip, id } = claimedBet(fx, { stake: '1,5u', odds: 2.1, open_odds: 2.3 });
+    resolveAutoBet(fx.db, id, { status: 'placed', placedOdd: 2.05 }, NOW + 2000);
+    const after = tipById(fx.db, tip.id);
+    fx.cleanup();
+    t.assert(after.stake === '1.5u' && Math.abs(after.open_odds - 2.3) < 1e-9, JSON.stringify(after));
+    t.assert(after.stake_reais === null, `stake_reais ${after.stake_reais}`);
+  });
+
+  t.test('resolve rejected returns tip to shadow with reason in context', () => {
+    const fx = freshDb();
+    const ctx = JSON.stringify({ factors: [{ label: 'MT' }], model: 'v2' });
+    const { tip, id } = claimedBet(fx, { tip_context_json: ctx });
+    const row = resolveAutoBet(fx.db, id, { status: 'rejected', reason: 'odd_below_floor' }, NOW + 2000);
+    const after = tipById(fx.db, tip.id);
+    fx.cleanup();
+    const c = JSON.parse(after.tip_context_json);
+    t.assert(row.status === 'rejected' && row.reason === 'odd_below_floor', JSON.stringify(row));
+    t.assert(after.is_shadow === 1 && Math.abs(after.odds - 2.0) < 1e-9, JSON.stringify(after));
+    t.assert(c.auto_bet.status === 'rejected' && c.auto_bet.reason === 'odd_below_floor', after.tip_context_json);
+    t.assert(c.model === 'v2' && c.factors[0].label === 'MT', after.tip_context_json);
+  });
+
+  t.test('resolve failed keeps an unparseable context under prior_raw', () => {
+    const fx = freshDb();
+    const { tip, id } = claimedBet(fx, { tip_context_json: 'not json' });
+    resolveAutoBet(fx.db, id, { status: 'failed', reason: 'logged_out', detail: { url: 'x' } }, NOW + 2000);
+    const after = tipById(fx.db, tip.id);
+    const bet = betById(fx.db, id);
+    fx.cleanup();
+    const c = JSON.parse(after.tip_context_json);
+    t.assert(after.is_shadow === 1 && c.prior_raw === 'not json' && c.auto_bet.reason === 'logged_out',
+      after.tip_context_json);
+    t.assert(JSON.parse(bet.detail_json).url === 'x', bet.detail_json);
+  });
+
+  t.test('resolve unknown leaves tip real', () => {
+    const fx = freshDb();
+    const { tip, id } = claimedBet(fx, { stake: '2u' });
+    const row = resolveAutoBet(fx.db, id, { status: 'unknown', reason: 'slip_timeout' }, NOW + 2000);
+    const after = tipById(fx.db, tip.id);
+    fx.cleanup();
+    t.assert(row.status === 'unknown', JSON.stringify(row));
+    t.assert(after.is_shadow === 0 && after.stake === '2u' && after.tip_context_json === null, JSON.stringify(after));
+  });
+
+  t.test('resolve twice throws and does not re-apply', () => {
+    const fx = freshDb();
+    const { tip, id } = claimedBet(fx, { stake: '2u', stake_reais: 10 });
+    resolveAutoBet(fx.db, id, { status: 'placed', placedOdd: 1.9 }, NOW + 2000);
+    let threw = false;
+    try {
+      resolveAutoBet(fx.db, id, { status: 'placed', placedOdd: 1.8 }, NOW + 3000);
+    } catch (_) { threw = true; }
+    const after = tipById(fx.db, tip.id);
+    fx.cleanup();
+    t.assert(threw, 'second resolve did not throw');
+    t.assert(Math.abs(after.odds - 1.9) < 1e-9 && Math.abs(after.stake_reais - 10) < 1e-9, JSON.stringify(after));
+  });
+
+  t.test('resolve a queued row throws (must be claimed first)', () => {
+    const fx = freshDb();
+    const r = enqueueAutoBet(fx.db, insertTip(fx.db), OPTS, ON, NOW);
+    let threw = false;
+    try { resolveAutoBet(fx.db, r.id, { status: 'failed', reason: 'x' }, NOW); } catch (_) { threw = true; }
+    const bet = betById(fx.db, r.id);
+    fx.cleanup();
+    t.assert(threw && bet.status === 'queued', JSON.stringify(bet));
+  });
+
+  t.test('resolve an unknown row (admin path) applies the outcome', () => {
+    const fx = freshDb();
+    const { tip, id } = claimedBet(fx);
+    resolveAutoBet(fx.db, id, { status: 'unknown', reason: 'slip_timeout' }, NOW + 2000);
+    resolveAutoBet(fx.db, id, { status: 'failed', reason: 'not_on_book' }, NOW + 3000);
+    const after = tipById(fx.db, tip.id);
+    fx.cleanup();
+    t.assert(after.is_shadow === 1, JSON.stringify(after));
+  });
+
+  t.test('resolve placed without a valid odd throws and changes nothing', () => {
+    const fx = freshDb();
+    const { tip, id } = claimedBet(fx);
+    let threw = false;
+    try { resolveAutoBet(fx.db, id, { status: 'placed' }, NOW + 2000); } catch (_) { threw = true; }
+    const bet = betById(fx.db, id);
+    const after = tipById(fx.db, tip.id);
+    fx.cleanup();
+    t.assert(threw && bet.status === 'placing' && Math.abs(after.odds - 2.0) < 1e-9, JSON.stringify(bet));
+  });
+
+  t.test('recoverStalePlacing turns placing into unknown', () => {
+    const fx = freshDb();
+    insertBet(fx.db, { status: 'placing' });
+    insertBet(fx.db, { status: 'queued' });
+    const n = recoverStalePlacing(fx.db, NOW);
+    const rows = fx.db.prepare("SELECT * FROM auto_bets WHERE status = 'unknown'").all();
+    fx.cleanup();
+    t.assert(n === 1 && rows.length === 1 && rows[0].reason === 'bettor_restarted', JSON.stringify(rows));
+    t.assert(rows[0].updated_at === new Date(NOW).toISOString(), rows[0].updated_at);
+  });
+
+  t.test('halt then clear', () => {
+    const fx = freshDb();
+    const before = isHalted(fx.db);
+    haltAutoBet(fx.db, 'captcha', NOW);
+    const during = isHalted(fx.db);
+    clearHalts(fx.db, NOW + 1000);
+    const after = isHalted(fx.db);
+    const halt = fx.db.prepare('SELECT * FROM auto_bet_halts').get();
+    fx.cleanup();
+    t.assert(before === false && during === true && after === false, `${before} ${during} ${after}`);
+    t.assert(halt.reason === 'captcha' && halt.cleared_at === new Date(NOW + 1000).toISOString(), JSON.stringify(halt));
   });
 };
