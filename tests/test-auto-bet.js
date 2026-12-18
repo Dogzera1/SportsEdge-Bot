@@ -357,6 +357,27 @@ module.exports = function (t) {
     t.assert(r3.queued === false && r3.reason === 'match_cap', JSON.stringify(r3));
   });
 
+  t.test('match cap spans sources: live-fair without a kickoff shares the svs group of the same teams today', () => {
+    const fx = freshDb();
+    const base = { participant1: 'Team Alpha', participant2: 'Team Bravo' };
+    const day = new Date(NOW - 3 * 3600 * 1000).toISOString().slice(0, 10);
+    const START = `${day}T22:00:00Z`;
+    const svsTip = insertTip(fx.db, { ...base, match_id: 'pin_cs_7::softvssharp::t1' });
+    fx.db.prepare('UPDATE tips SET match_start_at = ? WHERE id = ?').run(START, svsTip.id);
+    const lf = insertTip(fx.db, { ...base, match_id: 'cs_ps_8_MAP1::livefair::1', is_live: 1,
+      market_type: 'MAP1_WINNER' });
+    const extra = insertTip(fx.db, { ...base, match_id: 'cs_ps_8_MAP2::livefair::2', is_live: 1,
+      market_type: 'MAP2_WINNER' });
+    const r1 = enqueueAutoBet(fx.db, { ...svsTip, match_start_at: START }, OPTS, ON, NOW);
+    const r2 = enqueueAutoBet(fx.db, lf, OPTS, ON, NOW);
+    const r3 = enqueueAutoBet(fx.db, extra, OPTS, ON, NOW);
+    const req = JSON.parse(fx.db.prepare('SELECT request_json FROM auto_bets WHERE id = ?').get(r2.id).request_json);
+    fx.cleanup();
+    t.assert(r1.queued && r2.queued, JSON.stringify({ r1, r2 }));
+    t.assert(req.matchGroup === `cs|teamalpha|teambravo|${day}`, JSON.stringify(req));
+    t.assert(r3.queued === false && r3.reason === 'match_cap', JSON.stringify(r3));
+  });
+
   t.test('match group: without a start time the match key is the group', () => {
     const fx = freshDb();
     const r = enqueueAutoBet(fx.db, insertTip(fx.db, { match_id: 'cs_ps_31' }), OPTS, ON, NOW);
