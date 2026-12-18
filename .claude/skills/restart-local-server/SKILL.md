@@ -8,6 +8,14 @@ description: Restart the local SportsEdge server (start.js → server.js :3000 +
 The launcher is `node start.js` in the main checkout (`C:\Users\vict_\Desktop\lol betting`); it spawns
 server.js and bot.js as children. Stop only that launcher and its children, never other node processes.
 
+0. With `AUTO_BET_ENABLED=true` the launcher also runs the auge bettor. Killing it mid-bet marks that row
+   `unknown` and halts the bettor (by design: real money may be on the book). Wait until no row is `placing`:
+
+```powershell
+(Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 "http://localhost:3000/admin/auto-bets?days=1").Content |
+  Select-String '"status":"placing"'   # no output = safe to restart
+```
+
 1. Find and stop the running launcher (PowerShell):
 
 ```powershell
