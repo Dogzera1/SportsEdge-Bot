@@ -60,9 +60,28 @@ module.exports = function (t) {
     t.assert(got && Object.is(got.line, 0), JSON.stringify(got));
   });
 
-  t.test('MT basket handicap team2 keeps its own-side line (scanner emits the side line)', () => {
-    check({ sport: 'basket', marketId: 'handicap', side: 'team2', line: 6.5, marketType: 'HANDICAP' },
-      { market: 'Handicap (incl. prolongamento)', selection: 'away', line: 6.5, period: null });
+  // User decision 2026-12-17: basket market tips stay out of real auto-bet (rough margin model, inflated EV).
+  t.test('MT basket handicap and total → null (kept out of auto-bet)', () => {
+    check({ sport: 'basket', marketId: 'handicap', side: 'team2', line: 6.5, marketType: 'HANDICAP' }, null);
+    check({ sport: 'basket', marketId: 'total', side: 'over', line: 220.5, marketType: 'TOTAL' }, null);
+  });
+
+  t.test('MAP_WINNER for valorant and lol → map winner', () => {
+    check({ sport: 'valorant', marketId: 'MAP1_WINNER', side: 't2', marketType: 'MAP1_WINNER' },
+      { market: 'Mapa 1 - vencedor', selection: 'away', line: null, period: 1 });
+    check({ sport: 'lol', marketId: 'MAP3_WINNER', side: 't1', marketType: 'MAP3_WINNER' },
+      { market: 'Mapa 3 - vencedor', selection: 'home', line: null, period: 3 });
+  });
+
+  t.test('MT tennis handicapSets home -1.5 → Set handicap', () => {
+    check({ sport: 'tennis', marketId: 'handicapSets', side: 'home', line: -1.5, marketType: 'HANDICAP_SETS' },
+      { market: 'Set handicap', selection: 'home', line: -1.5, period: null });
+  });
+
+  t.test('MT valorant handicap_rounds_map1 away +3.5 → map 1 round handicap', () => {
+    check({ sport: 'valorant', marketId: 'handicap_rounds_map1', side: 'away', line: 3.5,
+      marketType: 'HANDICAP_ROUNDS_MAP1' },
+    { market: 'Mapa 1 - ronda handicap', selection: 'away', line: 3.5, period: 1 });
   });
 
   t.test('MT esports handicap team2 +1.5 → map handicap away', () => {
