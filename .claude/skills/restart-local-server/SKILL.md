@@ -43,5 +43,5 @@ tail -400 "$f" | grep -E "\[ERROR\]|ReferenceError|TypeError|Applied [0-9]+ migr
 ```
 
 Report the new launcher PID, the /health status and any new ERROR. Expected noise, not errors:
-"[migrations] WARN: 20 ID(s) out-of-order", "restart loop suspected" right after manual restarts,
+"[migrations] WARN: N ID(s) out-of-order" (only when a migration is pending), "restart loop suspected" right after manual restarts,
 "ADMIN_KEY não configurada" (local bind is 127.0.0.1 by design).

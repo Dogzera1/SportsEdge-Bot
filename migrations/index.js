@@ -3872,28 +3872,24 @@ const migrations = [
   },
 ];
 
-function applyMigrations(db) {
-  // 2026-05-15 audit P2: validar order ascending dos IDs. applyMigrations itera
-  // o array por ORDEM DE DECLARAÇÃO (não por ID lex sort) — se '082_...' for
-  // declarada antes de '081_...', em DBs frescos 082 aplica primeiro. Hoje
-  // migrations 074/082/088 estão out-of-order; nenhuma quebra ativa (idempotency
-  // cobre) mas é landmine pra future migrations com dependências cross-migration.
-  // Warn não-fatal — orienta cleanup, não bloqueia boot.
-  try {
-    let prevId = '';
-    const outOfOrder = [];
-    for (const m of migrations) {
-      if (typeof m.id !== 'string') continue;
-      if (prevId && m.id < prevId) outOfOrder.push(`${m.id} declared after ${prevId}`);
-      prevId = m.id;
-    }
-    if (outOfOrder.length > 0) {
-      console.warn(`[migrations] WARN: ${outOfOrder.length} ID(s) out-of-order in declaration:`);
-      for (const o of outOfOrder.slice(0, 5)) console.warn(`  - ${o}`);
-      if (outOfOrder.length > 5) console.warn(`  ...+${outOfOrder.length - 5} more`);
-    }
-  } catch (_) { /* validation best-effort, não bloqueia */ }
+// Migrations run in DECLARATION order, not ID order: on a DB with pending migrations an out-of-order
+// declaration (e.g. '082_' before '081_') applies first. Warned only when something is pending, because
+// that is the only time the order matters; with nothing pending every process boot repeated it as noise.
+function warnOutOfOrder() {
+  let prevId = '';
+  const outOfOrder = [];
+  for (const m of migrations) {
+    if (typeof m.id !== 'string') continue;
+    if (prevId && m.id < prevId) outOfOrder.push(`${m.id} declared after ${prevId}`);
+    prevId = m.id;
+  }
+  if (outOfOrder.length === 0) return;
+  console.warn(`[migrations] WARN: ${outOfOrder.length} ID(s) out-of-order in declaration:`);
+  for (const o of outOfOrder.slice(0, 5)) console.warn(`  - ${o}`);
+  if (outOfOrder.length > 5) console.warn(`  ...+${outOfOrder.length - 5} more`);
+}
 
+function applyMigrations(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       id TEXT PRIMARY KEY,
@@ -3917,6 +3913,7 @@ function applyMigrations(db) {
 
   const pending = migrations.filter(m => !applied.has(m.id));
   if (pending.length === 0) return { applied: 0 };
+  warnOutOfOrder();
 
   // 2026-04-28: cada migration roda em sua própria transaction. Antes runAll
   // envolvia TODAS migrations num único `db.transaction(...)` — falha em N

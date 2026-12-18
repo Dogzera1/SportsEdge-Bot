@@ -4,7 +4,7 @@
  * applyMigrations itera array por declaration order (não ID lex sort).
  * Migrations declaradas out-of-order não quebram migrations idempotentes
  * (que usam IF NOT EXISTS / addColumnIfMissing), mas:
- *   1. Boot loga warn ruidoso a cada boot
+ *   1. Boot com migration pendente loga warn
  *   2. Future migrations com cross-dependency podem quebrar (declare mig
  *      X depende de mig Y rodada antes; se Y declarada após X em código,
  *      em fresh DB X tenta rodar sem state Y produzido)
