@@ -181,7 +181,7 @@ Each line has its test in the owning task (Tasks 2, 2, 2, 6, 6).
 Not code; done with the user.
 
 - [ ] **Step 1:** User runs `npm run auge-login` and logs in once.
-- [ ] **Step 2:** `.env`: `AUTO_BET_ENABLED=true`, `AUTO_BET_DRY=true`, `AUTO_BET_BOOK=auge`, `AUTO_BET_UNIT_BRL=5`, `AUTO_BET_MAX_STAKE_BRL=10`, `AUTO_BET_DAILY_CAP_BRL=50`, `AUTO_BET_MATCH_CAP_BRL=10`, `AUGE_AUTO_BET_MAX_SLIPPAGE_PCT=5`; real flags for the 11 sports: `<SPORT>_SHADOW=false`, `<SPORT>_MARKET_TIPS_ENABLED=true`, `LIVE_FAIR_REAL_CS=true`, `LIVE_FAIR_REAL_LOL=true`. Restart (skill `restart-local-server`).
+- [ ] **Step 2:** `.env`: `AUTO_BET_ENABLED=true`, `AUTO_BET_DRY=true`, `AUTO_BET_BOOK=auge`, `AUTO_BET_UNIT_BRL=5`, `AUTO_BET_MAX_STAKE_BRL=10`, `AUTO_BET_DAILY_CAP_BRL=50`, `AUTO_BET_MATCH_CAP_BRL=10`, `AUGE_AUTO_BET_MAX_SLIPPAGE_PCT=5`; real flags for the 11 sports: `<SPORT>_SHADOW=false`, `<SPORT>_MARKET_TIPS_ENABLED=true` for every sport EXCEPT basket (user 2026-12-17: basket MT stays shadow — margin model too crude, EV inflated; revisit when the model-vs-Pinnacle gap bucket ≥10pp has n≥20 with CLV), `LIVE_FAIR_REAL_CS=true`, `LIVE_FAIR_REAL_LOL=true`. Restart (skill `restart-local-server`).
 - [ ] **Step 3:** After 1–2 days, `GET /admin/auto-bets?days=2`: check `event_not_found`/`unsupported_market` rates and that the `dry_run` rows found the right event (spot-check 10 against auge by hand).
 - [ ] **Step 4:** With the user's OK, `AUTO_BET_DRY=false`, restart, watch the first 3 bets in Telegram and on auge.
 - [ ] **Step 5:** Save the rollout state to memory (`project_auge_auto_bet_2026_12_17.md` + MEMORY.md line).

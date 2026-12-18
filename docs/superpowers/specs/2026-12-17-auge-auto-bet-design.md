@@ -82,7 +82,7 @@ Também descartado: usar o Chrome do dia a dia do user (sessão presa, interfere
 Cada fonte já tem um caminho real; o auto-bet só age em `is_shadow=0`:
 - ML do modelo: `<SPORT>_SHADOW=false` por sport.
 - svs: segue `_isShadowDispatch` do sport.
-- Market tips: `<SPORT>_MARKET_TIPS_ENABLED=true` promove MT para `tips`.
+- Market tips: `<SPORT>_MARKET_TIPS_ENABLED=true` promove MT para `tips` — exceto basket, que fica shadow (decisão do user 2026-12-17: modelo de margem grosseiro, EV inflado).
 - Live-fair: hoje `isShadow: 1` fixo em `buildAlertRecord`. Ganha env `LIVE_FAIR_REAL_<SPORT>` (default
   false) e, quando real, chama o hook. Live hoje é recusado pelo hook (`is_live=1`): a recusa passa a
   valer só para fontes não-live-fair.
