@@ -13174,6 +13174,8 @@ setInterval(load, 10000);
     try {
       const r = require('./lib/auto-bet').resolveUnknownAutoBet(db, parseInt(parsed.query.id, 10),
         { status, odd, ticket });
+      log('INFO', 'AUTO-BET', `admin resolve auto_bets#${parsed.query.id} → ${status} odd=${odd ?? '-'}: ` +
+        (r.ok ? 'ok' : r.error));
       sendJson(res, r, r.ok ? 200 : 400);
     } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); } // resolveAutoBet throws if the tip is gone
     return;

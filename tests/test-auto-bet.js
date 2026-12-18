@@ -547,6 +547,17 @@ module.exports = function (t) {
     t.assert(Math.abs(bet.placed_odd - 1.95) < 1e-9 && Math.abs(after.odds - 1.95) < 1e-9, JSON.stringify(after));
   });
 
+  t.test('admin resolve keeps the ticket and detail the bettor saw when it marked the row unknown', () => {
+    const fx = freshDb();
+    const { id } = claimedBet(fx);
+    resolveAutoBet(fx.db, id, { status: 'unknown', reason: 'confirm_timeout', ticketId: 'T9',
+      detail: { slipOdd: 1.97 } }, NOW + 1500);
+    resolveUnknownAutoBet(fx.db, id, { status: 'placed', odd: 1.97 }, NOW + 2000);
+    const bet = betById(fx.db, id);
+    fx.cleanup();
+    t.assert(bet.ticket_id === 'T9' && JSON.parse(bet.detail_json).slipOdd === 1.97, JSON.stringify(bet));
+  });
+
   t.test('admin resolve: placed needs a finite odd > 1; only placed/rejected allowed', () => {
     const fx = freshDb();
     const { id } = claimedBet(fx);
