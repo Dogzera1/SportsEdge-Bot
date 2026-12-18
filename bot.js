@@ -32,7 +32,7 @@ const { getSportUnitValue } = require('./lib/sport-unit');
 // 2026-05-06: hoist requires usados em hot paths pra module scope.
 // Antes vários sites em bot.js faziam `require(...)` per call, custo cumulativo
 // em poll cycles (200 matches × N sports). Module cache lookup é ~1-3μs cada.
-const { fireAutoBetHook } = require('./lib/pinnacle-auto-bet');
+const { fireAutoBetHook } = require('./lib/auto-bet');
 const _gatesRuntimeState = require('./lib/gates-runtime-state');
 const _mtAutoPromote = require('./lib/mt-auto-promote');
 const _mtMarketPromote = require('./lib/mt-market-promote');
