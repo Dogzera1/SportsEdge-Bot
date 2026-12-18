@@ -5,7 +5,7 @@ const path = require('path');
 const os = require('os');
 
 const { runOnce, recoverAtBoot } = require('../lib/auge-bettor-loop');
-const { enqueueAutoBet, haltAutoBet, isHalted } = require('../lib/auto-bet');
+const { enqueueAutoBet, haltAutoBet, isHalted, clearHalts } = require('../lib/auto-bet');
 
 const NOW = Date.parse('2026-12-17T15:00:00Z');
 const ON = { AUTO_BET_ENABLED: 'true' };
@@ -206,10 +206,27 @@ module.exports = async function (t) {
       n.texts.join('|'));
   });
 
+  await t.test('runOnce: unknown halts the bettor, the next claim is rejected halted', async () => {
+    t.assert(isHalted(db), 'unknown did not halt');
+    const halt = db.prepare('SELECT reason FROM auto_bet_halts WHERE cleared_at IS NULL').get();
+    t.assert(/^unknown_outcome:\d+$/.test(halt.reason), halt.reason);
+    // Rows queued before the halt are still in the queue: they must not reach the site.
+    clearHalts(db, NOW);
+    const { id } = queue(db);
+    haltAutoBet(db, halt.reason, NOW);
+    const site = fakeSite();
+    const r = await run(site);
+    t.assert(r.id === id && r.status === 'rejected' && r.reason === 'halted', JSON.stringify(r));
+    t.assert(site.calls.length === 0, 'site touched while halted');
+    clearHalts(db, NOW);
+  });
+
   await t.test('runOnce: placed without a readable odd → unknown, never failed', async () => {
     const { id } = queue(db);
     const r = await run(fakeSite({ place: { status: 'placed', odd: NaN, ticketId: 'T-1' } }));
     t.assert(r.id === id && r.status === 'unknown' && r.reason === 'placed_odd_unreadable', JSON.stringify(r));
+    t.assert(isHalted(db), 'unknown did not halt');
+    clearHalts(db, NOW);
   });
 
   await t.test('runOnce: site throws → failed error:…', async () => {
@@ -236,7 +253,8 @@ module.exports = async function (t) {
     t.assert(recovered.length === 1 && recovered[0] === id, JSON.stringify(recovered));
     const row = rowOf(db, id);
     t.assert(row.status === 'unknown' && row.reason === 'bettor_restarted', JSON.stringify(row));
-    t.assert(n.texts.length === 1 && n.texts[0].includes(`id=${id}`), n.texts.join('|'));
+    t.assert(n.texts.length === 1 && n.texts[0].includes(`id=${id}`) && /halt/i.test(n.texts[0]), n.texts.join('|'));
+    t.assert(isHalted(db), 'boot recovery did not halt');
     t.assert(await run(fakeSite()) === null, 'unknown row was claimed again');
   });
 

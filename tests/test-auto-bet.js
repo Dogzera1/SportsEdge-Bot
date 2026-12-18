@@ -165,6 +165,22 @@ module.exports = function (t) {
     t.assert(r2.queued === false && r2.reason === 'match_cap', JSON.stringify(r2));
   });
 
+  t.test('enqueue: an unknown row counts toward the match cap', () => {
+    const fx = freshDb();
+    insertBet(fx.db, { match_key: 'cs_ps_9', stake_brl: 10, status: 'unknown' });
+    const r = enqueueAutoBet(fx.db, insertTip(fx.db, { match_id: 'cs_ps_9' }), OPTS, ON, NOW);
+    fx.cleanup();
+    t.assert(r.queued === false && r.reason === 'match_cap', JSON.stringify(r));
+  });
+
+  t.test('enqueue: an unknown row counts toward the daily cap', () => {
+    const fx = freshDb();
+    insertBet(fx.db, { stake_brl: 45, status: 'unknown', created_at: '2026-12-17T12:00:00.000Z' });
+    const r = enqueueAutoBet(fx.db, insertTip(fx.db, { stake: '2u' }), OPTS, ON, NOW);
+    fx.cleanup();
+    t.assert(r.queued === false && r.reason === 'daily_cap', JSON.stringify(r));
+  });
+
   t.test('enqueue: active halt blocks', () => {
     const fx = freshDb();
     fx.db.prepare("INSERT INTO auto_bet_halts (reason, created_at) VALUES ('captcha', '2026-12-17T10:00:00Z')").run();
