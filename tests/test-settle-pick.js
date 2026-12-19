@@ -18,6 +18,20 @@ module.exports = function (t) {
     assert.strictEqual(r.result, 'loss');
   });
 
+  t.test('football 1X2: a draw loses a team pick (tip #162 Midtjylland, quarantined before)', () => {
+    const r = decidePickResult('football', 'Midtjylland', 'Draw', 'Midtjylland', 'Hajduk Split');
+    assert.strictEqual(r.result, 'loss');
+  });
+
+  t.test('football 1X2: an Empate pick wins on Draw and loses on a team win', () => {
+    assert.strictEqual(decidePickResult('football', 'Empate', 'Draw', 'Braga', 'Porto').result, 'win');
+    assert.strictEqual(decidePickResult('football', 'Empate', 'Porto', 'Braga', 'Porto').result, 'loss');
+  });
+
+  t.test('a draw outside football stays in quarantine (an MMA draw usually refunds)', () => {
+    assert.strictEqual(decidePickResult('mma', 'Jon Jones', 'Draw', 'Jon Jones', 'Stipe Miocic').result, null);
+  });
+
   t.test('LA and Los Angeles are the same NBA team', () => {
     const r = decidePickResult('basket', 'Los Angeles Clippers', 'LA Clippers', 'Los Angeles Clippers', 'Utah Jazz');
     assert.strictEqual(r.result, 'win');
