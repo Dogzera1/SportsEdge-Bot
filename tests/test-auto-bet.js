@@ -625,4 +625,24 @@ module.exports = function (t) {
     // requested 2.0 → placed 2.1 (+5%) and 1.9 (−5%): mean 0.
     t.assert(Math.abs(s.summary.slippagePct) < 1e-9, JSON.stringify(s.summary));
   });
+
+  t.test('autoBetSummary: floor gap per source/sport/live from dry runs, below-floor refusals and placed odds', () => {
+    const fx = freshDb();
+    // min_odd 1.9 for every row (insertBet): seen 1.71 (−10%), 2.09 (+10%) and placed 1.995 (+5%).
+    insertBet(fx.db, { status: 'rejected' });
+    insertBet(fx.db, { status: 'rejected' });
+    insertBet(fx.db, { status: 'placed' });
+    insertBet(fx.db, { status: 'rejected' });
+    fx.db.prepare(`UPDATE auto_bets SET reason = 'dry_run', detail_json = ? WHERE id = 1`)
+      .run(JSON.stringify({ seenOdd: 1.71 }));
+    fx.db.prepare(`UPDATE auto_bets SET reason = 'odd_below_floor', detail_json = ? WHERE id = 2`)
+      .run(JSON.stringify({ slipOdd: 2.09 }));
+    fx.db.prepare(`UPDATE auto_bets SET placed_odd = 1.995 WHERE id = 3`).run();
+    fx.db.prepare(`UPDATE auto_bets SET reason = 'event_not_found' WHERE id = 4`).run();
+    const g = autoBetSummary(fx.db, 7, NOW).summary.floorGap;
+    fx.cleanup();
+    const seg = g['model|cs|pre'];
+    t.assert(seg && seg.n === 3 && seg.passed === 2, JSON.stringify(g));
+    t.assert(Math.abs(seg.meanGapPct - 5 / 3) < 1e-9, JSON.stringify(g));
+  });
 };
