@@ -51,6 +51,12 @@ module.exports = async function (t) {
     t.assert(text.includes('ao vivo') && text.includes('Map 1 Winner A'), text);
   });
 
+  await t.test('shadow-dm: per-map rounds tip names the map and the team', () => {
+    const text = sd.mtShadowText({ sport: 'valorant', match: { team1: 'Gentle Mates', team2: 'Eintracht Frankfurt' },
+      tip: { market: 'handicap_rounds_map1', label: 'Handicap +2.5 rounds team2', odd: 1.8, ev: 6 }, stakeUnits: 0.75 });
+    t.assert(text.includes('Mapa 1 — Handicap +2.5 rounds Eintracht Frankfurt @ 1.8'), text);
+  });
+
   await t.test('shadow-dm: live line-move tip shows sport, pick, market and minimum odd', async () => {
     const text = sd.liveFairShadowText({ sport: 'cs', team1: 'fnatic', team2: 'PCIFIC', league: 'CCT',
       marketLabel: 'Mapa 3 (série 1-1)', pick: 'PCIFIC', minOdd: 3.82, fairP: 0.28, stake: '1u', tipId: 177 });
