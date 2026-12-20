@@ -21844,11 +21844,11 @@ async function pollFootball(runOnce = false) {
                     `  • ${t.label} @ ${t.odd.toFixed(2)} | pModel=${(t.pModel*100).toFixed(1)}% pImpl=${t.pImplied ? (t.pImplied*100).toFixed(1)+'%' : '?'} EV=${t.ev.toFixed(1)}%`);
                 }
 
-                // Promote path: admin DM + recordMarketTipAsRegular se gates passam.
-                // Reusa infra MT (isMarketTipsEnabled, dedup admin, Kelly 0.10).
-                // 2026-05-03: PROMOVIDO. Default flipado pra 'false' após shadow-summary
-                // 2 dias mostrar football MT n=28 settled=7 (5W/2L 71.4% hit) ROI +40,9%
-                // CLV +0,02%. Hold via FOOTBALL_MT_SHADOW_ONLY=true se quiser voltar shadow.
+                // Promote path: admin DM + recordMarketTipAsRegular when the gates pass (MT infra:
+                // isMarketTipsEnabled, admin dedup, Kelly 0.10). FOOTBALL_MT_SHADOW_ONLY=true keeps all in shadow.
+                // In practice almost nothing promotes: the pModel ≥ 0.55 gate excludes the underdog AH/totals the
+                // scanner finds (41/44 scans with 0 eligible, 2026-12-18..20), and cold-start league trust × tier
+                // mult × drawdown cut the rest below the minimum stake.
                 const _fbMtShadowOnly = !/^(0|false|no)$/i.test(String(process.env.FOOTBALL_MT_SHADOW_ONLY ?? 'false'));
                 const _fbGateEn = isMarketTipsEnabled('football');
                 const _fbGateAd = ADMIN_IDS.size > 0;
