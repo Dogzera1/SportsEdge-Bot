@@ -250,6 +250,23 @@ module.exports = function (t) {
     t.assert(lines.some(l => l.includes('[WARN] [AUTO-BET] tip#1 enqueue failed')), lines.join('\n'));
   });
 
+  t.test('fireAutoBetHook: with auto-bet on, an enqueue error DMs the admins', async () => {
+    const fx = freshDb();
+    fx.cleanup();
+    const sent = [];
+    const origLog = console.log;
+    console.log = () => {};
+    try {
+      fireAutoBetHook(fx.db, { tipId: 7, marketId: 'ML', side: 't1', notify: async (text) => { sent.push(text); } },
+        { AUTO_BET_ENABLED: 'true' });
+      await new Promise((r) => setImmediate(r));
+    } finally {
+      console.log = origLog;
+    }
+    t.assert(sent.length === 1 && sent[0].includes('tip#7') && sent[0].includes('NÃO voltou para shadow'),
+      JSON.stringify(sent));
+  });
+
   // A real tip the hook cannot queue has no bet behind it: it must leave the real-only books.
   const hookRun = (fx, tip, opts = OPTS) => fireAutoBetHook(fx.db,
     { tipId: tip.id, marketId: opts.marketId, side: opts.side, line: opts.line }, ON, NOW);

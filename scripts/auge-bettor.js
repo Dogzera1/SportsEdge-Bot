@@ -18,9 +18,9 @@ require('dotenv').config({ override: true });
 
 const fs = require('fs');
 const path = require('path');
-const { log, httpsPost } = require('../lib/utils');
+const { log } = require('../lib/utils');
 const initDatabase = require('../lib/database');
-const { SPORTS } = require('../lib/sports');
+const { notifyAdmins: notify } = require('../lib/auto-bet');
 const { runOnce, recoverAtBoot } = require('../lib/auge-bettor-loop');
 const { openAugeSite, PROFILE_DIR } = require('../lib/auge-site');
 
@@ -28,29 +28,6 @@ const IDLE_MS = 5000;
 const HEARTBEAT_MS = 30 * 1000;
 const CRASH_DM_EVERY_MS = 30 * 60 * 1000;
 const DB_PATH = (process.env.DB_PATH || 'sportsedge.db').trim().replace(/^[\s=]+/, '').trim() || 'sportsedge.db';
-
-// Mirrors bot.js resolveTipsToken (TIPS_UNIFIED_TOKEN, then the sport's bot); lol and dota2 tips go out on the
-// esports bot, and any sport without a bot falls back to it.
-function tokenFor(sport) {
-  const unified = (process.env.TIPS_UNIFIED_TOKEN || '').trim();
-  if (unified) return unified;
-  const key = sport === 'lol' || sport === 'dota2' ? 'esports' : sport;
-  return SPORTS[key]?.token || SPORTS.esports?.token || null;
-}
-
-async function notify(text, { sport } = {}) {
-  const token = tokenFor(sport);
-  const adminIds = String(process.env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
-  if (!token || !adminIds.length) throw new Error(`no Telegram token/admin for ${sport}`);
-  const url = `https://api.telegram.org/bot${token}/sendMessage`;
-  const errors = [];
-  for (const chatId of adminIds) {
-    // Plain text: ids like auto_bets and admin URLs break Markdown, which would cost a failed call every time.
-    const r = await httpsPost(url, { chat_id: chatId, text }, {}, 10000);
-    if (r.status !== 200) errors.push(`${chatId}: HTTP ${r.status}`);
-  }
-  if (errors.length) throw new Error(errors.join('; '));
-}
 
 // Same resolution as lib/database: a relative DB_PATH is relative to the project root, not the cwd.
 function besideDb(name) {
