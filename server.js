@@ -2174,6 +2174,7 @@ const _liveFair = {
   lol: { tracker: null, quotes: [], mapPeriod: new Map() },
   cs: { tracker: null, quotes: [], mapPeriod: new Map() },
 };
+// clv: alerts waiting for their delayed CLV read (lib/lol-live-fair createClvWatch); in memory like the tracker.
 
 function _liveFairEnabled(sport) {
   return /^(1|true|yes)$/i.test(String(process.env[_LIVE_FAIR_SPORTS[sport].enabledEnv] || ''));
@@ -2265,6 +2266,10 @@ async function _recordLiveFairTip(sport, q, move) {
     recordedReal = !!tipId && isReal && rec.isShadow === 0;
     if (rec?.stake) stake = rec.stake;
   }
+  if (tipId) {
+    _liveFair[sport].clv?.add({ tipId, key: LF.quoteKey(q), side: move.side,
+      mapInPlay: q.market === 'map' ? q.period : q.mapInPlay, atMs: q.pinFetchedAt });
+  }
   if (recordedReal) {
     require('./lib/auto-bet').fireAutoBetHook(db, { tipId, marketId: record.market_type,
       side: move.side === 1 ? 't1' : 't2' });
@@ -2302,6 +2307,7 @@ async function runLiveFairCycle(sport) {
   const cfg = _LIVE_FAIR_SPORTS[sport];
   const state = _liveFair[sport];
   if (!state.tracker) state.tracker = LF.createMoveTracker();
+  if (!state.clv) state.clv = LF.createClvWatch();
   const refreshMin = Math.max(1, parseInt(process.env.PINNACLE_LOL_LIVE_REFRESH_MIN || '2', 10) || 2);
   const now = Date.now();
   const quotes = [];
@@ -2338,9 +2344,11 @@ async function runLiveFairCycle(sport) {
   }
   for (const id of state.mapPeriod.keys()) if (!liveMatchupIds.has(id)) state.mapPeriod.delete(id);
   state.quotes = quotes;
+  // clv_pct = minOdd × fairP_later − 1, same convention as the eval's fair CLV.
+  for (const c of state.clv.take(quotes, Date.now())) stmts.updateTipCLVById.run(c.fairOdd, c.tipId);
   const moves = [];
   for (const q of quotes) {
-    const key = `${q.matchupId}|${q.market === 'map' ? `map${q.period}` : 'series'}`;
+    const key = LF.quoteKey(q);
     if (!q.alertable) { state.tracker.rebase(key, q.matchupId, q.fairP1); continue; }
     const move = state.tracker.observe(key, q.matchupId, q.fairP1,
       side => (side === 1 ? q.minOdd1 : q.minOdd2) != null);

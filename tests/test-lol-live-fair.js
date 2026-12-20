@@ -249,4 +249,31 @@ module.exports = function (t) {
     assert.strictEqual(r.isShadow, 1);
   });
 
+  const seriesQ = (mapInPlay, fairP1) => ({ matchupId: 7, market: 'series', period: null, mapInPlay, fairP1,
+    fairP2: 1 - fairP1 });
+
+  t.test('createClvWatch: past the delay, same map → fair odd of the picked side', () => {
+    const w = L.createClvWatch();
+    w.add({ tipId: 1, key: L.quoteKey(seriesQ(1, 0.6)), side: 2, mapInPlay: 1, atMs: 0 });
+    const out = w.take([seriesQ(1, 0.6)], L.CLV_DELAY_MS);
+    assert.strictEqual(out.length, 1);
+    near(out[0].fairOdd, 1 / 0.4, 'fairOdd');
+    assert.strictEqual(w.take([seriesQ(1, 0.6)], L.CLV_DELAY_MS * 2).length, 0, 'read once');
+  });
+
+  t.test('createClvWatch: before the delay → nothing yet', () => {
+    const w = L.createClvWatch();
+    w.add({ tipId: 1, key: L.quoteKey(seriesQ(1, 0.6)), side: 1, mapInPlay: 1, atMs: 0 });
+    assert.strictEqual(w.take([seriesQ(1, 0.6)], L.CLV_DELAY_MS - 1).length, 0);
+    assert.strictEqual(w.take([seriesQ(1, 0.6)], L.CLV_DELAY_MS).length, 1);
+  });
+
+  t.test('createClvWatch: map changed or market gone → dropped without a read', () => {
+    const w = L.createClvWatch();
+    w.add({ tipId: 1, key: L.quoteKey(seriesQ(1, 0.6)), side: 1, mapInPlay: 1, atMs: 0 });
+    w.add({ tipId: 2, key: L.quoteKey({ matchupId: 7, market: 'map', period: 1 }), side: 1, mapInPlay: 1, atMs: 0 });
+    assert.strictEqual(w.take([seriesQ(2, 0.9)], L.CLV_DELAY_MS).length, 0);
+    assert.strictEqual(w.take([seriesQ(1, 0.6)], L.CLV_DELAY_MS * 2).length, 0, 'no retry');
+  });
+
 };
