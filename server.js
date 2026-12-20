@@ -12663,8 +12663,11 @@ setInterval(load, 10000);
           rows = db.prepare(buildSelectSql('')).all(...params, limit, offset);
         }
       }
-      // Remove rn da resposta (interno)
-      for (const r of rows) delete r.rn;
+      const { mapScopedLabel } = require('./lib/utils');
+      for (const r of rows) {
+        delete r.rn;
+        if (r.label) r.label = mapScopedLabel(r.market, r.label, r.team1, r.team2);
+      }
       const wins = aggRow.wins || 0;
       const settled = aggRow.settled || 0;
       const staked = aggRow.staked || 0;
