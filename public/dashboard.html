@@ -84,6 +84,8 @@
   .mkt { white-space: normal; max-width: 240px; }
   /* 13 columns: tighter padding keeps the last ones (result, profit, model) inside a 1320px page. */
   #listTable th, #listTable td { padding: 7px 8px; }
+  /* Model versions run long (v2_virtual_matchup_fix): full name on hover. */
+  .chip.src { display: inline-block; max-width: 110px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
   .empty { padding: 28px; text-align: center; color: var(--text-faint); }
   .more { padding: 10px; text-align: center; }
   footer { color: var(--text-faint); font-size: 12px; display: flex; justify-content: space-between; margin-top: 8px; }
@@ -434,7 +436,7 @@ function renderList(rows) {
         + `<td class="n">${fmtOdd(r.odds)}</td><td class="n">${evCell(r)}</td><td class="n">${fmtStake(r.stake)}</td>`
         + `<td class="n">${fmtOdd(r.closeOdds)}</td>`
         + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
-        + `<td><span class="chip">${esc(r.source)}</span></td></tr>`;
+        + `<td><span class="chip src" title="${esc(r.source)}">${esc(r.source)}</span></td></tr>`;
   }).join('');
   table.innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;
   document.getElementById('moreBox').hidden = list.length <= shown;
