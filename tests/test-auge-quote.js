@@ -70,6 +70,15 @@ module.exports = function (t) {
     t.assert(q.odd === 2.40, JSON.stringify(q));
   });
 
+  t.test('auge-quote: CS team aliases pair (NAVI Junior on our side, Natus Vincere Junior on auge)', () => {
+    const fx = fixture();
+    fx.ev('e6', 'Counter-Strike', 'Natus Vincere Junior', 'Prestige Esport');
+    fx.odd('e6', '186', '', '5', 2.05, KICK_MS - 3 * HOUR);
+    const q = augeQuote(fx.db, { sport: 'cs', team1: 'NAVI Junior', team2: 'Prestige', startAt: KICK, marketId: 'ML',
+      side: 't2' }, KICK_MS - HOUR);
+    t.assert(q.odd === 2.05, JSON.stringify(q));
+  });
+
   t.test('auge-quote: a market the bettor cannot place has no quote', () => {
     const fx = fixture();
     const q = augeQuote(fx.db, { sport: 'basket', team1: 'A', team2: 'B', startAt: KICK, marketId: 'total',
