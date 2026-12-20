@@ -1,7 +1,7 @@
 'use strict';
 // lib/perf-eval: standard segment metrics for the eval (measurement only).
 
-const { summarize, bootstrapMean, oddBucket, segmentKey, diffBaseline } = require('../lib/perf-eval');
+const { summarize, bootstrapMean, oddBucket, segmentKey, diffBaseline, evaluate } = require('../lib/perf-eval');
 
 const row = (won, odd = 2.0, extra = {}) => ({ source: 'mt', kind: 'model', sport: 'cs', market: 'total', side: 'under',
   odd, p: 0.55, won, live: false, clvFair: null, ...extra });
@@ -13,6 +13,11 @@ module.exports = function (t) {
     t.assert(a.lo === b.lo && a.hi === b.hi, 'same seed, same interval');
     t.assert(a.lo <= a.mean && a.mean <= a.hi, JSON.stringify(a));
   });
+  t.test('declared EV cut: p 0.6 at 2.0 (EV +20%) lands in EV|model|20+, p 0.52 at 2.0 in 03-06', () => {
+    const out = evaluate([row(true, 2.0, { p: 0.6 }), row(false, 2.0, { p: 0.52 })]);
+    t.assert(out['EV|model|20+']?.n === 1 && out['EV|model|03-06']?.n === 1, Object.keys(out).join(', '));
+  });
+
   t.test('flat ROI: 6 wins at 2.0 of 10 → +20%', () => {
     const s = summarize([...Array(6)].map(() => row(true)).concat([...Array(4)].map(() => row(false))));
     t.assert(Math.abs(s.roi.mean - 20) < 1e-9, `roi ${s.roi.mean}`);
