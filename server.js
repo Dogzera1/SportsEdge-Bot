@@ -5299,7 +5299,7 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
         require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport, delta: profitR, isShadow: tip.is_shadow });
       })();
 
-      log('INFO', 'SETTLE-SWEEP', `${sport} tip=${tip.id} "${tip.tip_participant}" vs winner="${row.winner}" → ${result} [${matchMethod}] Δ=${profitR}`);
+      log('INFO', 'SETTLE-SWEEP', `${sport} tip=${tip.id} "${tip.tip_participant}" vs winner="${row.winner}" → ${result} [${_pick.method}] Δ=${profitR}`);
       info.settled++;
       info.settled_ids.push(tip.id);
     }
