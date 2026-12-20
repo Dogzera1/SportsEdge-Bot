@@ -78,7 +78,12 @@
   .live { color: var(--danger); font-size: 11px; font-weight: 600; }
   .chip { display: inline-block; padding: 0 7px; border-radius: 10px; background: var(--primary-bg); color: var(--primary);
     font-size: 11px; }
-  .game { max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+  .game { max-width: 210px; overflow: hidden; text-overflow: ellipsis; }
+  .pick { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+  /* Per-map labels ("Mapa 1 — Handicap +2.5 rounds <team>") are long: wrap so result/profit stay on screen. */
+  .mkt { white-space: normal; max-width: 240px; }
+  /* 13 columns: tighter padding keeps the last ones (result, profit, model) inside a 1320px page. */
+  #listTable th, #listTable td { padding: 7px 8px; }
   .empty { padding: 28px; text-align: center; color: var(--text-faint); }
   .more { padding: 10px; text-align: center; }
   footer { color: var(--text-faint); font-size: 12px; display: flex; justify-content: space-between; margin-top: 8px; }
@@ -418,14 +423,14 @@ function renderList(rows) {
     const league = isTips ? t.event_name : t.league;
     const gameCell = `<td class="game" title="${esc(league || '')}">${esc(game)}${live}</td>`;
     return isTips
-      ? `<tr><td>${fmtWhen(r.at)}</td><td>${fmtWhen(r.startAt)}</td><td>${esc(r.sport)}</td>${gameCell}<td>${esc(t.tip_participant)}</td>`
-        + `<td>${esc(r.market)}</td><td class="n">${fmtOdd(r.odds)}</td><td class="n">${evCell(r)}</td>`
+      ? `<tr><td>${fmtWhen(r.at)}</td><td>${fmtWhen(r.startAt)}</td><td>${esc(r.sport)}</td>${gameCell}<td class="pick" title="${esc(t.tip_participant)}">${esc(t.tip_participant)}</td>`
+        + `<td class="mkt">${esc(r.market)}</td><td class="n">${fmtOdd(r.odds)}</td><td class="n">${evCell(r)}</td>`
         + `<td class="n">${fmtStake(r.stake)}</td>`
         + `<td class="n">${fmtOdd(r.closeOdds)}</td>`
         + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
         + `<td><span class="chip" title="${esc(r.source)}">${esc(shortSource(r.source))}</span></td></tr>`
       : `<tr><td>${fmtWhen(r.at)}</td><td>${fmtWhen(r.startAt)}</td><td>${esc(r.sport)}</td>${gameCell}`
-        + `<td>${esc(t.label || `${r.market} ${t.line == null ? '' : t.line} ${r.side}`)}</td>`
+        + `<td class="mkt">${esc(t.label || `${r.market} ${t.line == null ? '' : t.line} ${r.side}`)}</td>`
         + `<td class="n">${fmtOdd(r.odds)}</td><td class="n">${evCell(r)}</td><td class="n">${fmtStake(r.stake)}</td>`
         + `<td class="n">${fmtOdd(r.closeOdds)}</td>`
         + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
