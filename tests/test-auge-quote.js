@@ -1,0 +1,79 @@
+'use strict';
+// lib/auge-quote: the auge price one of our picks had at a given moment.
+const Database = require('better-sqlite3');
+const { augeQuote } = require('../lib/auge-quote');
+
+const KICK = '2026-12-20T17:30:00.000Z';
+const KICK_MS = Date.parse(KICK);
+const HOUR = 3600e3;
+
+function fixture() {
+  const db = new Database(':memory:');
+  db.exec(`CREATE TABLE betby_events (brand TEXT, event_id TEXT, sport_id TEXT, sport TEXT, category TEXT,
+      tournament TEXT, type TEXT, scheduled_at TEXT, home TEXT, away TEXT, first_seen_at TEXT, last_seen_at TEXT);
+    CREATE TABLE betby_odds (brand TEXT, event_id TEXT, market_id TEXT, specifier TEXT, outcome_id TEXT, odd REAL,
+      captured_at TEXT);`);
+  const ev = (id, sport, home, away, at = KICK) => db.prepare(`INSERT INTO betby_events (brand, event_id, sport, type,
+    scheduled_at, home, away) VALUES ('auge', ?, ?, 'match', ?, ?, ?)`).run(id, sport, at, home, away);
+  const odd = (id, market, spec, outcome, price, atMs) => db.prepare(`INSERT INTO betby_odds VALUES ('auge', ?, ?, ?, ?,
+    ?, ?)`).run(id, market, spec, outcome, price, new Date(atMs).toISOString());
+  return { db, ev, odd };
+}
+
+module.exports = function (t) {
+  t.test('auge-quote: the price is the last one auge showed before the pick was sent', () => {
+    const fx = fixture();
+    fx.ev('e1', 'Futebol', 'Getafe', 'Levante');
+    fx.odd('e1', '1', '', '1', 2.10, KICK_MS - 10 * HOUR);
+    fx.odd('e1', '1', '', '1', 1.95, KICK_MS - 2 * HOUR);
+    const q = augeQuote(fx.db, { sport: 'football', team1: 'Getafe', team2: 'Levante', startAt: KICK,
+      marketId: '1X2_H', side: 't1' }, KICK_MS - 5 * HOUR);
+    t.assert(q.odd === 2.10, JSON.stringify(q));
+  });
+
+  t.test('auge-quote: teams listed the other way round still price our side with its own handicap line', () => {
+    const fx = fixture();
+    fx.ev('e2', 'Futebol', 'Levante', 'Getafe');
+    // auge hcp is Levante's (home) line: Levante -0.5 / Getafe +0.5.
+    fx.odd('e2', '16', 'hcp=-0.5', '1714', 2.30, KICK_MS - 5 * HOUR);
+    fx.odd('e2', '16', 'hcp=-0.5', '1715', 1.58, KICK_MS - 5 * HOUR);
+    // Football MT store the home (Getafe) line on both sides: Getafe +0.5.
+    const q = augeQuote(fx.db, { sport: 'football', team1: 'Getafe', team2: 'Levante', startAt: KICK,
+      marketId: 'handicap', side: 'home', line: 0.5 }, KICK_MS - HOUR);
+    t.assert(q.odd === 1.58, JSON.stringify(q));
+  });
+
+  t.test('auge-quote: a pick sent after kickoff has no auge price (pre-match feed)', () => {
+    const fx = fixture();
+    fx.ev('e3', 'Counter-Strike', 'GenOne', 'Nice Try');
+    fx.odd('e3', '186', '', '4', 1.80, KICK_MS - HOUR);
+    const q = augeQuote(fx.db, { sport: 'cs', team1: 'GenOne', team2: 'Nice Try', startAt: KICK, marketId: 'ML',
+      side: 't1' }, KICK_MS + 10 * 60e3);
+    t.assert(q.reason === 'after_kickoff', JSON.stringify(q));
+  });
+
+  t.test('auge-quote: esports kickoff drifting over an hour between sources still pairs', () => {
+    const fx = fixture();
+    fx.ev('e4', 'Valorant', 'CGN Esports', 'Team Liquid', new Date(KICK_MS - 70 * 60e3).toISOString());
+    fx.odd('e4', '331', 'hcp=-2.5|mapnr=1', '1715', 1.85, KICK_MS - 3 * HOUR);
+    const q = augeQuote(fx.db, { sport: 'valorant', team1: 'CGN Esports', team2: 'Team Liquid', startAt: KICK,
+      marketId: 'handicap_rounds_map1', side: 'team2', line: 2.5 }, KICK_MS - 2 * HOUR);
+    t.assert(q.odd === 1.85, JSON.stringify(q));
+  });
+
+  t.test('auge-quote: with no recorded start, the next meeting after the pick is used', () => {
+    const fx = fixture();
+    fx.ev('e5', 'Basquetebol', 'Boston Celtics', 'Miami Heat');
+    fx.odd('e5', '219', '', '5', 2.40, KICK_MS - 6 * HOUR);
+    const q = augeQuote(fx.db, { sport: 'basket', team1: 'Boston Celtics', team2: 'Miami Heat', startAt: null,
+      marketId: 'ML', side: 't2' }, KICK_MS - 4 * HOUR);
+    t.assert(q.odd === 2.40, JSON.stringify(q));
+  });
+
+  t.test('auge-quote: a market the bettor cannot place has no quote', () => {
+    const fx = fixture();
+    const q = augeQuote(fx.db, { sport: 'basket', team1: 'A', team2: 'B', startAt: KICK, marketId: 'total',
+      side: 'over', line: 220.5 }, KICK_MS - HOUR);
+    t.assert(q.reason === 'no_auge_market', JSON.stringify(q));
+  });
+};

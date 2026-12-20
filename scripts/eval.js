@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * npm run eval -- [--days 30] [--since YYYY-MM-DD] [--real-only] [--min-n 5] [--save-baseline] [--json]
+ * npm run eval -- [--days 30] [--since YYYY-MM-DD] [--real-only] [--min-n 5] [--save-baseline] [--json] [--auge]
+ *   --auge: also judge every pick at the auge price it had when sent (the book the user bets on).
  *
  * Standard evaluation of settled tips + market tips (lib/perf-eval): per segment n, hit vs mean p, Brier,
  * flat ROI and CLV vs the de-vigged Pinnacle close with 95% intervals, and a verdict. Compares with
@@ -11,7 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
-const { loadRows, evaluate, diffBaseline } = require('../lib/perf-eval');
+const { loadRows, evaluate, augeReport, diffBaseline } = require('../lib/perf-eval');
 const { loadVetoes, vetoReport, VETO_REASONS } = require('../lib/tip-veto');
 
 const args = process.argv.slice(2);
@@ -28,7 +29,7 @@ const sinceIso = opt('since') ? new Date(`${opt('since')}T00:00:00Z`).toISOStrin
 const minN = Number(opt('min-n', 5));
 
 const db = new Database(DB_PATH, { readonly: true });
-let rows = loadRows(db, { sinceIso });
+let rows = loadRows(db, { sinceIso, auge: flag('auge') });
 if (flag('real-only')) rows = rows.filter((r) => !r.shadow);
 const result = evaluate(rows);
 
@@ -56,6 +57,21 @@ for (const [k, s] of Object.entries(result)) {
     + `  ${pct(s.roi?.mean).padStart(6)} ${ci(s.roi).padEnd(12)}`
     + `  ${pct(s.clv?.mean).padStart(6)} ${ci(s.clv).padEnd(12)}`
     + `${(s.clvCoverage * 100).toFixed(0).padStart(4)}%  ${s.verdict}`);
+}
+
+if (flag('auge')) {
+  console.log('\nNa auge (preço da auge no envio; feed só pré-jogo). ROI rec = na odd registrada, ROI auge = mesmas tips'
+    + ' na odd da auge; passa = EV>0 na odd da auge:');
+  console.log('grupo'.padEnd(30) + '    n  auge  odd auge vs reg   ROI rec   ROI auge [95%]     CLVfair@auge   EV@auge'
+    + '  passa  ROI passa   sem preço');
+  for (const [k, a] of Object.entries(augeReport(rows))) {
+    const why = Object.entries(a.reasons).map(([r, n]) => `${r}=${n}`).join(' ');
+    console.log(k.padEnd(30).slice(0, 30) + String(a.n).padStart(5) + String(a.priced).padStart(6)
+      + `   ${pct(a.priceVsRecordedPct).padStart(13)}%`
+      + `  ${pct(a.roiRecorded?.mean).padStart(7)}  ${pct(a.roiAuge?.mean).padStart(7)} ${ci(a.roiAuge).padEnd(12)}`
+      + `  ${pct(a.clvAuge?.mean).padStart(6)} ${ci(a.clvAuge).padEnd(10)}`
+      + `  ${pct(a.evAugeMean).padStart(6)}  ${String(a.pass).padStart(5)}  ${pct(a.roiAugePass?.mean).padStart(8)}   ${why}`);
+  }
 }
 
 // Human vetoes (/veto on a tip DM): do the tips the admin judged bad actually do worse than the rest?
