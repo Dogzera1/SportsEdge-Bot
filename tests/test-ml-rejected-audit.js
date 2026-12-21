@@ -32,7 +32,7 @@ module.exports = function (t) {
   // Reset cache do prepared statement entre testes (lib usa singleton)
   delete require.cache[require.resolve('../lib/ml-rejected-audit')];
   process.env.ML_REJECTED_AUDIT = 'true';
-  const { recordMlGateRejection, summarize } = require('../lib/ml-rejected-audit');
+  const { recordMlGateRejection, recordRejection, summarize } = require('../lib/ml-rejected-audit');
 
   t.test('recordMlGateRejection: insere row com todos os campos', () => {
     const ok = recordMlGateRejection(db, {
@@ -117,5 +117,16 @@ module.exports = function (t) {
   t.test('summarize: filtro por sport', () => {
     const out = summarize(db, { days: 7, sport: 'lol' });
     t.assert(out.every(r => r.sport === 'lol'), 'só lol');
+  });
+
+  t.test('recordRejection: one row per sport × match × reason every 6h, teams split', () => {
+    const count = () => db.prepare("SELECT COUNT(*) n FROM ml_gate_rejected_audit WHERE sport = 'basket'").get().n;
+    const T0 = Date.parse('2026-12-21T12:00:00Z');
+    t.assert(recordRejection(db, 'basket', 'Heat vs Bulls', 'ev_below_min', { ev: 2.1 }, T0) === true, 'first');
+    t.assert(recordRejection(db, 'basket', 'Heat vs Bulls', 'ev_below_min', { ev: 2.3 }, T0 + 60e3) === false, 'dup');
+    recordRejection(db, 'basket', 'Heat vs Bulls', 'odds_stale', {}, T0 + 60e3);
+    recordRejection(db, 'basket', 'Heat vs Bulls', 'ev_below_min', {}, T0 + 6 * 3600e3);
+    const r = db.prepare("SELECT team1, team2, ev_pct FROM ml_gate_rejected_audit WHERE sport = 'basket' LIMIT 1").get();
+    t.assert(count() === 3 && r.team1 === 'Heat' && r.team2 === 'Bulls' && r.ev_pct === 2.1, JSON.stringify(r));
   });
 };

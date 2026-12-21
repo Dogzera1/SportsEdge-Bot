@@ -1495,6 +1495,8 @@ function logRejection(sport, teams, reason, extra = {}) {
   _rejections.unshift({ ts: Date.now(), sport, teams, reason, extra });
   if (_rejections.length > REJECTIONS_MAX) _rejections.length = REJECTIONS_MAX;
   try { _metrics.incr('rejection', { sport: sport || 'unknown', reason: reason || 'unknown' }); } catch (_) {}
+  // Persisted too (ml_gate_rejected_audit, deduped 6h): the ring buffer dies with the process.
+  require('./lib/ml-rejected-audit').recordRejection(db, sport || 'unknown', teams, reason || 'unknown', extra);
 }
 function getRejections(sportFilter, limit = 50) {
   let list = _rejections;
@@ -17976,6 +17978,7 @@ Máximo 200 palavras.`;
 
       if (!tipMatch) {
         log('INFO', 'AUTO-DOTA', `Sem tip: ${match.team1} vs ${match.team2}`);
+        logRejection('dota2', `${match.team1} vs ${match.team2}`, 'no_tip', { isLive: match.status === 'live' });
         setDotaAnalyzed({ ts: now, tipSent: false, noEdge: true });
         _dotaCycleSkips.no_tip++;
         await _sleep(2000);
@@ -20883,6 +20886,7 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
 
         if (!tipMatch2) {
           log('INFO', 'AUTO-TENNIS', `Sem tip: ${match.team1} vs ${match.team2}`);
+          logRejection('tennis', `${match.team1} vs ${match.team2}`, 'no_tip', { isLive: match.status === 'live' });
           await new Promise(r => setTimeout(r, 3000)); continue;
         }
 
@@ -22288,6 +22292,8 @@ Máximo 200 palavras.`;
               const _supportedMkt = ['1X2_H','1X2_D','1X2_A','OVER_2.5','UNDER_2.5'].includes(_mkt);
               _diag = ` mkt=${_mkt} mktOk=${_supportedMkt} bestOdd=${Number.isFinite(_bestOdd) ? _bestOdd.toFixed(2) : 'n/a'} over25=${_o25 ?? 'null'} mH=${mlScore?.modelH ?? 'n/a'} mD=${mlScore?.modelD ?? 'n/a'} mA=${mlScore?.modelA ?? 'n/a'} hybridOff=${_hybridOff} overrideOff=${_overrideOff}`;
             }
+            logRejection('football', `${match.team1} vs ${match.team2}`, 'no_tip',
+              { market: mlScore?.market ?? null, mlEv: Number.isFinite(Number(mlScore?.bestEv)) ? Number(mlScore.bestEv) : null });
             log('INFO', 'AUTO-FOOTBALL', `Sem tip: ${match.team1} vs ${match.team2}${_advisoryOn ? ` (override skip: trained=${!!fbTrained} conf=${fbModel?.confidence?.toFixed(2) ?? 'n/a'} mlEv=${mlScore?.bestEv ?? 'n/a'}${_diag})` : ''}`);
             await new Promise(r => setTimeout(r, 3000)); continue;
           }
@@ -22959,6 +22965,7 @@ async function pollTableTennis(runOnce = false) {
 
         if (!direction || mlScore < 3.0) {
           analyzedTT.set(key, { ts: now, tipSent: false });
+          logRejection('tabletennis', `${match.team1} vs ${match.team2}`, 'edge_below_threshold', { edge: mlScore });
           log('INFO', 'AUTO-TT', `Sem edge: ${match.team1} vs ${match.team2} | edge=${mlScore.toFixed(1)}pp factors=${factorCount} ${useElo ? '[Elo]' : '[Sofa]'}`);
           continue;
         }
@@ -25550,6 +25557,7 @@ async function runAutoSnooker() {
           if (!isLiveSnooker && _prematchMlOff('snooker')) { analyzedSnooker.set(key, { ts: now, tipSent: false }); continue; }
           if (!ml.pass) {
             analyzedSnooker.set(key, { ts: now, tipSent: false });
+            logRejection('snooker', `${match.team1} vs ${match.team2}`, 'edge_below_threshold', { edge: ml.score });
             log('INFO', 'AUTO-SNOOKER', `Sem edge: ${match.team1} vs ${match.team2} | edge=${ml.score}pp factors=${ml.factorCount}`);
             continue;
           }
@@ -26031,6 +26039,7 @@ async function runAutoBasket() {
       const minEv = parseFloat(process.env.BASKET_MIN_EV || '5');
       if (evPct < minEv) {
         analyzedBasket.set(key, { ts: now, tipSent: false });
+        logRejection('basket', `${match.team1} vs ${match.team2}`, 'ev_below_min', { ev: evPct, minEv });
         log('INFO', 'AUTO-BASKET', `Sem edge: ${match.team1} vs ${match.team2} | EV=${evPct.toFixed(1)}% < ${minEv}%`);
         continue;
       }
