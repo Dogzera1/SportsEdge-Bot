@@ -23,6 +23,7 @@ const { SPORTS, getSportById } = require('./lib/sports');
 const { ML_MARKETS, ML_MARKETS_LIST, isMlMarket } = require('./lib/constants');
 const { isBelowMinStake, canonicalSportKey, tipsSportKey, sportEnvAlias, getMaxStakeUnits, log, sendJson, safeParse, parseJsonEnv, norm, httpGet, cachedHttpGet, aiPost, oddsApiAllowed, oddsApiPeek, oddsApiQuotaStatus, getMetricsLite, calcKellyWithP, getLogBuffer, addLogClient, removeLogClient, ingestExternalLog, getPollHeartbeats, getCronHeartbeats, markCronHeartbeat, logSourceSilent, toIsoTimestamp, leagueBaseName } = require('./lib/utils');
 const { runClaudeCli } = require('./lib/claude-cli');
+const { OFFERED_AS_REAL_SQL, REAL_OR_DRY_RUN_SQL } = require('./lib/auto-bet');
 const dashboard = require('./lib/dashboard');
 const footballData  = require('./lib/football-data');
 const apiFootball   = require('./lib/api-football');
@@ -29819,6 +29820,8 @@ load();
         }
         // Flat staking (user decision 2026-12-21): every tip risks the same unit instead of the bot's Kelly size.
         // The correlated-exposure discount below still applies.
+        // Below the minimum on the bot's own size = not worth betting: the flat unit must not lift it back (gate below).
+        const _botStakeUnits = _stakeUnitsCurrent;
         const _flatStakeUnits = parseFiniteNumber(process.env.TIP_FLAT_STAKE_UNITS);
         if (_flatStakeUnits > 0 && _stakeUnitsCurrent > 0) {
           _stakeUnitsCurrent = _flatStakeUnits;
@@ -29939,7 +29942,7 @@ load();
                     AND UPPER(COALESCE(market_type, 'ML')) = ?
                     AND sent_at >= datetime(datetime('now', ?), 'start of day', ?)
                     AND (archived IS NULL OR archived = 0)
-                    AND COALESCE(is_shadow, 0) = 0
+                    AND ${REAL_OR_DRY_RUN_SQL}
                 `).get(sport, mlMarketType, offsetMod, negOffset);
                 count += tipsRow?.n || 0;
                 // Count MT dispatched (market_tips_shadow) — reverse lookup MT keys
@@ -29971,7 +29974,7 @@ load();
                   WHERE sport = ?
                     AND sent_at >= datetime(datetime('now', ?), 'start of day', ?)
                     AND (archived IS NULL OR archived = 0)
-                    AND COALESCE(is_shadow, 0) = 0
+                    AND ${REAL_OR_DRY_RUN_SQL}
                 `).get(sport, offsetMod, negOffset);
                 count = _row?.n || 0;
               }
@@ -30127,9 +30130,10 @@ load();
         }
         // Stake final (pós redutores do bot + portfolio discount) abaixo do mínimo apostável:
         // a tip REAL vira shadow (research) em vez de subir pro piso. Regra única ML/MT.
-        if (!_isShadowTip && isBelowMinStake(_stakeUnitsCurrent)) {
-          if (!_autoRouteToShadow('stake_below_min', { stake_u: _stakeUnitsCurrent })) {
-            _emitSkip('stake_below_min', { stake_u: _stakeUnitsCurrent });
+        const _minStakeCheckU = Math.min(_botStakeUnits, _stakeUnitsCurrent);
+        if (!_isShadowTip && isBelowMinStake(_minStakeCheckU)) {
+          if (!_autoRouteToShadow('stake_below_min', { stake_u: _minStakeCheckU })) {
+            _emitSkip('stake_below_min', { stake_u: _minStakeCheckU });
             return;
           }
         }
@@ -30197,7 +30201,7 @@ load();
         const existingCross = !_bypassFiltersForShadow ? db.prepare(
           `SELECT id, sport FROM tips WHERE match_id = ? AND sport IN (${dupePlaceholders})
            AND (archived IS NULL OR archived = 0)
-           AND COALESCE(is_shadow, 0) = 0 LIMIT 1`
+           AND ${OFFERED_AS_REAL_SQL} LIMIT 1`
         ).get(String(matchId), ...dupeSportSet) : null;
         if (existingCross) {
           _emitSkip('duplicate', { existing_sport: existingCross.sport });
@@ -30247,7 +30251,7 @@ load();
           const recentDupe = db.prepare(
             `SELECT id, tip_participant, result, is_live FROM tips WHERE sport IN (${pairDupePh}) ${resultFilter}
              AND (archived IS NULL OR archived = 0)
-             AND COALESCE(is_shadow, 0) = 0
+             AND ${OFFERED_AS_REAL_SQL}
              AND sent_at > datetime('now', '-24 hours')
              AND upper(COALESCE(market_type, 'ML')) = ?
              ${liveOverrideClause}
@@ -30312,7 +30316,7 @@ load();
               const _matchDupe = db.prepare(
                 `SELECT id, tip_participant, result, sent_at, archived FROM tips
                   WHERE sport = ?
-                    AND COALESCE(is_shadow, 0) = 0
+                    AND ${OFFERED_AS_REAL_SQL}
                     AND match_id LIKE ?
                     AND upper(COALESCE(market_type, 'ML')) = ?
                     AND (result IS NULL OR result NOT IN ('void','push'))
@@ -30541,7 +30545,7 @@ load();
             WHERE sport = ? AND event_name = ? AND result IS NULL
               AND sent_at > datetime('now', '-48 hours')
               AND (archived IS NULL OR archived = 0)
-              AND COALESCE(is_shadow, 0) = 0
+              AND ${REAL_OR_DRY_RUN_SQL}
           `).all(sport, eventName);
           // 2026-05-03 FIX: parseStakeUnits robusto contra "1,5u" (vírgula PT) +
           // " 1.5 u" (whitespace). Antes simple replace(/u/i,'') deixava vírgula
@@ -30849,7 +30853,7 @@ load();
                 WHERE sport = ? AND match_id = ?
                   AND upper(COALESCE(market_type, 'ML')) = ?
                   AND tip_participant = ?
-                  AND COALESCE(is_shadow, 0) = 0
+                  AND ${OFFERED_AS_REAL_SQL}
                   AND (result IS NULL OR result NOT IN ('void','push'))
                 LIMIT 1`
             ).get(sport, String(matchId), marketN_, tipParticipant);

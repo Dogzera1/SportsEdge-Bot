@@ -511,8 +511,9 @@ module.exports = async function runTests(t) {
     const r = await withEnvServer({ AUGE_PRICED_TIPS: 'true', TIP_FLAT_STAKE_UNITS: '1' }, async (p, dbPath) => {
       const Database = require('better-sqlite3');
       const db = new Database(dbPath);
-      db.prepare(`INSERT INTO betby_events (brand, event_id, sport, type, scheduled_at, home, away)
-        VALUES ('auge', 'ev1', 'Counter-Strike', 'match', ?, 'AugeA', 'AugeB')`).run(kick);
+      const seen = new Date().toISOString();
+      db.prepare(`INSERT INTO betby_events (brand, event_id, sport, type, scheduled_at, home, away, first_seen_at,
+        last_seen_at) VALUES ('auge', 'ev1', 'Counter-Strike', 'match', ?, 'AugeA', 'AugeB', ?, ?)`).run(kick, seen, seen);
       db.prepare(`INSERT INTO betby_odds (brand, event_id, market_id, specifier, outcome_id, odd, captured_at)
         VALUES ('auge', 'ev1', '186', '', '4', 1.90, ?)`).run(new Date(Date.now() - 60e3).toISOString());
       db.close();
@@ -524,6 +525,34 @@ module.exports = async function runTests(t) {
     // p = 1.10 / 2.00 = 0.55 → EV at 1.90 = +4.5%.
     t.assert(r.body.isShadow === 0 && r.body.odds === 1.9 && Math.abs(r.body.ev - 4.5) < 1e-6
       && r.body.augeFromOdd === 2 && r.body.stake === '1u', JSON.stringify(r.body));
+  });
+
+  await t.test('flat stake: a tip the bot sized below the minimum goes to shadow, not up to the flat unit', async () => {
+    const r = await withEnvServer({ AUGE_PRICED_TIPS: 'false', TIP_FLAT_STAKE_UNITS: '1' }, (p) =>
+      httpJson(p, 'POST', '/record-tip?sport=cs', {
+        matchId: 'test_flat_min_' + Date.now(), eventName: 'CCT', p1: 'FlatA', p2: 'FlatB', tipParticipant: 'FlatA',
+        odds: 2.0, ev: 5, stake: '0.3u', isShadow: 0, modelLabel: 'soft-vs-sharp',
+      }, { 'x-admin-key': ADMIN_KEY }));
+    t.assert(r.body.isShadow === 1 && r.body.autoShadowed === 1, JSON.stringify(r.body));
+  });
+
+  await t.test('dry run: a pick already offered as real is not emitted again after its flip to shadow', async () => {
+    const r = await withEnvServer({ AUGE_PRICED_TIPS: 'false' }, async (p, dbPath) => {
+      const send = () => httpJson(p, 'POST', '/record-tip?sport=cs', {
+        matchId: 'test_dry_dup', eventName: 'CCT', p1: 'DryA', p2: 'DryB', tipParticipant: 'DryA',
+        odds: 2.0, ev: 5, stake: '1u', isShadow: 0, modelLabel: 'soft-vs-sharp',
+      }, { 'x-admin-key': ADMIN_KEY });
+      const first = await send();
+      const db = new (require('better-sqlite3'))(dbPath);
+      db.prepare('UPDATE tips SET is_shadow = 1 WHERE id = ?').run(first.body.tipId);
+      db.prepare(`INSERT INTO auto_bets (tip_id, book, match_key, sport, source, status, reason, requested_odd, min_odd,
+        stake_units, stake_brl, request_json, created_at, updated_at) VALUES (?, 'auge', 'test_dry_dup', 'cs', 'svs',
+        'rejected', 'dry_run', 2, 1.9, 1, 5, '{}', '2026-12-21', '2026-12-21')`).run(first.body.tipId);
+      db.close();
+      return { first: first.body, second: (await send()).body };
+    });
+    t.assert(r.first.tipId && r.first.isShadow === 0, JSON.stringify(r.first));
+    t.assert(r.second.skipped === true && r.second.reason === 'duplicate', JSON.stringify(r.second));
   });
 
   await t.test('signal tip is not caught by <SPORT>_ML_DISABLED (model-only gate)', async () => {

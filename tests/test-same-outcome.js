@@ -7,6 +7,7 @@ function dbWith(rows) {
   const db = new Database(':memory:');
   db.exec(`CREATE TABLE tips (id INTEGER PRIMARY KEY, sport TEXT, match_id TEXT, market_type TEXT,
     tip_participant TEXT, is_shadow INTEGER, archived INTEGER, result TEXT)`);
+  db.exec('CREATE TABLE auto_bets (tip_id INTEGER, reason TEXT)');
   const ins = db.prepare(`INSERT INTO tips (sport, match_id, market_type, tip_participant, is_shadow, archived, result)
     VALUES (@sport, @match_id, @market_type, @tip_participant, @is_shadow, 0, @result)`);
   for (const r of rows) ins.run({ sport: 'football', is_shadow: 0, result: null, ...r });
@@ -48,5 +49,14 @@ module.exports = function (t) {
       sport: 'football', matchId: 'pin_fb_1::mt::handicap::home::lnN0.5', marketType: 'HANDICAP', ...teams,
     });
     assert.strictEqual(hit, null);
+  });
+
+  t.test('a pick already offered as real and flipped to shadow by the auto-bet still blocks its twin', () => {
+    const db = dbWith([{ match_id: 'pin_fb_1', market_type: 'ML', tip_participant: 'Torino', is_shadow: 1 }]);
+    const find = () => findSameOutcomePending(db, { sport: 'football',
+      matchId: 'pin_fb_1::mt::handicap::home::lnN0.5', marketType: 'HANDICAP', ...teams });
+    assert.strictEqual(find(), null);
+    db.prepare("INSERT INTO auto_bets VALUES (1, 'dry_run')").run();
+    assert.ok(find());
   });
 };

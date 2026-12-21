@@ -14,7 +14,8 @@ function fixture() {
     CREATE TABLE betby_odds (brand TEXT, event_id TEXT, market_id TEXT, specifier TEXT, outcome_id TEXT, odd REAL,
       captured_at TEXT);`);
   const ev = (id, sport, home, away, at = KICK) => db.prepare(`INSERT INTO betby_events (brand, event_id, sport, type,
-    scheduled_at, home, away) VALUES ('auge', ?, ?, 'match', ?, ?, ?)`).run(id, sport, at, home, away);
+    scheduled_at, home, away, last_seen_at) VALUES ('auge', ?, ?, 'match', ?, ?, ?, ?)`)
+    .run(id, sport, at, home, away, new Date(KICK_MS - HOUR - 5 * 60e3).toISOString());
   const odd = (id, market, spec, outcome, price, atMs) => db.prepare(`INSERT INTO betby_odds VALUES ('auge', ?, ?, ?, ?,
     ?, ?)`).run(id, market, spec, outcome, price, new Date(atMs).toISOString());
   return { db, ev, odd };
@@ -121,5 +122,17 @@ module.exports = function (t) {
     const q = augeQuote(fx.db, { sport: 'cs', team1: 'GenOne', team2: 'Nice Try', startAt: KICK, marketId: 'ML',
       side: 't1' }, KICK_MS - HOUR);
     t.assert(q.reason === 'auge_line_withdrawn', JSON.stringify(q));
+  });
+
+  t.test('priceTipAtAuge: an event the feed stopped listing has no price, however long its last odd stood', () => {
+    const fx = fixture();
+    fx.ev('s1', 'Counter-Strike', 'GenOne', 'Nice Try');
+    fx.odd('s1', '186', '', '4', 1.90, KICK_MS - 3 * HOUR);
+    const at = (nowMs) => priceTipAtAuge(fx.db, { sport: 'cs', p1: 'GenOne', p2: 'Nice Try', tipParticipant: 'GenOne',
+      odds: 2.00, ev: 10, marketType: 'ML', matchStartAt: KICK }, { nowMs });
+    t.assert(at(KICK_MS - HOUR + 10 * 60e3).odd === 1.90, 'seen 15 min ago is still a price');
+    t.assert(at(KICK_MS - HOUR + 11 * 60e3).reason === 'auge_price_stale', 'older is not');
+    fx.db.prepare('UPDATE betby_events SET last_seen_at = NULL').run();
+    t.assert(at(KICK_MS - HOUR).reason === 'auge_price_stale', 'unknown sighting fails closed');
   });
 };

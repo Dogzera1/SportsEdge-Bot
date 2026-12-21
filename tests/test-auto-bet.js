@@ -667,4 +667,24 @@ module.exports = function (t) {
     t.assert(seg && seg.n === 3 && seg.passed === 2, JSON.stringify(g));
     t.assert(Math.abs(seg.meanGapPct - 5 / 3) < 1e-9, JSON.stringify(g));
   });
+
+  t.test('dry run: the pick may already have a shadow copy, the flip archives the pending one', () => {
+    const fx = freshDb();
+    try {
+      const flip = (twinResult) => {
+        const mid = `cs_ps_twin_${twinResult}`;
+        const old = insertTip(fx.db, { match_id: mid, is_shadow: 1 });
+        fx.db.prepare('UPDATE tips SET result = ? WHERE id = ?').run(twinResult, old.id);
+        const tip = insertTip(fx.db, { match_id: mid });
+        const q = enqueueAutoBet(fx.db, tip, OPTS, { ...ON, AUTO_BET_MATCH_CAP_BRL: '1000' }, NOW);
+        t.assert(q.queued, JSON.stringify(q));
+        claimNextAutoBet(fx.db, NOW);
+        resolveAutoBet(fx.db, q.id, { status: 'rejected', reason: 'dry_run' }, NOW);
+        const st = (id) => fx.db.prepare('SELECT is_shadow || archived AS s FROM tips WHERE id = ?').get(id).s;
+        return `${st(old.id)} ${st(tip.id)}`;
+      };
+      t.assert(flip(null) === '11 10', 'pending copy archived, attempted tip kept');
+      t.assert(flip('win') === '10 11', 'settled copy kept');
+    } finally { fx.cleanup(); }
+  });
 };
