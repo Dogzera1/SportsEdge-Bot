@@ -23474,7 +23474,7 @@ async function pollCs(runOnce = false) {
                         stake = mtp.snapStakeUnits(stake * (1 - t.correlationDiscount));
                       }
                       if (!(stake > 0)) continue;
-                      const tokenForMT = resolveTipsToken('esports') || resolveAlertsToken();
+                      const tokenForMT = resolveTipsToken('cs') || resolveAlertsToken();
                       if (!tokenForMT) continue;
                       // 'cs2' = game id; recordMarketTipAsRegular grava com bucket 'cs' (mig 074).
                       // 2026-05-06: gate ANTES de buildDM pra usar stake final ajustado.
@@ -23618,7 +23618,7 @@ async function pollCs(runOnce = false) {
                       marketTipSent.set(dedupKey, Date.now());
                       const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getMtKellyFraction('cs', 'BAIXA', null, match.league), { sport: 'cs' });
                       if (!(stake > 0)) continue;
-                      const tokenForMT = resolveTipsToken('esports') || resolveAlertsToken();
+                      const tokenForMT = resolveTipsToken('cs') || resolveAlertsToken();
                       if (!tokenForMT) continue;
                       const tipWithPeriod = { ...t, market: marketPeriod };
                       const _gateRd = await _mtTryRecordAndShouldDm({ sport: 'cs2', recordSport: 'cs', match, tip: tipWithPeriod, stake, isLive: _isLiveThisMap });
@@ -24522,7 +24522,7 @@ async function pollValorant(runOnce = false) {
                         stake = mtp.snapStakeUnits(stake * (1 - t.correlationDiscount));
                       }
                       if (!(stake > 0)) continue;
-                      const tokenForMT = resolveTipsToken('esports') || resolveAlertsToken();
+                      const tokenForMT = resolveTipsToken('valorant') || resolveAlertsToken();
                       if (!tokenForMT) continue;
                       // 2026-05-06: gate ANTES de buildDM pra usar stake final ajustado.
                       const _gate_val = await _mtTryRecordAndShouldDm({ sport: 'valorant', match, tip: t, stake, isLive: isLiveVal });
@@ -24641,7 +24641,7 @@ async function pollValorant(runOnce = false) {
                       marketTipSent.set(dedupKey, Date.now());
                       const stake = mtp.kellyStakeForMarket(t.pModel, t.odd, 100, getMtKellyFraction('valorant', 'BAIXA'), { sport: 'valorant' });
                       if (!(stake > 0)) continue;
-                      const tokenForMT = resolveTipsToken('esports') || resolveAlertsToken();
+                      const tokenForMT = resolveTipsToken('valorant') || resolveAlertsToken();
                       if (!tokenForMT) continue;
                       const tipWithPeriod = { ...t, market: marketPeriod };
                       const _gateVrd = await _mtTryRecordAndShouldDm({ sport: 'valorant', match, tip: tipWithPeriod, stake, isLive: _isLiveThisMap });
