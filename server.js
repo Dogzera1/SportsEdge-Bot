@@ -6507,10 +6507,12 @@ const server = http.createServer(async (req, res) => {
         const has = (x, y) => x && y && (x.includes(y) || y.includes(x));
         return (has(na, nqa) && has(nb, nqb)) || (has(na, nqb) && has(nb, nqa));
       };
+      // Riot reads go through riotGet's short cache: the dashboard, the bot and the LoL snapshot collector ask for
+      // the same match within seconds, and the en-US schedule is shared with /lol-matches.
       // Path 1: matchId direto (Riot format) — busca getEventDetails
       let addedFromMatchId = false;
       if (matchId && /^\d+$/.test(matchId)) {
-        const dr = await httpGet(`${LOL_BASE}/getEventDetails?hl=en-US&id=${matchId}`, LOL_HEADERS);
+        const dr = await riotGet(`/getEventDetails?hl=en-US&id=${matchId}`, RIOT_LIVE_TTL_MS);
         const dd = safeParse(dr.body, {});
         const match = dd?.data?.event?.match;
         if (match?.games) {
@@ -6530,8 +6532,8 @@ const server = http.createServer(async (req, res) => {
           try { logSourceSilent('lol', 'riot-livestats', `Path 1 (matchId=${matchId}) retornou 0 games — caindo pra Path 2 team-name fallback (${qt1} vs ${qt2})`); } catch (_) {}
         }
         const schedules = await Promise.all([
-          httpGet(`${LOL_BASE}/getSchedule?hl=zh-CN`, LOL_HEADERS).catch(() => ({ body: '{}' })),
-          httpGet(`${LOL_BASE}/getSchedule?hl=en-US`, LOL_HEADERS).catch(() => ({ body: '{}' })),
+          riotGet('/getSchedule?hl=zh-CN', RIOT_SCHEDULE_TTL_MS).catch(() => ({ body: '{}' })),
+          riotGet('/getSchedule?hl=en-US', RIOT_SCHEDULE_TTL_MS).catch(() => ({ body: '{}' })),
         ]);
         const events = [];
         for (const s of schedules) {
@@ -6548,7 +6550,7 @@ const server = http.createServer(async (req, res) => {
           return teamsMatch(teams[0]?.name, teams[1]?.name, qt1, qt2);
         });
         if (hit?.match?.id) {
-          const dr = await httpGet(`${LOL_BASE}/getEventDetails?hl=en-US&id=${hit.match.id}`, LOL_HEADERS);
+          const dr = await riotGet(`/getEventDetails?hl=en-US&id=${hit.match.id}`, RIOT_LIVE_TTL_MS);
           const dd = safeParse(dr.body, {});
           const m = dd?.data?.event?.match;
           if (m?.games) {
