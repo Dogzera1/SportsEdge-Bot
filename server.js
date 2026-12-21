@@ -6313,16 +6313,12 @@ const server = http.createServer(async (req, res) => {
             const lg = await httpGet(`${baseUrl}/live-game?gameId=${encodeURIComponent(gameId)}`).catch(() => null);
             if (lg && lg.status === 200) {
               const ld = safeParse(lg.body, {});
-              const frames = Array.isArray(ld.frames) ? ld.frames : [];
-              const last = frames[frames.length - 1];
-              if (last && (last.blueTeam || last.redTeam)) {
-                let gameTimeSec = 0;
-                if (last.rfc460Timestamp && m.time) {
-                  gameTimeSec = Math.max(0, (new Date(last.rfc460Timestamp).getTime() - new Date(m.time).getTime()) / 1000);
-                  if (!isFinite(gameTimeSec) || gameTimeSec > 7200) gameTimeSec = 0;
-                }
-                const blue = last.blueTeam || {};
-                const red  = last.redTeam  || {};
+              if (ld.hasLiveStats) {
+                // Game clock = latest frame − the game's first frame (/live-game frameAt, firstFrameAt).
+                let gameTimeSec = (Date.parse(ld.frameAt) - Date.parse(ld.firstFrameAt)) / 1000;
+                if (!(gameTimeSec >= 0 && gameTimeSec <= 7200)) gameTimeSec = 0;
+                const blue = ld.blueTeam || {};
+                const red  = ld.redTeam  || {};
                 liveStats = {
                   hasLiveStats: true,
                   gameTime: gameTimeSec,
