@@ -112,4 +112,14 @@ module.exports = function (t) {
       marketType: 'ML', matchStartAt: KICK }, { nowMs: KICK_MS - HOUR });
     t.assert(r.reason === 'no_auge_event', JSON.stringify(r));
   });
+  t.test('auge-quote: a line auge took down has no price, not its last odd', () => {
+    const fx = fixture();
+    fx.ev('w1', 'Counter-Strike', 'GenOne', 'Nice Try');
+    fx.odd('w1', '186', '', '4', 1.80, KICK_MS - 3 * HOUR);
+    fx.db.prepare(`INSERT INTO betby_odds VALUES ('auge', 'w1', '186', '', '4', NULL, ?)`)
+      .run(new Date(KICK_MS - 2 * HOUR).toISOString());
+    const q = augeQuote(fx.db, { sport: 'cs', team1: 'GenOne', team2: 'Nice Try', startAt: KICK, marketId: 'ML',
+      side: 't1' }, KICK_MS - HOUR);
+    t.assert(q.reason === 'auge_line_withdrawn', JSON.stringify(q));
+  });
 };

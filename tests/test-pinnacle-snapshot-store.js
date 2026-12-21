@@ -118,4 +118,23 @@ module.exports = async function (t) {
       `${r1.inserted} ${c1.join(',')} | ${c2.join(',')}`);
     t.assert(db.prepare('SELECT sport FROM pinnacle_events WHERE matchup_id = 7').get().sport === 'football', 'sport');
   });
+  await t.test('pinnacle-store: a line taken down gets a NULL odd while the matchup is still listed', async () => {
+    const db = freshDb();
+    const s = freshStore();
+    await s.collectPinnacleSnapshot(db, { fetchJson: fakeFetch(), nowMs: NOW });
+    const ml = market({ type: 'moneyline', prices: [{ designation: 'home', price: -150 }, { designation: 'away', price: 130 }] });
+    const r = await s.collectPinnacleSnapshot(db, { fetchJson: fakeFetch({ markets: [ml] }), nowMs: NOW + 900e3 });
+    const nulls = db.prepare(`SELECT COUNT(*) n FROM pinnacle_odds WHERE type = 'spread' AND odd IS NULL`).get().n;
+    t.assert(r.inserted === 4 && nulls === 2, `${r.inserted} ${nulls}`);
+    const again = await freshStore().collectPinnacleSnapshot(db, { fetchJson: fakeFetch({ markets: [ml] }), nowMs: NOW + 1800e3 });
+    t.assert(again.inserted === 0, JSON.stringify(again));
+  });
+
+  await t.test('pinnacle-store: a matchup absent from the run keeps its lines (no evidence they left)', async () => {
+    const db = freshDb();
+    const s = freshStore();
+    await s.collectPinnacleSnapshot(db, { fetchJson: fakeFetch(), nowMs: NOW });
+    const r = await s.collectPinnacleSnapshot(db, { fetchJson: fakeFetch({ markets: [] }), nowMs: NOW + 900e3 });
+    t.assert(r.inserted === 0, JSON.stringify(r));
+  });
 };

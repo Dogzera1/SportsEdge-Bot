@@ -79,4 +79,38 @@ module.exports = function (t) {
     const r = freshStore().recordSnapshot(db, 'auge', [chunk()], NOW + 300000);
     t.assert(r.inserted === 0, `inserted ${r.inserted}`);
   });
+  t.test('betby-store: a line auge takes down gets a NULL odd, once; it can come back', () => {
+    const db = freshDb();
+    const s = freshStore();
+    s.recordSnapshot(db, 'auge', [chunk()], NOW);
+    const noTotal = chunk();
+    delete noTotal.events.e1.markets[18];
+    const gone = s.recordSnapshot(db, 'auge', [noTotal], NOW + 300e3);
+    const again = s.recordSnapshot(db, 'auge', [noTotal], NOW + 600e3);
+    const nulls = db.prepare(`SELECT COUNT(*) n FROM betby_odds WHERE odd IS NULL AND market_id = '18'`).get().n;
+    t.assert(gone.inserted === 2 && again.inserted === 0 && nulls === 2, `${gone.inserted} ${again.inserted} ${nulls}`);
+    const back = s.recordSnapshot(db, 'auge', [chunk()], NOW + 900e3);
+    t.assert(back.inserted === 2, JSON.stringify(back));
+  });
+
+  t.test('betby-store: an event split across chunks is judged on its whole market set', () => {
+    const db = freshDb();
+    const s = freshStore();
+    const full = chunk();
+    s.recordSnapshot(db, 'auge', [full], NOW);
+    const a = chunk(); delete a.events.e1.markets[18];
+    const b = chunk(); delete b.events.e1.markets[1];
+    const r = s.recordSnapshot(db, 'auge', [a, b], NOW + 300e3);
+    t.assert(r.inserted === 0, JSON.stringify(r));
+  });
+
+  t.test('betby-store: after a restart a withdrawn line is not marked again', () => {
+    const db = freshDb();
+    freshStore().recordSnapshot(db, 'auge', [chunk()], NOW);
+    const noTotal = chunk();
+    delete noTotal.events.e1.markets[18];
+    freshStore().recordSnapshot(db, 'auge', [noTotal], NOW + 300e3);
+    const r = freshStore().recordSnapshot(db, 'auge', [noTotal], NOW + 600e3);
+    t.assert(r.inserted === 0, JSON.stringify(r));
+  });
 };

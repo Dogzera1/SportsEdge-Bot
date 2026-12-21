@@ -93,4 +93,36 @@ module.exports = function (t) {
     t.assert(pairEvent(b, { home: 'Boston Celtics', away: 'Lakers', start_at: '2026-12-13T18:05:00Z' }) === 'reversed', 'rev');
     t.assert(pairEvent(b, { home: 'Lakers', away: 'Boston Celtics', start_at: '2026-12-13T20:00:00Z' }) === null, 'kickoff');
   });
+  const crossDb = () => {
+    const Database = require('better-sqlite3');
+    const { migrations } = require('../migrations');
+    const db = new Database(':memory:');
+    for (const id of ['140_betby_snapshot', '141_pinnacle_snapshot']) migrations.find((m) => m.id === id).up(db);
+    return db;
+  };
+  t.test('cross: a Pinnacle line taken down (NULL odd) is not a fair price', () => {
+    const db = crossDb();
+    const ko = '2026-12-13T18:00:00.000Z', at = '2026-12-13T12:00:00.000Z', later = '2026-12-13T12:30:00.000Z';
+    db.prepare(`INSERT INTO betby_events (brand, event_id, sport, tournament, type, scheduled_at, home, away)
+      VALUES ('auge','e1','Futebol','Liga','match',?,'Alfa','Beta')`).run(ko);
+    db.prepare(`INSERT INTO betby_odds VALUES ('auge','e1','16','hcp=-1','1714',2.30,?)`).run(at);
+    db.prepare(`INSERT INTO pinnacle_events (matchup_id, sport, league, home, away, start_at)
+      VALUES (9,'football','Liga','Alfa','Beta',?)`).run(ko);
+    const po = db.prepare(`INSERT INTO pinnacle_odds VALUES (9,0,'spread',?,?,?,?)`);
+    po.run(-1, 'home', 1.83, at); po.run(1, 'away', 1.91, at);
+    po.run(-1, 'home', null, later); po.run(1, 'away', null, later);
+    t.assert(crossNow(db, Date.parse('2026-12-13T13:00:00Z')).length === 0, 'withdrawn line priced');
+  });
+  t.test('cross: tennis games handicap is not compared with Pinnacle\'s sets spread', () => {
+    const db = crossDb();
+    const ko = '2026-12-13T18:00:00.000Z', at = '2026-12-13T12:00:00.000Z';
+    db.prepare(`INSERT INTO betby_events (brand, event_id, sport, tournament, type, scheduled_at, home, away)
+      VALUES ('auge','e1','Ténis','ATP','match',?,'Loof, Thijmen','Jesse Delaney')`).run(ko);
+    db.prepare(`INSERT INTO betby_odds VALUES ('auge','e1','187','hcp=1.5','1714',1.78,?)`).run(at);
+    db.prepare(`INSERT INTO pinnacle_events (matchup_id, sport, league, home, away, start_at)
+      VALUES (9,'tennis','ATP','Thijmen Loof','Jesse Delaney',?)`).run(ko);
+    const po = db.prepare(`INSERT INTO pinnacle_odds VALUES (9,0,'spread',?,?,?,?)`);
+    po.run(1.5, 'home', 1.469, at); po.run(-1.5, 'away', 2.66, at);
+    t.assert(crossNow(db, Date.parse('2026-12-13T13:00:00Z')).length === 0, 'games vs sets compared');
+  });
 };
