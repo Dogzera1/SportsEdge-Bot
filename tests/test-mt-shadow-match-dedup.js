@@ -29,6 +29,15 @@ module.exports = function (t) {
     t.assert(count(db) === 2, `expected a new row, got ${count(db)}`);
   });
 
+  t.test('skips a rescheduled match (old kickoff passed) with the same source match id', () => {
+    const db = seedDb();
+    addTip(db, { sport: 'cs', team1: 'Prestige', team2: 'NAVI Junior', market: 'total', line: 2.5, side: 'under',
+      created_at: ts(-25), match_start_at: iso(-18), match_id_ref: 'pin_cs_1642122803' });
+    const r = logShadowTip(db, { sport: 'cs', match: { id: 'pin_cs_1642122803', team1: 'Prestige',
+      team2: 'NAVI Junior' }, tip: { market: 'total', line: 2.5, side: 'under', odd: 1.81, pModel: 0.6, ev: 8 } });
+    t.assert(r === false && count(db) === 1, `expected skip, got r=${r} rows=${count(db)}`);
+  });
+
   t.test('a zoneless ESPN kickoff (basket/soccer startIso) is stored as UTC', () => {
     const db = seedDb();
     logShadowTip(db, { sport: 'football', match: { ...match, time: '2026-12-16 01:00' }, tip });
