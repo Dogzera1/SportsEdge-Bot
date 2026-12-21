@@ -15,7 +15,8 @@
     "test": "node tests/run.js",
     "eval": "node scripts/eval.js",
     "replay": "node scripts/replay.js",
-    "auge-login": "node scripts/auge-bettor.js --login"
+    "auge-login": "node scripts/auge-bettor.js --login",
+    "tipster-sim": "node scripts/tipster-sim.js"
   },
   "dependencies": {
     "@duckdb/node-api": "^1.5.2-r.1",
