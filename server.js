@@ -2301,6 +2301,10 @@ async function _recordLiveFairTip(sport, q, move) {
     ` (+${move.deltaPp.toFixed(1)}pp) tip=${tipId || '-'}`);
 }
 
+// /live-game answers per gameId (see the route).
+const LIVE_GAME_CACHE_MS = 10 * 1000;
+const _liveGameCache = new Map();
+
 // Riot series state from the cached schedule (30s TTL): score and status for lib/lol-snapshot-collector.
 async function riotSeriesById(riotMatchId) {
   const r = await riotGet('/getSchedule?hl=en-US', RIOT_SCHEDULE_TTL_MS).catch(() => null);
@@ -7151,6 +7155,10 @@ const server = http.createServer(async (req, res) => {
     global._liveGameBreaker = global._liveGameBreaker || new Map();
     const _brk = global._liveGameBreaker.get(gameId);
     const _now = Date.now();
+    // Each call scans 16 Riot windows; the dashboard, the bot and the LoL snapshot collector poll the same game
+    // within seconds, and Riot's feed itself runs minutes behind, so a 10s answer cache costs no freshness.
+    const _cached = _liveGameCache.get(gameId);
+    if (_cached && _now - _cached.at < LIVE_GAME_CACHE_MS) { sendJson(res, _cached.body); return; }
     if (_brk && _brk.blacklistUntil > _now) {
       sendJson(res, { hasLiveStats: false, gameId, _circuit: 'open', _retryIn: Math.round((_brk.blacklistUntil - _now) / 1000) });
       return;
@@ -7304,7 +7312,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      sendJson(res, {
+      const _body = {
         gameId,
         gameState,
         hasLiveStats,
@@ -7338,7 +7346,10 @@ const server = http.createServer(async (req, res) => {
           inhibitors: best?.redTeam?.inhibitors || 0,
           players: (red?.participantMetadata || []).map(m => mp(m, rlk))
         }
-      });
+      };
+      for (const [id, c] of _liveGameCache) if (_now - c.at >= LIVE_GAME_CACHE_MS) _liveGameCache.delete(id);
+      _liveGameCache.set(gameId, { at: _now, body: _body });
+      sendJson(res, _body);
     } catch(e) {
       log('ERROR', 'LIVE-GAME', e.message);
       sendJson(res, { error: e.message, hasLiveStats: false }, 500);
