@@ -3201,7 +3201,7 @@ async function getLoLMatches() {
 
     if (!upcoming.length && newerToken) {
       try {
-        const nr = await httpGet(LOL_BASE + '/getSchedule?hl=en-US&pageToken=' + encodeURIComponent(newerToken), LOL_HEADERS);
+        const nr = await riotGet('/getSchedule?hl=en-US&pageToken=' + encodeURIComponent(newerToken), RIOT_SCHEDULE_TTL_MS);
         const nd = safeParse(nr.body, {});
         upcoming = (nd?.data?.schedule?.events || [])
           .filter(e => e.type === 'match' && e.match && e.state !== 'completed')
@@ -5537,7 +5537,7 @@ const server = http.createServer(async (req, res) => {
   if (p === '/lol-raw') {
     // Debug: retorna todos os eventos brutos do schedule (sem filtro de liga)
     try {
-      const sr = await httpGet(LOL_BASE + '/getSchedule?hl=en-US', LOL_HEADERS);
+      const sr = await riotGet('/getSchedule?hl=en-US', RIOT_SCHEDULE_TTL_MS);
       const sd = safeParse(sr.body, {});
       const evs = sd?.data?.schedule?.events || [];
 
@@ -9620,7 +9620,7 @@ setInterval(load, 10000);
       : '';
     const matchId = String(rawCanonical || raw).replace(/^lol_/, '');
     try {
-      const sr = await httpGet(LOL_BASE + '/getSchedule?hl=en-US', LOL_HEADERS);
+      const sr = await riotGet('/getSchedule?hl=en-US', RIOT_SCHEDULE_TTL_MS);
       const sd = safeParse(sr.body, {});
       const events = sd?.data?.schedule?.events || [];
       const ev = events.find(e => e.match?.id === matchId && e.state === 'completed');
@@ -13518,8 +13518,8 @@ setInterval(load, 10000);
             return (has(na, t1n) && has(nb, t2n)) || (has(na, t2n) && has(nb, t1n));
           };
           const schedules = await Promise.all([
-            httpGet(`${LOL_BASE}/getSchedule?hl=en-US`, LOL_HEADERS).catch(() => ({ body: '{}' })),
-            httpGet(`${LOL_BASE}/getSchedule?hl=zh-CN`, LOL_HEADERS).catch(() => ({ body: '{}' })),
+            riotGet('/getSchedule?hl=en-US', RIOT_SCHEDULE_TTL_MS).catch(() => ({ body: '{}' })),
+            riotGet('/getSchedule?hl=zh-CN', RIOT_SCHEDULE_TTL_MS).catch(() => ({ body: '{}' })),
           ]);
           const events = [];
           for (const s of schedules) {
@@ -19250,8 +19250,8 @@ load();
               return (has(na, nqa) && has(nb, nqb)) || (has(na, nqb) && has(nb, nqa));
             };
             const schedules = await Promise.all([
-              httpGet(`${LOL_BASE}/getSchedule?hl=en-US`, LOL_HEADERS).catch(() => ({ body: '{}' })),
-              httpGet(`${LOL_BASE}/getSchedule?hl=zh-CN`, LOL_HEADERS).catch(() => ({ body: '{}' })),
+              riotGet('/getSchedule?hl=en-US', RIOT_SCHEDULE_TTL_MS).catch(() => ({ body: '{}' })),
+              riotGet('/getSchedule?hl=zh-CN', RIOT_SCHEDULE_TTL_MS).catch(() => ({ body: '{}' })),
             ]);
             const events = [];
             for (const s of schedules) {
@@ -37502,7 +37502,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
 
           // Riot schedule bruto (pega times mesmo sem /lol-matches exibir)
           try {
-            const sr = await httpGet(LOL_BASE + '/getSchedule?hl=en-US', LOL_HEADERS);
+            const sr = await riotGet('/getSchedule?hl=en-US', RIOT_SCHEDULE_TTL_MS);
             const sd = safeParse(sr.body, {});
             const evs = sd?.data?.schedule?.events || [];
             for (const e of evs) {
