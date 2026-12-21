@@ -13533,7 +13533,7 @@ setInterval(load, 10000);
             return teamsMatch(teams[0]?.name, teams[1]?.name);
           });
           if (!hit?.match?.id) return { reason: 'riot_no_match_in_schedule' };
-          const dr = await httpGet(`${LOL_BASE}/getEventDetails?hl=en-US&id=${hit.match.id}`, LOL_HEADERS);
+          const dr = await riotGet(`/getEventDetails?hl=en-US&id=${hit.match.id}`, RIOT_LIVE_TTL_MS);
           const dd = safeParse(dr.body, {});
           const m = dd?.data?.event?.match;
           const games = (m?.games || []).map(g => ({ gameId: g.id, gameNumber: g.number, state: g.state }));
@@ -19232,7 +19232,7 @@ load();
           // Resolve gameIds via getEventDetails (preferido) ou schedule lookup por teams.
           let games = [];
           if (riotMatchId && /^\d+$/.test(String(riotMatchId))) {
-            const dr = await httpGet(`${LOL_BASE}/getEventDetails?hl=en-US&id=${riotMatchId}`, LOL_HEADERS);
+            const dr = await riotGet(`/getEventDetails?hl=en-US&id=${riotMatchId}`, RIOT_LIVE_TTL_MS);
             const dd = safeParse(dr.body, {});
             const match = dd?.data?.event?.match;
             if (match?.games) {
@@ -19265,7 +19265,7 @@ load();
               return teamsMatch(teams[0]?.name, teams[1]?.name, team1, team2);
             });
             if (hit?.match?.id) {
-              const dr = await httpGet(`${LOL_BASE}/getEventDetails?hl=en-US&id=${hit.match.id}`, LOL_HEADERS);
+              const dr = await riotGet(`/getEventDetails?hl=en-US&id=${hit.match.id}`, RIOT_LIVE_TTL_MS);
               const dd = safeParse(dr.body, {});
               const m = dd?.data?.event?.match;
               if (m?.games) {
