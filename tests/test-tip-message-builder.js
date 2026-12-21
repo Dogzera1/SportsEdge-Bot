@@ -221,4 +221,16 @@ module.exports = function runTests(t) {
     const msg = buildTipMessage(baseOpts);
     t.assert(/Aposta: \*Nadal\* @ \*1\.85\*/.test(msg), 'default ainda wrappa');
   });
+  t.test('replaceDmPrice: swaps the sent odd and first EV for the auge price and names the book', () => {
+    const { replaceDmPrice } = require('../lib/tip-message-builder');
+    const msg = 'Aposta: *Nadal* @ *1.85*\n📈 EV: *+7.2%*\nStake: *1u*';
+    const out = replaceDmPrice(msg, { odds: 1.78, ev: 3.14, augeFromOdd: 1.85, augePinnacleOdd: 1.85 });
+    t.assert(out.includes('@ *1.78*') && out.includes('EV: *+3.1%*') && out.includes('Pinnacle 1.85'), out);
+  });
+
+  t.test('replaceDmPrice: untouched when the tip was not re-priced', () => {
+    const { replaceDmPrice } = require('../lib/tip-message-builder');
+    const msg = 'Aposta: *Nadal* @ *1.85*';
+    t.assert(replaceDmPrice(msg, { tipId: 1, stake: '1u' }) === msg, 'changed');
+  });
 };

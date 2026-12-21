@@ -60,6 +60,11 @@ module.exports = function (t) {
     t.assert(Math.abs(v - 1.90) < 1e-9, `got ${v}`);
   });
 
+  t.test('minOddFor: an auge-priced tip never floors below its break-even odd (rounded up)', () => {
+    const v = minOddFor({ odds: 2.00, matchId: 'x', sport: 'cs', augeMinOdd: 1.9512 }, {});
+    t.assert(Math.abs(v - 1.96) < 1e-9, `got ${v}`);
+  });
+
   t.test('minOddFor: sport env overrides global', () => {
     const env = { CS_AUGE_AUTO_BET_MAX_SLIPPAGE_PCT: '2', AUGE_AUTO_BET_MAX_SLIPPAGE_PCT: '8' };
     const v = minOddFor({ odds: 2.00, matchId: 'x', sport: 'cs' }, env);

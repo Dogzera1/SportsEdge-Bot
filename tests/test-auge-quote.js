@@ -1,7 +1,7 @@
 'use strict';
 // lib/auge-quote: the auge price one of our picks had at a given moment.
 const Database = require('better-sqlite3');
-const { augeQuote } = require('../lib/auge-quote');
+const { augeQuote, priceTipAtAuge } = require('../lib/auge-quote');
 
 const KICK = '2026-12-20T17:30:00.000Z';
 const KICK_MS = Date.parse(KICK);
@@ -84,5 +84,32 @@ module.exports = function (t) {
     const q = augeQuote(fx.db, { sport: 'basket', team1: 'A', team2: 'B', startAt: KICK, marketId: 'total',
       side: 'over', line: 220.5 }, KICK_MS - HOUR);
     t.assert(q.reason === 'no_auge_market', JSON.stringify(q));
+  });
+  t.test('priceTipAtAuge: keeps the sender probability and re-prices EV at the auge odd', () => {
+    const fx = fixture();
+    fx.ev('p1', 'Counter-Strike', 'GenOne', 'Nice Try');
+    fx.odd('p1', '186', '', '4', 1.90, KICK_MS - 3 * HOUR);
+    // Sent at Pinnacle 2.00 with EV +10% -> p = 0.55; at auge 1.90: EV = 0.55*1.90 - 1 = +4.5%.
+    const r = priceTipAtAuge(fx.db, { sport: 'cs', p1: 'GenOne', p2: 'Nice Try', tipParticipant: 'GenOne',
+      odds: 2.00, ev: 10, marketType: 'ML', matchStartAt: KICK }, { minEvPct: 2, nowMs: KICK_MS - HOUR });
+    t.assert(r.odd === 1.90 && Math.abs(r.ev - 4.5) < 1e-9, JSON.stringify(r));
+    t.assert(Math.abs(r.minOdd - 1.02 / 0.55) < 1e-9, JSON.stringify(r));
+  });
+
+  t.test('priceTipAtAuge: MT payloads are quoted by their scanner market/side/line', () => {
+    const fx = fixture();
+    fx.ev('p2', 'Valorant', 'CGN Esports', 'Team Liquid');
+    fx.odd('p2', '331', 'hcp=-2.5|mapnr=1', '1715', 1.85, KICK_MS - 3 * HOUR);
+    const r = priceTipAtAuge(fx.db, { sport: 'valorant', p1: 'CGN Esports', p2: 'Team Liquid',
+      tipParticipant: 'Team Liquid +2.5', odds: 1.95, ev: 8, marketType: 'HANDICAP_ROUNDS_MAP1', matchStartAt: KICK,
+      mtSourceMarket: 'handicap_rounds_map1', mtSourceSide: 'team2', mtSourceLine: 2.5 }, { nowMs: KICK_MS - HOUR });
+    t.assert(r.odd === 1.85, JSON.stringify(r));
+  });
+
+  t.test('priceTipAtAuge: a match auge does not list has no price', () => {
+    const fx = fixture();
+    const r = priceTipAtAuge(fx.db, { sport: 'cs2', p1: 'A', p2: 'B', tipParticipant: 'A', odds: 2, ev: 5,
+      marketType: 'ML', matchStartAt: KICK }, { nowMs: KICK_MS - HOUR });
+    t.assert(r.reason === 'no_auge_event', JSON.stringify(r));
   });
 };

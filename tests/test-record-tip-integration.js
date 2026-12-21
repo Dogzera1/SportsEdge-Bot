@@ -73,6 +73,9 @@ module.exports = async function runTests(t) {
     CS_ML_PREMATCH_ENABLED: 'true',
     // ml_prematch_disabled uses valorant: keep it off whatever the local .env says.
     VALORANT_ML_PREMATCH_ENABLED: 'false',
+    // The temp DB has no auge odds: re-pricing would send every real tip to shadow before the gates under test.
+    AUGE_PRICED_TIPS: 'false',
+    TIP_FLAT_STAKE_UNITS: '',
   };
 
   let serverStdout = '', serverStderr = '';
@@ -485,7 +488,7 @@ module.exports = async function runTests(t) {
     procX.stderr.on('data', () => {});
     try {
       await waitHealth(portX, HEALTH_TIMEOUT_MS);
-      return await doRequest(portX);
+      return await doRequest(portX, tmpDbX);
     } finally {
       try { procX.kill(); } catch (_) {}
       try { fs.unlinkSync(tmpDbX); } catch (_) {}
@@ -493,6 +496,35 @@ module.exports = async function runTests(t) {
       try { fs.unlinkSync(tmpDbX + '-wal'); } catch (_) {}
     }
   }
+
+  await t.test('auge pricing: a real pre-match tip auge does not list goes to shadow', async () => {
+    const r = await withEnvServer({ AUGE_PRICED_TIPS: 'true' }, (p) =>
+      httpJson(p, 'POST', '/record-tip?sport=cs', {
+        matchId: 'test_auge_none_' + Date.now(), eventName: 'CCT', p1: 'NoAugeA', p2: 'NoAugeB',
+        tipParticipant: 'NoAugeA', odds: 2.0, ev: 8, stake: '1u', isShadow: 0, modelLabel: 'soft-vs-sharp',
+      }, { 'x-admin-key': ADMIN_KEY }));
+    t.assert(r.body.isShadow === 1 && r.body.autoShadowed === 1, JSON.stringify(r.body));
+  });
+
+  await t.test('auge pricing: recorded at the auge odd with the re-priced EV and the flat stake', async () => {
+    const kick = new Date(Date.now() + 3 * 3600e3).toISOString();
+    const r = await withEnvServer({ AUGE_PRICED_TIPS: 'true', TIP_FLAT_STAKE_UNITS: '1' }, async (p, dbPath) => {
+      const Database = require('better-sqlite3');
+      const db = new Database(dbPath);
+      db.prepare(`INSERT INTO betby_events (brand, event_id, sport, type, scheduled_at, home, away)
+        VALUES ('auge', 'ev1', 'Counter-Strike', 'match', ?, 'AugeA', 'AugeB')`).run(kick);
+      db.prepare(`INSERT INTO betby_odds (brand, event_id, market_id, specifier, outcome_id, odd, captured_at)
+        VALUES ('auge', 'ev1', '186', '', '4', 1.90, ?)`).run(new Date(Date.now() - 60e3).toISOString());
+      db.close();
+      return httpJson(p, 'POST', '/record-tip?sport=cs', {
+        matchId: 'test_auge_ok_' + Date.now(), eventName: 'CCT', p1: 'AugeA', p2: 'AugeB', matchStartAt: kick,
+        tipParticipant: 'AugeA', odds: 2.0, ev: 10, stake: '0.5u', isShadow: 0, modelLabel: 'soft-vs-sharp',
+      }, { 'x-admin-key': ADMIN_KEY });
+    });
+    // p = 1.10 / 2.00 = 0.55 → EV at 1.90 = +4.5%.
+    t.assert(r.body.isShadow === 0 && r.body.odds === 1.9 && Math.abs(r.body.ev - 4.5) < 1e-6
+      && r.body.augeFromOdd === 2 && r.body.stake === '1u', JSON.stringify(r.body));
+  });
 
   await t.test('signal tip is not caught by <SPORT>_ML_DISABLED (model-only gate)', async () => {
     const r = await withEnvServer({ LOL_ML_DISABLED: 'true', ML_DISABLED_HARD_REJECT: 'true' }, (p) =>

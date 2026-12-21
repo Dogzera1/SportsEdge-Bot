@@ -29615,8 +29615,8 @@ load();
         p1 = clampStr(t.p1 || t.team1 || t.fighter1, 120);
         p2 = clampStr(t.p2 || t.team2 || t.fighter2, 120);
         const tipParticipant = clampStr(t.tipParticipant || t.tipTeam, 120);
-        const oddsN = parseFiniteNumber(t.odds);
-        const evN = parseFiniteNumber(t.ev);
+        let oddsN = parseFiniteNumber(t.odds);
+        let evN = parseFiniteNumber(t.ev);
         if (!p1 || !p2) { badRequest(res, 'p1/p2 obrigatórios'); return; }
         if (!tipParticipant) { badRequest(res, 'tipParticipant obrigatório'); return; }
         if (oddsN == null || oddsN <= 1) { badRequest(res, 'odds inválidas'); return; }
@@ -29775,6 +29775,13 @@ load();
           try { require('./lib/metrics').incr('record_tip_stake_invalid', { sport: String(sport || 'unknown') }); } catch (_) {}
           sendJson(res, { error: 'invalid_stake', received: _stakeStrRaw.slice(0,32), parsed: _stakeUnitsCurrent }, 400);
           return;
+        }
+        // Flat staking (user decision 2026-12-21): every tip risks the same unit instead of the bot's Kelly size.
+        // The correlated-exposure discount below still applies.
+        const _flatStakeUnits = parseFiniteNumber(process.env.TIP_FLAT_STAKE_UNITS);
+        if (_flatStakeUnits > 0 && _stakeUnitsCurrent > 0) {
+          _stakeUnitsCurrent = _flatStakeUnits;
+          t.stake = `${_flatStakeUnits}u`;
         }
         // 2026-05-19 audit P0-3: clamp stake units hard cap ANTES de portfolio adjust.
         // /record-tip aceita t.stake string ("50u") direto do payload, baipassando
@@ -30012,7 +30019,7 @@ load();
           }
         }
         // Re-read evN após possível ajuste (caller pode ter mutado t.ev)
-        const evNFinal = parseFiniteNumber(t.ev) ?? evN;
+        let evNFinal = parseFiniteNumber(t.ev) ?? evN;
         // 2026-05-04: ML SHADOW PURE MODE — quando t.isShadow=1, bypass filters
         // (dedup, EV cap, ML gate, voided blacklist) pra que tabela `tips` com
         // is_shadow=1 sirva como base de dados PURA pra calibração/estudo.
@@ -30043,6 +30050,40 @@ load();
           _emitSkip(`${gate}_check_error`);
           return true;
         };
+        // auge is the user's book (2026-12-21): a real pre-match tip is recorded at the auge price, with the EV the
+        // sender's probability gives at that price. No auge price, or not enough EV there → shadow (not bettable).
+        // Live tips keep the fair minimum odd; the bettor checks auge against it when placing.
+        let _augePrice = null;
+        if (!_isShadowTip && !t.isLive && !/^(0|false|no)$/i.test(String(process.env.AUGE_PRICED_TIPS ?? 'true'))) {
+          try {
+            const _sportEnv = String(sport).toUpperCase();
+            const _augeMinEv = parseFiniteNumber(process.env[`${_sportEnv}_AUGE_MIN_EV_PCT`])
+              ?? parseFiniteNumber(process.env.AUGE_MIN_EV_PCT) ?? 0;
+            const aq = require('./lib/auge-quote').priceTipAtAuge(db, {
+              sport, p1, p2, tipParticipant, odds: oddsN, ev: evNFinal, marketType: t.market_type,
+              matchStartAt: toIsoTimestamp(t.matchStartAt), mtSourceMarket: t.mtSourceMarket,
+              mtSourceSide: t.mtSourceSide, mtSourceLine: t.mtSourceLine,
+            }, { minEvPct: _augeMinEv });
+            const _augeShadowReason = aq.reason ? `auge_${aq.reason}`
+              : aq.ev < _augeMinEv ? 'auge_ev_below_min' : null;
+            if (_augeShadowReason) {
+              log('INFO', 'AUGE-PRICE', `${sport} ${p1} vs ${p2} ${tipParticipant}: ${_augeShadowReason}`
+                + `${aq.odd ? ` (auge ${aq.odd} EV ${aq.ev.toFixed(1)}% vs Pinnacle ${oddsN})` : ''}`);
+              if (!_autoRouteToShadow(_augeShadowReason)) { _emitSkip(_augeShadowReason); return; }
+            } else {
+              if (!(parseFiniteNumber(t.pinnacleOdd) > 1)) t.pinnacleOdd = oddsN;
+              _augePrice = { odd: aq.odd, ev: +aq.ev.toFixed(2), min_odd: +aq.minOdd.toFixed(3), sent_odd: oddsN,
+                pinnacle_odd: parseFiniteNumber(t.pinnacleOdd), captured_at: aq.capturedAt };
+              oddsN = aq.odd;
+              evN = _augePrice.ev;
+              evNFinal = _augePrice.ev;
+              t.odds = oddsN;
+              t.ev = evN;
+            }
+          } catch (e) {
+            if (_gateErrorFailClosed('auge_price', e)) return;
+          }
+        }
         // Stake final (pós redutores do bot + portfolio discount) abaixo do mínimo apostável:
         // a tip REAL vira shadow (research) em vez de subir pro piso. Regra única ML/MT.
         if (!_isShadowTip && isBelowMinStake(_stakeUnitsCurrent)) {
@@ -30708,6 +30749,7 @@ load();
           if (t.pickSide) ctx.pick_side = t.pickSide;
           if (t.liveFair && typeof t.liveFair === 'object') ctx.live_fair = t.liveFair;
           if (_autoShadowReason) ctx.auto_shadow_reason = _autoShadowReason;
+          if (_augePrice) ctx.auge = _augePrice;
           // 2026-05-13: emission_source — discrimina path que gerou a tip (ml_only / ml_only_fallback /
           // lol_ai_shadow / hybrid_trained / etc). Habilita A/B analysis cross-path mesmo dentro
           // do mesmo sport+market. Caller bot.js passa string curta; aqui só persistimos.
@@ -30911,6 +30953,9 @@ load();
           stake: t.stake, // final recorded stake (clamp/portfolio may have lowered it)
           isShadow: _isShadowTip ? 1 : 0,
           autoShadowed: (_isShadowTip && !t.isShadow) ? 1 : 0,
+          // Re-priced at auge: the bot shows these in the DM instead of the Pinnacle numbers it sent.
+          ...(_augePrice ? { odds: _augePrice.odd, ev: _augePrice.ev, augeFromOdd: _augePrice.sent_odd,
+            augePinnacleOdd: _augePrice.pinnacle_odd } : {}),
           ...(_failClosedEvents.length ? { failClosed: _failClosedEvents } : {}),
         });
       } catch(e) {

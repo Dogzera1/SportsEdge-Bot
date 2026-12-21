@@ -43,9 +43,10 @@ const { buildSettleMessage } = require('./lib/settle-message-builder');
 
 // Helper: formata stake em "Xu (R$Y.YY)" pegando unit tier atual do sport.
 // Tier vem do DB (bankroll do sport). Se DB offline, usa R$1 base.
-// DM text with the stake /record-tip actually recorded (see replaceDmStake).
+// DM text with the stake and price /record-tip actually recorded (replaceDmStake, replaceDmPrice: auge odd).
 function _dmStake(msg, rec, sport) {
-  return require('./lib/tip-message-builder').replaceDmStake(msg, rec, u => formatStakeWithReais(sport, u));
+  const tmb = require('./lib/tip-message-builder');
+  return tmb.replaceDmPrice(tmb.replaceDmStake(msg, rec, u => formatStakeWithReais(sport, u)), rec);
 }
 
 // Age of a live-stats payload: Riot livestats carry dataDelay (seconds since the frame); the
@@ -7698,6 +7699,11 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
       return null;
     }
     if (rec.tipId) {
+      // Re-priced at auge by /record-tip: the callers build the DM (and the bettor hook below reads) from tip.
+      if (rec.augeFromOdd > 1 && rec.odds > 1) {
+        tip.odd = Number(rec.odds);
+        tip.ev = Number(rec.ev);
+      }
       log('INFO', 'MT-RECORD', `${sport}/${marketKey}/${sideKey} → tip id=${rec.tipId} stake=${stakeStr}`);
       // 2026-05-06: retorna {tipId, stakeFinal} pra caller atualizar DM.
       // Antes só tipId — DM mostrava stake ORIGINAL (antes de league_trust +
@@ -10804,7 +10810,7 @@ async function _runAiShadow(sport, ctx, opts = {}) {
           let _dmsSent = 0;
           for (const [userId, prefs] of subscribedUsers) {
             if (subPrefs.some(p => _shouldDispatchToSubscriber(userId, prefs, p))) {
-              sendDM(_aiToken, userId, _aiMsg)
+              sendDM(_aiToken, userId, _dmStake(_aiMsg, tipResp, sport))
                 .then(() => { _dmsSent++; })
                 .catch(e => { if (e.message?.includes('403')) _safeUnsub(userId); });
             }
@@ -30477,10 +30483,13 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       if (_svsShadow && !_shadowDm.shadowDmEnabled()) return;
       log('INFO', 'SOFT-VS-SHARP',
         `${sport} ${match.team1} vs ${match.team2} (${sideLabel}): ${verdict.book} @ ${verdict.odd} EV=${verdict.evPct.toFixed(1)}% [tip#${rec.tipId}]`);
+      // /record-tip may re-price at auge and set the flat stake: show what was recorded.
+      const _svsAuge = rec.augeFromOdd > 1;
       _dmSignalTip({
-        title: 'SOFT VS SHARP', sport, match, sideLabel, evPct: verdict.evPct, stake,
+        title: 'SOFT VS SHARP', sport, match, sideLabel, evPct: _svsAuge ? Number(rec.ev) : verdict.evPct,
+        stake: rec.stake ? String(rec.stake).replace(/u$/i, '') : stake,
         priceLine: `Pinnacle fair: ${(verdict.fairP * 100).toFixed(1)}%`,
-        tipLine: `${verdict.book} @ ${verdict.odd}`,
+        tipLine: _svsAuge ? `auge @ ${Number(rec.odds).toFixed(2)}` : `${verdict.book} @ ${verdict.odd}`,
         footer: 'Casa soft paga acima da linha sharp de-vigada. Aposte antes do book ajustar.',
         shadow: _svsShadow,
       });
