@@ -138,6 +138,8 @@ async function main() {
   }
   console.log(`\nSIMULACAO, 1u = R$ ${unit}, nenhuma aposta e feita`);
   printLine('Com a odd dele', summarize(bets, (b) => b.slip.odd), unit);
+  printLine('  so pre-jogo', summarize(bets.filter((b) => !b.slip.live), (b) => b.slip.odd), unit);
+  printLine('  so ao vivo', summarize(bets.filter((b) => b.slip.live), (b) => b.slip.odd), unit);
   for (const [label, odd] of [['auge', (b) => b.auge.odd], ['a sua odd', (b) => b.mine]]) {
     const same = bets.filter((b) => odd(b) > 1);
     if (!same.length) { console.log(`Sem tips com ${label} para comparar`); continue; }
