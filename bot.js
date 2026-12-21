@@ -26283,27 +26283,31 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   // Darts e Snooker: loops independentes (fora do mutex runAutoAnalysis) para não ser
   // bloqueados pelo Football que serializa ~25min por ciclo.
   // Darts: dual-mode scheduling (rápido se live, lento se idle)
-  const _trackedDarts = _memTracked('auto_darts', () => runAutoDarts());
-  (function scheduleDarts() {
-    setTimeout(async () => {
-      const hadLive = await _trackedDarts().catch(e => { log('ERROR', 'AUTO-DARTS', e.message); return false; });
-      const nextMs = hadLive ? (2 * 60 * 1000) : (15 * 60 * 1000); // 2min live, 15min idle
-      log('INFO', 'AUTO-DARTS', `Próximo ciclo em ${Math.round(nextMs / 1000)}s (${hadLive ? 'LIVE' : 'idle'})`);
-      scheduleDarts._nextMs = nextMs;
-      scheduleDarts();
-    }, scheduleDarts._nextMs || 45 * 1000);
-  })();
+  if (SPORTS['darts']?.enabled) {
+    const _trackedDarts = _memTracked('auto_darts', () => runAutoDarts());
+    (function scheduleDarts() {
+      setTimeout(async () => {
+        const hadLive = await _trackedDarts().catch(e => { log('ERROR', 'AUTO-DARTS', e.message); return false; });
+        const nextMs = hadLive ? (2 * 60 * 1000) : (15 * 60 * 1000); // 2min live, 15min idle
+        log('INFO', 'AUTO-DARTS', `Próximo ciclo em ${Math.round(nextMs / 1000)}s (${hadLive ? 'LIVE' : 'idle'})`);
+        scheduleDarts._nextMs = nextMs;
+        scheduleDarts();
+      }, scheduleDarts._nextMs || 45 * 1000);
+    })();
+  }
   // Snooker: dual-mode scheduling (rápido se live, lento se idle)
-  const _trackedSnooker = _memTracked('auto_snooker', () => runAutoSnooker());
-  (function scheduleSnooker() {
-    setTimeout(async () => {
-      const hadLive = await _trackedSnooker().catch(e => { log('ERROR', 'AUTO-SNOOKER', e.message); return false; });
-      const nextMs = hadLive ? (2 * 60 * 1000) : (15 * 60 * 1000); // 2min live, 15min idle
-      log('INFO', 'AUTO-SNOOKER', `Próximo ciclo em ${Math.round(nextMs / 1000)}s (${hadLive ? 'LIVE' : 'idle'})`);
-      scheduleSnooker._nextMs = nextMs;
-      scheduleSnooker();
-    }, scheduleSnooker._nextMs || 60 * 1000);
-  })();
+  if (SPORTS['snooker']?.enabled) {
+    const _trackedSnooker = _memTracked('auto_snooker', () => runAutoSnooker());
+    (function scheduleSnooker() {
+      setTimeout(async () => {
+        const hadLive = await _trackedSnooker().catch(e => { log('ERROR', 'AUTO-SNOOKER', e.message); return false; });
+        const nextMs = hadLive ? (2 * 60 * 1000) : (15 * 60 * 1000); // 2min live, 15min idle
+        log('INFO', 'AUTO-SNOOKER', `Próximo ciclo em ${Math.round(nextMs / 1000)}s (${hadLive ? 'LIVE' : 'idle'})`);
+        scheduleSnooker._nextMs = nextMs;
+        scheduleSnooker();
+      }, scheduleSnooker._nextMs || 60 * 1000);
+    })();
+  }
   // Basket: dual-mode scheduling. NBA tem agenda diária 7-22h ET (~10am-1am UTC),
   // tipoff em janelas. 2min live, 30min idle (jogos curtos 2-3h, evita over-poll).
   if (SPORTS['basket']?.enabled) {
