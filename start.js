@@ -102,6 +102,14 @@ console.log(`[LAUNCHER] PORT=${PORT} | DB=${DB_PATH}`);
 const _crashCount = {};
 const _spawnTs = {};
 
+// A kill mid-writeFileSync leaves a truncated JSON that /admin/boot-diag can't parse;
+// rename is atomic, so readers see either the old file or the complete new one.
+function _writeJsonAtomic(out, payload) {
+  const tmp = `${out}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(payload));
+  fs.renameSync(tmp, out);
+}
+
 // 2026-05-14: launcher heartbeat persisted file pra diagnose container restarts.
 // Antes _writeChildExit só rodava em child.on('exit'), mas se container morre
 // (Railway recycle / Linux OOM kill nível root), launcher também morre sem
@@ -127,7 +135,7 @@ function _writeLauncherHeartbeat() {
         ])
       ),
     };
-    fs.writeFileSync(out, JSON.stringify(payload));
+    _writeJsonAtomic(out, payload);
   } catch (_) {}
 }
 setInterval(_writeLauncherHeartbeat, 30_000).unref();
@@ -173,7 +181,7 @@ function _writeLauncherExit(reason, extra = {}) {
       ),
       ...extra,
     };
-    fs.writeFileSync(out, JSON.stringify(payload));
+    _writeJsonAtomic(out, payload);
   } catch (_) {}
 }
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGQUIT']) {
@@ -247,7 +255,7 @@ function _writeChildExit(name, code, signal, uptimeMs) {
       last_heartbeat: lastHeartbeat,
       at: new Date().toISOString(),
     };
-    fs.writeFileSync(out, JSON.stringify(payload));
+    _writeJsonAtomic(out, payload);
   } catch (_) {}
 }
 
