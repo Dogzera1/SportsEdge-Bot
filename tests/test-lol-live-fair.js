@@ -252,28 +252,33 @@ module.exports = function (t) {
   const seriesQ = (mapInPlay, fairP1) => ({ matchupId: 7, market: 'series', period: null, mapInPlay, fairP1,
     fairP2: 1 - fairP1 });
 
-  t.test('createClvWatch: past the delay, same map → fair odd of the picked side', () => {
+  const pricedAt = (q, ms) => ({ ...q, pinFetchedAt: ms });
+
+  t.test('createClvWatch: first line priced past the delay, same map → fair odd of the picked side, once', () => {
     const w = L.createClvWatch();
     w.add({ tipId: 1, key: L.quoteKey(seriesQ(1, 0.6)), side: 2, mapInPlay: 1, atMs: 0 });
-    const out = w.take([seriesQ(1, 0.6)], L.CLV_DELAY_MS);
+    const out = w.take([pricedAt(seriesQ(1, 0.6), L.CLV_DELAY_MS)], L.CLV_DELAY_MS);
     assert.strictEqual(out.length, 1);
     near(out[0].fairOdd, 1 / 0.4, 'fairOdd');
-    assert.strictEqual(w.take([seriesQ(1, 0.6)], L.CLV_DELAY_MS * 2).length, 0, 'read once');
+    assert.strictEqual(w.take([pricedAt(seriesQ(1, 0.6), L.CLV_DELAY_MS * 2)], L.CLV_DELAY_MS * 2).length, 0, 'read once');
   });
 
-  t.test('createClvWatch: before the delay → nothing yet', () => {
+  t.test('createClvWatch: the alert\'s own line served again by the CDN is not a CLV read', () => {
     const w = L.createClvWatch();
     w.add({ tipId: 1, key: L.quoteKey(seriesQ(1, 0.6)), side: 1, mapInPlay: 1, atMs: 0 });
-    assert.strictEqual(w.take([seriesQ(1, 0.6)], L.CLV_DELAY_MS - 1).length, 0);
-    assert.strictEqual(w.take([seriesQ(1, 0.6)], L.CLV_DELAY_MS).length, 1);
+    assert.strictEqual(w.take([pricedAt(seriesQ(1, 0.6), 0)], 10 * 60000).length, 0);
+    const out = w.take([pricedAt(seriesQ(1, 0.7), 15 * 60000)], 16 * 60000);
+    near(out[0].fairOdd, 1 / 0.7, 'fairOdd');
   });
 
-  t.test('createClvWatch: map changed or market gone → dropped without a read', () => {
+  t.test('createClvWatch: map changed, or no later line in time → dropped without a read', () => {
     const w = L.createClvWatch();
     w.add({ tipId: 1, key: L.quoteKey(seriesQ(1, 0.6)), side: 1, mapInPlay: 1, atMs: 0 });
-    w.add({ tipId: 2, key: L.quoteKey({ matchupId: 7, market: 'map', period: 1 }), side: 1, mapInPlay: 1, atMs: 0 });
-    assert.strictEqual(w.take([seriesQ(2, 0.9)], L.CLV_DELAY_MS).length, 0);
-    assert.strictEqual(w.take([seriesQ(1, 0.6)], L.CLV_DELAY_MS * 2).length, 0, 'no retry');
+    assert.strictEqual(w.take([pricedAt(seriesQ(2, 0.9), L.CLV_DELAY_MS)], L.CLV_DELAY_MS).length, 0);
+    assert.strictEqual(w.take([pricedAt(seriesQ(1, 0.6), L.CLV_DELAY_MS * 2)], L.CLV_DELAY_MS * 2).length, 0, 'no retry');
+    w.add({ tipId: 2, key: L.quoteKey(seriesQ(1, 0.6)), side: 1, mapInPlay: 1, atMs: 0 });
+    assert.strictEqual(w.take([], L.CLV_GIVE_UP_MS).length, 0);
+    assert.strictEqual(w.take([pricedAt(seriesQ(1, 0.6), L.CLV_GIVE_UP_MS)], L.CLV_GIVE_UP_MS).length, 0, 'given up');
   });
 
 };

@@ -46,4 +46,17 @@ module.exports = function (t) {
     const r = decidePickResult('lol', 'T1', 'T1 Academy', 'T1', 'Gen.G');
     assert.notStrictEqual(r.result, 'win');
   });
+
+  t.test('footballScoreResult: draw, over/under and BTTS come from the score', () => {
+    const { footballScoreResult } = require('../lib/settle-pick');
+    const r = (m, s) => footballScoreResult(m, s)?.result ?? null;
+    const got = [r('1X2_D', '1-0'), r('1X2_D', '1-1'), r('OVER_2.5', '1-0'), r('UNDER_2.5', '1-0'), r('OVER_2', '1-1'),
+      r('BTTS_YES', '1-0'), r('BTTS_NO', '1-0'), r('ML', '1-0'), r('1X2_D', '')];
+    assert.deepStrictEqual(got, ['loss', 'win', 'loss', 'win', 'void', 'loss', 'win', null, null]);
+  });
+
+  t.test('1W = THE ONE (CS) = 1w Team (Dota)', () => {
+    assert.strictEqual(decidePickResult('cs', '1W', 'THE ONE', 'G2', '1W').result, 'win');
+    assert.strictEqual(decidePickResult('dota2', '1W', '1w Team', 'OG', '1W').result, 'win');
+  });
 };

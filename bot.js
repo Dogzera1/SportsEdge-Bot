@@ -2009,12 +2009,15 @@ const _HEAP_WARN_RAW = parseInt(
 const _BOT_MEM_RSS_CRIT_RAW = parseInt(process.env.BOT_MEM_RSS_CRIT_MB || '340', 10);
 const _BOT_MEM_HEAP_CRIT_RAW = parseInt(process.env.BOT_MEM_HEAP_CRIT_MB || '260', 10);
 const _BOT_MEM_RSS_CRIT_MB = Math.min(380, Math.max(200, Number.isFinite(_BOT_MEM_RSS_CRIT_RAW) ? _BOT_MEM_RSS_CRIT_RAW : 340));
-const _BOT_MEM_HEAP_CRIT_MB = Math.min(300, Math.max(150, Number.isFinite(_BOT_MEM_HEAP_CRIT_RAW) ? _BOT_MEM_HEAP_CRIT_RAW : 260));
+// V8 aborts at its own limit (start.js BOT_HEAP_MB), so thresholds above it never fire: cap them below it.
+const _HEAP_LIMIT_MB = require('v8').getHeapStatistics().heap_size_limit / 1048576;
+const _BOT_MEM_HEAP_CRIT_MB = Math.min(300, Math.floor(_HEAP_LIMIT_MB * 0.85),
+  Math.max(150, Number.isFinite(_BOT_MEM_HEAP_CRIT_RAW) ? _BOT_MEM_HEAP_CRIT_RAW : 260));
 // 2026-05-11: invariante WARN < CRIT. Se config criar inversão (warn>=crit,
 // causa do crash loop 50 boots/24h observado em 2026-05-11), auto-corrige
 // warn = crit - 40 (rss) / crit - 20 (heap) pra restaurar ordem.
 let _BOT_MEM_RSS_WARN_MB = _RSS_WARN_RAW;
-let _BOT_MEM_HEAP_WARN_MB = _HEAP_WARN_RAW;
+let _BOT_MEM_HEAP_WARN_MB = Math.min(_HEAP_WARN_RAW, Math.floor(_HEAP_LIMIT_MB * 0.7));
 const _warnRepaired = [];
 if (_BOT_MEM_RSS_WARN_MB >= _BOT_MEM_RSS_CRIT_MB) {
   _BOT_MEM_RSS_WARN_MB = Math.max(200, _BOT_MEM_RSS_CRIT_MB - 40);
@@ -5218,7 +5221,8 @@ async function _settleCompletedTipsInner() {
         try {
           let endpoint;
           if (sport === 'football') {
-            endpoint = `/football-result?matchId=${encodeURIComponent(tip.match_id)}&team1=${encodeURIComponent(tip.participant1 || '')}&team2=${encodeURIComponent(tip.participant2 || '')}&sentAt=${encodeURIComponent(tip.sent_at || '')}`;
+            endpoint = `/football-result?matchId=${encodeURIComponent(tip.match_id)}&team1=${encodeURIComponent(tip.participant1 || '')}&team2=${encodeURIComponent(tip.participant2 || '')}&sentAt=${encodeURIComponent(tip.sent_at || '')}`
+              + `&startAt=${encodeURIComponent(tip.match_start_at || '')}`;
           } else if (sport === 'darts') {
             endpoint = `/darts-result?matchId=${encodeURIComponent(tip.match_id)}`;
           } else if (sport === 'snooker') {
@@ -5258,8 +5262,6 @@ async function _settleCompletedTipsInner() {
               const sm = String(result.score || '').match(/^\s*(\d+)\s*-\s*(\d+)\s*$/);
               const drawByScore = sm && parseInt(sm[1], 10) === parseInt(sm[2], 10);
               won = result.winner === 'Draw' || norm(result.winner) === 'empate' || drawByScore;
-              if (won) result.winner = tip.tip_participant;
-              else result.winner = '__loss__';
             } else if (ouMatch) {
               const sm = String(result.score || '').match(/^\s*(\d+)\s*-\s*(\d+)\s*$/);
               if (!sm) {
@@ -5269,7 +5271,6 @@ async function _settleCompletedTipsInner() {
               const total = (parseInt(sm[1], 10) || 0) + (parseInt(sm[2], 10) || 0);
               const line = parseFloat(ouMatch[2]);
               won = ouMatch[1] === 'OVER' ? total > line : total < line;
-              result.winner = won ? tip.tip_participant : '__loss__';
             } else if (mkt === 'BTTS_YES' || mkt === 'BTTS_NO') {
               const sm = String(result.score || '').match(/^\s*(\d+)\s*-\s*(\d+)\s*$/);
               if (!sm) {
@@ -5280,7 +5281,6 @@ async function _settleCompletedTipsInner() {
               const g2 = parseInt(sm[2], 10) || 0;
               const bothScored = g1 > 0 && g2 > 0;
               won = mkt === 'BTTS_YES' ? bothScored : !bothScored;
-              result.winner = won ? tip.tip_participant : '__loss__';
             } else {
               won = norm(result.winner).includes(norm(tip.tip_participant));
             }
@@ -16067,7 +16067,7 @@ async function poll(token, sport) {
             // nothing is blocked; npm run eval scores the vetoes against the tips' outcomes and CLV.
             const veto = require('./lib/tip-veto');
             const cmd = veto.parseVetoCommand(text);
-            if (!ADMIN_IDS.has(chatId)) {
+            if (!ADMIN_IDS.has(String(chatId))) {
               await send(token, chatId, '⛔ Comando admin-only.');
             } else if (cmd.error || !update.message.reply_to_message?.text) {
               await send(token, chatId, `${cmd.error ? `❓ ${cmd.error}\n` : ''}${veto.VETO_HELP}`);
@@ -16088,7 +16088,7 @@ async function poll(token, sport) {
             // Reply-based: user replies to a tip DM com "/confirm <stake>" pra
             // marcar que apostou, ou "/skip" pra marcar que pulou. Solo only —
             // gate by ADMIN_IDS. Match tip via team1/team2 do reply_to_message.text.
-            if (!ADMIN_IDS.has(chatId)) {
+            if (!ADMIN_IDS.has(String(chatId))) {
               await send(token, chatId, '⛔ Comando admin-only.');
             } else if (!update.message.reply_to_message?.text) {
               await send(token, chatId,
@@ -16163,7 +16163,7 @@ async function poll(token, sport) {
             // Personal recap pra solo: real P&L (via /confirm) + theoretical
             // (via dashboard) + skipped P&L (would-have). Default 7d, override
             // via /myrecap 30.
-            if (!ADMIN_IDS.has(chatId)) {
+            if (!ADMIN_IDS.has(String(chatId))) {
               await send(token, chatId, '⛔ Comando admin-only.');
             } else {
               const arg = text.split(/\s+/)[1];
@@ -16462,7 +16462,7 @@ async function poll(token, sport) {
           const _adminCbPrefixes = String(process.env.ADMIN_CALLBACK_PREFIXES || 'admin_,settle_,void_,unsettle_,promote_')
             .split(',').map(s => s.trim()).filter(Boolean);
           if (_adminCbPrefixes.some(pref => data.startsWith(pref))) {
-            if (!userId || !ADMIN_IDS.has(userId)) {
+            if (!userId || !ADMIN_IDS.has(String(userId))) {
               log('WARN', 'TG-CB-GATE', `non-admin user ${userId} tentou callback admin "${data}" — bloqueado`);
               try { require('./lib/metrics').incr('tg_callback_blocked', { sport, reason: 'non_admin' }); } catch (_) {}
               continue; // skip processing
@@ -30402,7 +30402,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
 
   // Pinnacle matchup id behind a feed match id (pin_fb_N, pin_cs_N, tennis_pin_N); LoL feed ids carry none.
   const _svsLegOrder = (legs) => (legs === 3 ? ['home', 'draw', 'away'] : ['home', 'away']);
-  // Period-0 moneyline straight from Pinnacle (no cache), in the caller's leg order.
+  // Period-0 moneyline re-read from Pinnacle, in the caller's leg order, with when it was priced (CDN copy).
   async function _svsFreshPinnacle(matchupId, legs) {
     const pin = require('./lib/pinnacle');
     const markets = await pin.getMatchupMarkets(matchupId, { ttlMs: 0 }).catch(() => null);
@@ -30410,7 +30410,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       && x.status === 'open' && Number(x.matchupId) === matchupId && Array.isArray(x.prices));
     if (!ml) return null;
     const odds = _svsLegOrder(legs).map((d) => pin.americanToDecimal(ml.prices.find((p) => p.designation === d)?.price));
-    return odds.every((o) => o > 1) ? odds : null;
+    return odds.every((o) => o > 1) ? { odds, pricedAtMs: pin.pricedAtMs(markets) } : null;
   }
   // The moneyline as of atIso from the pinnacle_odds change log (15-min snapshots); null if not tracked then.
   function _svsPinnacleAt(matchupId, legs, atIso) {
@@ -30434,8 +30434,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       const idMatch = String(match.id || '').match(/(?:^|_)pin_(?:[a-z]+_)?(\d+)$/);
       if (!idMatch) return;
       const matchupId = Number(idMatch[1]);
-      let freshPin = await _svsFreshPinnacle(matchupId, legs);
-      if (!freshPin) return;
+      const freshRead = await _svsFreshPinnacle(matchupId, legs);
+      if (!freshRead) return;
+      let freshPin = freshRead.odds;
       let pinBefore = _svsPinnacleAt(matchupId, legs, new Date(Date.now() - svs.MOVE_LOOKBACK_MS).toISOString());
       // Feed team1 is normally Pinnacle's home; if the fresh pair fits the cached one reversed, the feed is flipped.
       const c = (pinOdds || []).map(Number);
@@ -30446,7 +30447,8 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         freshPin = [freshPin[1], freshPin[0]];
         if (pinBefore) pinBefore = [pinBefore[1], pinBefore[0]];
       }
-      const verdict = svs.pickSoftVsSharp({ sport, tier, pinOdds: freshPin, sideIdx, legs, pinFetchedAt: Date.now(),
+      const verdict = svs.pickSoftVsSharp({ sport, tier, pinOdds: freshPin, sideIdx, legs,
+        pinFetchedAt: freshRead.pricedAtMs,
         books: allBooksSide });
       if (!verdict.ok) return;
       const move = svs.sharpMove({ before: pinBefore, now: freshPin, sideIdx });

@@ -113,4 +113,25 @@ module.exports = function (t) {
     const r = freshStore().recordSnapshot(db, 'auge', [noTotal], NOW + 600e3);
     t.assert(r.inserted === 0, JSON.stringify(r));
   });
+
+  t.test('betby-store: an event that leaves and returns at the same odd is tracked again', () => {
+    const db = freshDb();
+    const s = freshStore();
+    s.recordSnapshot(db, 'auge', [chunk()], NOW);
+    s.recordSnapshot(db, 'auge', [{ events: {} }], NOW + 300e3);
+    const back = s.recordSnapshot(db, 'auge', [chunk()], NOW + 600e3);
+    const noTotal = chunk();
+    delete noTotal.events.e1.markets[18];
+    const gone = s.recordSnapshot(db, 'auge', [noTotal], NOW + 900e3);
+    t.assert(back.inserted === 0 && gone.inserted === 2, `${back.inserted} ${gone.inserted}`);
+  });
+
+  t.test('betby-store: a started event is forgotten (its odds are stored anew if it is rescheduled)', () => {
+    const db = freshDb();
+    const s = freshStore();
+    s.recordSnapshot(db, 'auge', [chunk()], NOW);
+    s.recordSnapshot(db, 'auge', [chunk()], FUTURE * 1000 + 1);
+    const r = s.recordSnapshot(db, 'auge', [chunk({ scheduled: FUTURE + 7200 })], FUTURE * 1000 + 300e3);
+    t.assert(r.inserted === 5, JSON.stringify(r));
+  });
 };

@@ -2345,9 +2345,9 @@ async function runLiveFairCycle(sport) {
   const refreshMin = Math.max(1, parseInt(process.env.PINNACLE_LOL_LIVE_REFRESH_MIN || '2', 10) || 2);
   const now = Date.now();
   const quotes = [];
-  // The match list is only for "which matchups are live" (prices are re-read per matchup below). CS's list
-  // cache lives 3 min, so a 1-min cycle must still accept a 3-min-old list (window = 2 × max(refresh, 2) min).
-  const { liveMatchupIds, fresh } = LF.selectLiveEntries(await cfg.entries(), now, Math.max(refreshMin, 2));
+  // The match list is only for "which matchups are live" (prices are re-read per matchup below, and judged on
+  // their own age): accept a list as old as Pinnacle's CDN copy (15 min) plus our list cache (3 min).
+  const { liveMatchupIds, fresh } = LF.selectLiveEntries(await cfg.entries(), now, LF.LIST_REFRESH_MIN);
   state.tracker.retain(liveMatchupIds, now);
   for (const e of fresh) {
     const { matchupId } = e;
@@ -2356,17 +2356,20 @@ async function runLiveFairCycle(sport) {
     // Pinnacle team1 = home.
     const { series: seriesLine, mapPeriod: period, map: line, fetchedAtMs: fetchedAt } =
       await pinnacle.getLiveSeriesAndMapLines(matchupId);
+    // The CDN repeats one copy for ~15 min: past the window the line is not the market any more, so no alert, no
+    // baseline and no CLV read come from it.
+    if (!LF.isFresh(fetchedAt, Date.now(), refreshMin)) continue;
     const prevPeriod = state.mapPeriod.get(matchupId);
     state.mapPeriod.set(matchupId, period);
     const series = seriesLine ? LF.quoteLegs(seriesLine.oddsHome, seriesLine.oddsAway, process.env, sport) : null;
     const map = line ? LF.quoteLegs(line.oddsHome, line.oddsAway, process.env, sport) : null;
     if (series) {
       const decider = !!map && LF.isDeciderSeries(period, series.fairP1, map.fairP1);
-      quotes.push({ ...base, pinFetchedAt: fetchedAt, pinAgeSec: 0, market: 'series', period: null,
+      quotes.push({ ...base, pinFetchedAt: fetchedAt, market: 'series', period: null,
         mapInPlay: period, alertable: LF.seriesAlertAllowed(prevPeriod, period) && !decider, ...series });
     }
     if (map) {
-      quotes.push({ ...base, pinFetchedAt: fetchedAt, pinAgeSec: 0, market: 'map', period, alertable: true, ...map });
+      quotes.push({ ...base, pinFetchedAt: fetchedAt, market: 'map', period, alertable: true, ...map });
     }
   }
   for (const id of state.mapPeriod.keys()) if (!liveMatchupIds.has(id)) state.mapPeriod.delete(id);
@@ -2425,7 +2428,7 @@ async function fetchLoLOddsFromPinnacle() {
         startTime: r.startTime,
         isLive,           // flag explícito para roteamento live vs upcoming
         source: 'pinnacle',
-        _fetchedAt: Date.now(), // lets bot isOddsFresh reject the cache fallback once it ages
+        _fetchedAt: r.pricedAtMs, // lets bot isOddsFresh reject the line once it ages
       };
       _markOddsCacheWrite(key);
       cached++;
@@ -3542,7 +3545,6 @@ async function getPinnacleBasketMatches() {
       if (!/nba|wnba|euroleague|euro\s*cup|liga\s*acb|cba\s/i.test(lg)) return false;
       return true;
     });
-    const _fetchedAt = Date.now();
     const matches = rows.map(r => ({
       id: `basket_pin_${r.id}`,
       sport: 'basket', game: 'basket',
@@ -3551,7 +3553,7 @@ async function getPinnacleBasketMatches() {
       sport_key: 'basketball_pinnacle',
       status: r.status === 'live' ? 'live' : 'upcoming',
       time: r.startTime,
-      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt },
+      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: r.pricedAtMs },
       _source: 'pinnacle',
     }));
     _basketPinnacleCache = { data: matches, ts: Date.now() };
@@ -3713,7 +3715,6 @@ async function getPinnacleTennisMatches() {
       if (/\(sets\)|\(games\)|\d+-\d+/i.test(p1 + p2)) return false;
       return true;
     });
-    const _fetchedAt = Date.now();
     const matches = rows.map(r => ({
       id: `tennis_pin_${r.id}`,
       team1: r.team1,
@@ -3722,7 +3723,7 @@ async function getPinnacleTennisMatches() {
       sport_key: (r.league || '').toLowerCase().includes('wta') ? 'tennis_wta' : 'tennis_atp',
       status: r.status === 'live' ? 'live' : 'upcoming',
       time: r.startTime,
-      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt }
+      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: r.pricedAtMs }
     }));
     _tennisPinnacleCache = { data: matches, ts: Date.now() };
     log('INFO', 'ODDS', `Pinnacle Tennis: ${matches.length} partidas cacheadas`);
@@ -3755,7 +3756,6 @@ async function getPinnacleTableTennisMatches() {
       if (/\(sets\)|\(games\)|\d+-\d+/i.test(p1 + p2)) return false;
       return true;
     });
-    const _oddsFetchedAt = Date.now(); // fetch time, kept by the cache: lets isOddsFresh see its age
     const matches = rows.map(r => ({
       id: `ttennis_pin_${r.id}`,
       team1: r.team1,
@@ -3764,7 +3764,7 @@ async function getPinnacleTableTennisMatches() {
       sport_key: 'table_tennis',
       status: r.status === 'live' ? 'live' : 'upcoming',
       time: r.startTime,
-      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: _oddsFetchedAt }
+      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: r.pricedAtMs }
     }));
     _ttennisPinnacleCache = { data: matches, ts: Date.now() };
     log('INFO', 'ODDS', `Pinnacle Table Tennis: ${matches.length} partidas cacheadas`);
@@ -3814,7 +3814,6 @@ async function getPinnacleDotaMatches() {
       if (/\d+,\s*\w+\s+\d+/.test(p1) || /\d+,\s*\w+\s+\d+/.test(p2)) return false;
       return true;
     });
-    const _oddsFetchedAt = Date.now(); // fetch time, kept by the cache: lets isOddsFresh see its age
     const matches = rows.map(r => ({
       id: `pin_${r.id}`,
       team1: r.team1,
@@ -3822,7 +3821,7 @@ async function getPinnacleDotaMatches() {
       league: r.league,
       status: r.status === 'live' ? 'live' : 'upcoming',
       time: r.startTime,
-      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: _oddsFetchedAt }
+      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: r.pricedAtMs }
     }));
     _dotaPinnacleCache = { data: matches, ts: Date.now() };
     const _stateChanged = matches.length !== _dotaPinnacleLogState.count
@@ -3873,7 +3872,6 @@ async function getPinnacleMmaMatches() {
       if (!/\b(ufc|bellator|one championship|pfl|cage warriors|ksw|rizin|invicta)\b/i.test(lg)) return false;
       return true;
     });
-    const _fetchedAt = Date.now();
     const matches = rows.map(r => ({
       id: `pin_mma_${r.id}`,
       team1: r.team1, team2: r.team2,
@@ -3882,7 +3880,7 @@ async function getPinnacleMmaMatches() {
       game: 'mma',
       status: r.status === 'live' ? 'live' : 'upcoming',
       time: r.startTime,
-      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt },
+      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: r.pricedAtMs },
       _source: 'pinnacle',
     }));
     _mmaPinnacleCache = { data: matches, ts: Date.now() };
@@ -3936,7 +3934,6 @@ async function getPinnacleDartsMatches() {
       if (!/\b(pdc|wdf|premier league|european darts|pro tour|world matchplay|world darts|grand slam|world cup|matchplay|championship|masters|darts)\b/i.test(lg)) return false;
       return true;
     });
-    const _fetchedAt = Date.now();
     const matches = rows.map(r => ({
       id: `pin_darts_${r.id}`,
       team1: r.team1, team2: r.team2,
@@ -3945,7 +3942,7 @@ async function getPinnacleDartsMatches() {
       game: 'darts',
       status: r.status === 'live' ? 'live' : 'upcoming',
       time: r.startTime,
-      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt },
+      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: r.pricedAtMs },
       _source: 'pinnacle',
     }));
     _dartsPinnacleCache = { data: matches, ts: Date.now() };
@@ -4004,7 +4001,6 @@ async function getPinnacleFootballMatches() {
     };
     const filteredMatchups = allMatchups.filter(filterFn);
     const rows = await pinnacle.extractMoneylines(filteredMatchups);
-    const _fetchedAt = Date.now();
     const matches = rows.map(r => ({
       id: `pin_fb_${r.id}`,
       team1: r.team1, team2: r.team2,
@@ -4014,7 +4010,7 @@ async function getPinnacleFootballMatches() {
       time: r.startTime,
       // h/d/a = 1X2 shape the football scanner + soft-vs-sharp devig require; t1/t2 kept for 2-way readers.
       odds: {
-        t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt,
+        t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: r.pricedAtMs,
         ...(r.oddsDraw ? { h: String(r.oddsT1), d: String(r.oddsDraw), a: String(r.oddsT2) } : {}),
       }
     }));
@@ -4081,7 +4077,6 @@ async function getPinnacleCsMatches() {
       if (/\d+,\s*\w+\s+\d+/.test(p1) || /\d+,\s*\w+\s+\d+/.test(p2)) return false;
       return true;
     });
-    const _fetchedAt = Date.now(); // soft-vs-sharp exige idade da âncora sharp
     const matches = rows.map(r => ({
       id: `pin_cs_${r.id}`,
       team1: r.team1,
@@ -4089,7 +4084,7 @@ async function getPinnacleCsMatches() {
       league: r.league,
       status: r.status === 'live' ? 'live' : 'upcoming',
       time: r.startTime,
-      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt }
+      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: r.pricedAtMs }
     }));
     _csPinnacleCache = { data: matches, ts: Date.now() };
     log('INFO', 'ODDS', `Pinnacle CS2: ${matches.length} partidas cacheadas`);
@@ -4269,7 +4264,6 @@ async function getPinnacleValorantMatches() {
       if (/\d+,\s*\w+\s+\d+/.test(p1) || /\d+,\s*\w+\s+\d+/.test(p2)) return false;
       return true;
     });
-    const _oddsFetchedAt = Date.now(); // fetch time, kept by the cache: lets isOddsFresh see its age
     const matches = rows.map(r => ({
       id: `pin_valorant_${r.id}`,
       team1: r.team1,
@@ -4277,7 +4271,7 @@ async function getPinnacleValorantMatches() {
       league: r.league,
       status: r.status === 'live' ? 'live' : 'upcoming',
       time: r.startTime,
-      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: _oddsFetchedAt }
+      odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: r.pricedAtMs }
     }));
     _valorantPinnacleCache = { data: matches, ts: Date.now() };
     log('INFO', 'ODDS', `Pinnacle Valorant: ${matches.length} partidas cacheadas`);
@@ -4668,6 +4662,7 @@ function _hexstrikeIsBanned(ip) {
 }
 function _hexstrikeBan(ip, reason) {
   if (!ip) return;
+  if (_isLoopbackIp(ip)) return;  // a stray /.env in the browser would cut the bot off for 24h; the request itself is dropped
   const durationH = Math.max(1, parseInt(process.env.HEXSTRIKE_BAN_HOURS || '24', 10));
   const until = Date.now() + (durationH * 3600 * 1000);
   _scannerBanMap.set(ip, until);
@@ -5206,7 +5201,7 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
       if (!row?.winner && !isMapMarket && game === 'football' && tip.participant1 && tip.participant2) {
         // Same row-find as /football-result (_norm/_TEAM_ALIASES, both teams must fit).
         row = require('./lib/football-poisson-trained')
-          .findFootballFixtureRow(db, tip.participant1, tip.participant2, _sentRef);
+          .findFootballFixtureRow(db, tip.participant1, tip.participant2, tip.match_start_at || _sentRef);
       } else if (!row?.winner && !isMapMarket && !_isAuthBasketEspn && tip.participant1 && tip.participant2) {
         const t1 = `%${tip.participant1}%`;
         const t2 = `%${tip.participant2}%`;
@@ -5381,22 +5376,28 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  const _foreign = _isLoopbackReq(req) ? require('./lib/local-request-guard').foreignRequestReason(req, p) : null;
+  if (_foreign) {
+    log('WARN', 'LOCAL-GUARD', `${req.method} ${p} refused: ${_foreign}`);
+    sendJson(res, { ok: false, error: _foreign }, 403, req);
+    return;
+  }
+
   if (req.method === 'OPTIONS') {
     // 2026-05-07 (audit P2 security): CORS antes era `*` em todas rotas (defesa
     // em profundidade fraca — credentialed requests bloqueadas pelo browser por
     // CORS, mas reflete origem do atacante em logs/headers downstream).
     // Whitelist via env CORS_ALLOWED_ORIGINS=https://a.com,https://b.com.
-    // Default permissivo (`*`) mantém compat pra dashboards públicos sem cookies;
-    // admin endpoints continuam guardadas por ADMIN_KEY/cookie session.
+    // Without the env no origin is allowed: the pages are same-origin.
     const origin = String(req.headers.origin || '').trim();
     const allowedRaw = String(process.env.CORS_ALLOWED_ORIGINS || '').trim();
-    let allowOrigin = '*';
+    let allowOrigin = null;
     if (allowedRaw) {
       const allowed = allowedRaw.split(',').map(s => s.trim()).filter(Boolean);
-      allowOrigin = (origin && allowed.includes(origin)) ? origin : allowed[0] || '*';
+      allowOrigin = (origin && allowed.includes(origin)) ? origin : allowed[0] || null;
     }
     res.writeHead(204, {
-      'Access-Control-Allow-Origin': allowOrigin,
+      ...(allowOrigin ? { 'Access-Control-Allow-Origin': allowOrigin } : {}),
       'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-admin-key, x-sport',
       'Vary': 'Origin',
@@ -7726,7 +7727,8 @@ const server = http.createServer(async (req, res) => {
                 const mapMl = await pinnacle.getMatchupMoneylineByPeriod(pinMatchupId, dotaMapNumber).catch(() => null);
                 if (mapMl?.oddsHome && mapMl?.oddsAway) {
                   const [th, ta] = swap ? [mapMl.oddsAway, mapMl.oddsHome] : [mapMl.oddsHome, mapMl.oddsAway];
-                  return { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', mapMarket: true, mapRequested: dotaMapNumber };
+                  return { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', mapMarket: true, mapRequested: dotaMapNumber,
+                    _fetchedAt: mapMl.pricedAtMs };
                 }
               }
               if (pinHit.odds) {
@@ -7799,7 +7801,7 @@ const server = http.createServer(async (req, res) => {
         const ml = await pinnacle.getMatchupMoneylineByPeriod(matchupId, 0).catch(() => null);
         if (ml?.oddsHome && ml?.oddsAway) {
           const [th, ta] = swap ? [ml.oddsAway, ml.oddsHome] : [ml.oddsHome, ml.oddsAway];
-          sendJson(res, { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle' });
+          sendJson(res, { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', _fetchedAt: ml.pricedAtMs });
           return;
         }
       }
@@ -7828,7 +7830,7 @@ const server = http.createServer(async (req, res) => {
         const ml = await pinnacle.getMatchupMoneylineByPeriod(matchupId, 0).catch(() => null);
         if (ml?.oddsHome && ml?.oddsAway) {
           const [th, ta] = swap ? [ml.oddsAway, ml.oddsHome] : [ml.oddsHome, ml.oddsAway];
-          sendJson(res, { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle' });
+          sendJson(res, { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', _fetchedAt: ml.pricedAtMs });
           return;
         }
       }
@@ -7864,14 +7866,14 @@ const server = http.createServer(async (req, res) => {
             const mapMl = await pinnacle.getMatchupMoneylineByPeriod(pinMatchupId, mapNumber).catch(() => null);
             if (mapMl?.oddsHome && mapMl?.oddsAway) {
               const [th, ta] = pinEntry._swap ? [mapMl.oddsAway, mapMl.oddsHome] : [mapMl.oddsHome, mapMl.oddsAway];
-              return { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', mapMarket: true, mapRequested: mapNumber, _fetchedAt: Date.now() };
+              return { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', mapMarket: true, mapRequested: mapNumber, _fetchedAt: mapMl.pricedAtMs };
             }
           }
           if (!mapNumber) {
             const seriesMl = await pinnacle.getMatchupMoneylineByPeriod(pinMatchupId, 0).catch(() => null);
             if (seriesMl?.oddsHome && seriesMl?.oddsAway) {
               const [th, ta] = pinEntry._swap ? [seriesMl.oddsAway, seriesMl.oddsHome] : [seriesMl.oddsHome, seriesMl.oddsAway];
-              return { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', seriesOnly: true, _fetchedAt: Date.now() };
+              return { t1: String(th), t2: String(ta), bookmaker: 'Pinnacle', seriesOnly: true, _fetchedAt: seriesMl.pricedAtMs };
             }
             // Cache fallback
             if (pinEntry.t1 && pinEntry.t2) {
@@ -10069,6 +10071,7 @@ setInterval(load, 10000);
     const team1   = (parsed.query.team1   || '').trim();
     const team2   = (parsed.query.team2   || '').trim();
     const sentAt  = (parsed.query.sentAt  || '').trim();
+    const startAt = (parsed.query.startAt || '').trim();
 
     if (!team1 || !team2) {
       sendJson(res, { resolved: false, error: 'team1 e team2 obrigatórios' }, 400);
@@ -10094,7 +10097,8 @@ setInterval(load, 10000);
       // pair's latest game ever. Lower bound = kickoff up to one match length before
       // sentAt (live tip), never the pair's previous game (#3386 Santos×Coritiba).
       if (!row?.winner) {
-        const ref = sentAt || new Date().toISOString();
+        // The kickoff when known: from sentAt, a tip sent 6+ days ahead never reached its own game.
+        const ref = startAt || sentAt || new Date().toISOString();
         row = require('./lib/football-poisson-trained').findFootballFixtureRow(db, team1, team2, ref);
         if (row) log('INFO', 'FOOTBALL-RESULT', `name matched: tip "${team1}" vs "${team2}" → results "${row.team1}" vs "${row.team2}" → winner=${row.winner}`);
       }
@@ -29594,9 +29598,11 @@ load();
         // tips regular — MT shadow ficava acumulando pendings para sempre.
         // Cutoff anchored on match_start_at (mig 115) when known: by created_at a
         // tip emitted days ahead (Slam draw, football 7d) was voided before kickoff.
+        // Per-map rounds wait for their own data (CS: weekly HLTV collection) and have their own void, 7-11 days
+        // (lib/market-tips-shadow cleanup #1d): 36h here voided them before the collection (#6, #21, #215).
         const mtR = db.prepare(
           `UPDATE market_tips_shadow SET result = 'void', settled_at = datetime('now'), profit_units = 0
-           WHERE sport = ? AND result IS NULL
+           WHERE sport = ? AND result IS NULL AND market NOT LIKE '%rounds_map%'
              AND COALESCE(datetime(match_start_at), created_at) < datetime('now', ?)`
         ).run(sport, cutoffExpr);
         const idsLog = (realIds.length || shadowIds.length)
@@ -35597,8 +35603,9 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
           let bancaDelta = 0;
           for (const tip of eligibleTips) {
             // Loss only when the winner is recognised as the other team; unknown spelling = quarantine.
-            const _pick = require('./lib/settle-pick').decidePickResult(
-              sport, tip.tip_participant, winner, tip.participant1, tip.participant2);
+            const { decidePickResult, footballScoreResult } = require('./lib/settle-pick');
+            const _pick = (sport === 'football' && footballScoreResult(tip.market_type, _scoreStr))
+              || decidePickResult(sport, tip.tip_participant, winner, tip.participant1, tip.participant2);
             const matchMethod = _pick.method;
             const matchScore = _pick.score;
             // Walkover/RET → void (override result). Aplica antes do quarantine
@@ -39150,7 +39157,6 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
       }
       const rows = await pinnacleSnooker.fetchSnookerMatchOdds();
       const now = Date.now();
-      const _oddsFetchedAt = Date.now(); // fetch time, kept by the cache: lets isOddsFresh see its age
       let matches = rows.map(r => {
         const t = r.startTime ? new Date(r.startTime).getTime() : 0;
         const isLive = r.status === 'live' || (t > 0 && t <= now);
@@ -39164,7 +39170,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
           league: r.league,
           leagueGroup: r.group,
           time: r.startTime,
-          odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: _oddsFetchedAt }
+          odds: { t1: String(r.oddsT1), t2: String(r.oddsT2), bookmaker: 'Pinnacle', _fetchedAt: r.pricedAtMs }
         };
       });
       // Fallback Betfair quando Pinnacle volta vazio (snooker single-source — sem ele,

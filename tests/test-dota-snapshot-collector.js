@@ -77,4 +77,14 @@ module.exports = async function (t) {
     const s = datasetSummary(db);
     t.assert(s.maps_with_winner === 1 && s.testable_snapshots === 1, JSON.stringify(s));
   });
+
+  await t.test('dota-snap: a finished game (clock stopped, or next map priced) is not stored again', async () => {
+    const db = freshDb();
+    const at = (period) => ({ getLiveSeriesAndMapLines: async () => ({ series: lines[0], mapPeriod: period, map: lines[2],
+      fetchedAtMs: NOW }) });
+    const run = (period, gameTime) => collectSnapshot('http://x', db, { pinnacle: at(period),
+      getJson: fakeGetJson({ ...stats, gameTime }) });
+    const got = [await run(1, 1500), await run(1, 1500), await run(2, 1560), await run(1, 1560)].map((r) => r.captured);
+    t.assert(got.join() === '1,0,0,1', got.join());
+  });
 };

@@ -74,4 +74,20 @@ module.exports = function (t) {
     t.assert(mt.kind === 'spread' && mt.side === 'team1' && mt.line === -0.5, JSON.stringify(mt));
     t.assert(pickFromMarketTip({ sport: 'dota2', market: 'totalKills', side: 'under', line: 50.5 }) === null, 'kills');
   });
+
+  t.test('own-side handicap line: a team2 +1.5 is Pinnacle away +1.5; football keeps the home line', () => {
+    const row = { sport: 'cs', market: 'handicap_rounds_map1', side: 'team2', line: 1.5, team1: 'Alpha', team2: 'Beta',
+      match_id_ref: 'pin_cs_100', match_start_at: START, created_at: '2026-12-20 10:00:00' };
+    const r = fairClose(makeDb(), pickFromMarketTip(row));
+    t.assert(r.ok && r.closeOdds.join('/') === '2.1/1.75', JSON.stringify(r));
+    const fb = pickFromMarketTip({ sport: 'football', market: 'handicap', side: 'away', line: -0.5 });
+    t.assert(fb.side === 'team2' && fb.line === -0.5, JSON.stringify(fb));
+  });
+  t.test('a pick sent after the start has no pre-match close, whatever is_live says', () => {
+    const mt = pickFromMarketTip({ sport: 'cs', market: 'total', side: 'under', line: 2.5, is_live: 0,
+      match_start_at: START, created_at: '2026-12-20 18:51:00' });
+    const tip = pickFromTip({ market_type: 'ML', sport: 'cs', participant1: 'A', participant2: 'B', tip_participant: 'A',
+      is_live: 0, match_start_at: START, sent_at: '2026-12-20 17:59:00' });
+    t.assert(mt.isLive === true && tip.isLive === false, `${mt.isLive} ${tip.isLive}`);
+  });
 };

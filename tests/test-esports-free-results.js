@@ -88,4 +88,10 @@ module.exports = function (t) {
     const noRes = ev(); noRes.match.teams[0].result = null;
     assert.strictEqual(F.riotEventsToRows([noRes]).length, 0);
   });
+
+  t.test('openDotaSeriesToRows: a series that may have lost its first map to the list end is skipped', () => {
+    const maps = [g(2, 77, 1, 3000, '1win', 'Xtreme Gaming', false), g(3, 77, 1, 6000, 'Xtreme Gaming', '1win', true)];
+    assert.strictEqual(F.openDotaSeriesToRows(maps, { completeFromSec: 3001 }).length, 0);
+    assert.strictEqual(F.openDotaSeriesToRows(maps, { completeFromSec: 3000 }).length, 1);
+  });
 };

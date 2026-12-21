@@ -137,4 +137,27 @@ module.exports = async function (t) {
     const r = await s.collectPinnacleSnapshot(db, { fetchJson: fakeFetch({ markets: [] }), nowMs: NOW + 900e3 });
     t.assert(r.inserted === 0, JSON.stringify(r));
   });
+
+  await t.test('pinnacle-store: a matchup that leaves and returns at the same price is tracked again', async () => {
+    const db = freshDb();
+    const s = freshStore();
+    const run = (markets, i) => s.collectPinnacleSnapshot(db, { fetchJson: fakeFetch({ markets }), nowMs: NOW + i * 900e3 });
+    await run([market()], 0);
+    await run([], 1);
+    const back = await run([market()], 2);
+    const ml = market({ type: 'moneyline', prices: [{ designation: 'home', price: -150 }] });
+    const gone = await run([ml], 3);
+    t.assert(back.inserted === 0 && gone.inserted === 3, `${back.inserted} ${gone.inserted}`);
+  });
+
+  await t.test('pinnacle-store: a started matchup is forgotten', async () => {
+    const db = freshDb();
+    const s = freshStore();
+    await s.collectPinnacleSnapshot(db, { fetchJson: fakeFetch(), nowMs: NOW });
+    await s.collectPinnacleSnapshot(db, { fetchJson: fakeFetch({ markets: [] }), nowMs: Date.parse(START) + 1 });
+    const later = '2026-12-14T18:00:00Z';
+    const r = await s.collectPinnacleSnapshot(db, { nowMs: Date.parse(START) + 900e3,
+      fetchJson: fakeFetch({ markets: [market({ cutoffAt: later })], matchups: [matchup(1, { startTime: later })] }) });
+    t.assert(r.inserted === 2, JSON.stringify(r));
+  });
 };
