@@ -12,7 +12,7 @@ function freshDb() {
 
 const entries = async () => [{ matchupId: '55', team1: 'Gen.G', team2: 'T1', league: 'LCK', isLive: true }];
 const pinnacle = { getLiveSeriesAndMapLines: async () => ({ series: { oddsHome: 1.6, oddsAway: 2.4 }, mapPeriod: 2,
-  map: { oddsHome: 1.9, oddsAway: 1.9 }, fetchedAt: '2026-12-21T15:00:00.000Z' }) };
+  map: { oddsHome: 1.9, oddsAway: 1.9 }, fetchedAtMs: Date.parse('2026-12-21T15:00:00Z') }) };
 // Riot lists T1 first and puts Gen.G on red: both must flip to Pinnacle's order.
 const liveGame = { hasLiveStats: true, gameState: 'in_game', frameAt: 'f', firstFrameAt: 's',
   blueTeam: { name: 'T1', totalGold: 40000, totalKills: 10, towerKills: 3, dragons: 1, barons: 0, inhibitors: 0 },

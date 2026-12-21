@@ -2348,20 +2348,13 @@ async function runLiveFairCycle(sport) {
   for (const e of fresh) {
     const { matchupId } = e;
     const base = { matchupId, team1: e.team1, team2: e.team2, league: e.league };
-    // Markets cache TTL is 10s → periods 0 (series) and 1..5 (maps) share one fetch. The series
-    // price comes from here, not from the 2-3min list cache, so a move is seen when it happens.
+    // The series price comes from here, not from the 2-3min list cache, so a move is seen when it happens.
     // Pinnacle team1 = home.
-    const periods = [];
-    for (let p = 0; p <= 5; p++) {
-      periods.push(await pinnacle.getMatchupMoneylineByPeriod(matchupId, p).catch(() => null));
-    }
-    const fetchedAt = Date.now();
-    const period = LF.pickCurrentMapPeriod(periods.slice(1));
+    const { series: seriesLine, mapPeriod: period, map: line, fetchedAtMs: fetchedAt } =
+      await pinnacle.getLiveSeriesAndMapLines(matchupId);
     const prevPeriod = state.mapPeriod.get(matchupId);
     state.mapPeriod.set(matchupId, period);
-    const seriesLine = periods[0];
     const series = seriesLine ? LF.quoteLegs(seriesLine.oddsHome, seriesLine.oddsAway, process.env, sport) : null;
-    const line = period ? periods.find(r => r && r.period === period) : null;
     const map = line ? LF.quoteLegs(line.oddsHome, line.oddsAway, process.env, sport) : null;
     if (series) {
       const decider = !!map && LF.isDeciderSeries(period, series.fairP1, map.fairP1);

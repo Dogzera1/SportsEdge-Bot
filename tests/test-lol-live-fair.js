@@ -148,12 +148,12 @@ module.exports = function (t) {
   });
 
   t.test('pickCurrentMapPeriod: lowest open period', () => {
-    assert.strictEqual(L.pickCurrentMapPeriod([{ period: 1, status: 'closed' }, { period: 2, status: 'open' },
+    assert.strictEqual(require('../lib/pinnacle').pickCurrentMapPeriod([{ period: 1, status: 'closed' }, { period: 2, status: 'open' },
       { period: 3, status: 'open' }]), 2);
   });
 
   t.test('pickCurrentMapPeriod: nothing open (between maps, fetch failures) → null', () => {
-    assert.strictEqual(L.pickCurrentMapPeriod([null, { period: 1, status: 'closed' }, null]), null);
+    assert.strictEqual(require('../lib/pinnacle').pickCurrentMapPeriod([null, { period: 1, status: 'closed' }, null]), null);
   });
 
   const base = { psId: '77', side: 1, team1: 'T1', team2: 'Gen.G', league: 'LCK', minOdd: 1.854, fairP: 0.556 };

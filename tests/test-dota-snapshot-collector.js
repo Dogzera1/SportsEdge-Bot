@@ -14,7 +14,7 @@ const live = [{ id: 'pin_77', team1: 'Lynx', team2: 'HULIGANI', status: 'live' }
 // Map 1 closed (finished), map 2 open = in play.
 const lines = { 0: { oddsHome: 1.8, oddsAway: 2.0, period: 0 }, 2: { oddsHome: 2.2, oddsAway: 1.65, period: 2 } };
 const fakePinnacle = { getLiveSeriesAndMapLines: async () => ({ series: lines[0], mapPeriod: 2, map: lines[2],
-  fetchedAt: '2026-12-21T15:00:00.000Z' }) };
+  fetchedAtMs: Date.parse('2026-12-21T15:00:00Z') }) };
 const fakeGetJson = (stats) => async (base, path) => (path === '/dota-matches' ? live : stats);
 const stats = { hasLiveStats: true, matchId: 8123, gameTime: 1500, team1IsRadiant: false, _source: 'steam-rt',
   blueTeam: { totalGold: 30000, totalKills: 12 }, redTeam: { totalGold: 27000, totalKills: 9 } };
