@@ -10638,7 +10638,7 @@ setInterval(load, 10000);
     return;
   }
 
-  // POST /admin/basket-train — treina logistic + isotonic, salva params.
+  // POST /admin/basket-train — treina logistic, salva params.
   // Sync (rápido, ~2-5s pra 2400 samples). Retorna métricas.
   if (p === '/admin/basket-train' && (req.method === 'POST' || req.method === 'GET')) {
     const adminOk = isAdminRequest(req) || _isAdminQueryKeyDeprecated(req, parsed, p);
@@ -10747,25 +10747,6 @@ setInterval(load, 10000);
         if (!b.n) continue;
         ece += (b.n / val.length) * Math.abs(b.sumP / b.n - b.sumLabel / b.n);
       }
-      // Isotonic se ECE > 0.03
-      let isotonic = null;
-      if (ece > 0.03) {
-        const pts = val.map(s => {
-          let z = intercept;
-          for (let k = 0; k < D; k++) z += weights[k] * s.features[k];
-          return { p: sigmoid(z), y: s.label };
-        }).sort((a, b) => a.p - b.p);
-        const stack = [];
-        for (const pt of pts) {
-          let cur = { sum: pt.y, count: 1, p_lo: pt.p, p_hi: pt.p };
-          while (stack.length && stack[stack.length - 1].sum / stack[stack.length - 1].count > cur.sum / cur.count) {
-            const top = stack.pop();
-            cur.sum += top.sum; cur.count += top.count; cur.p_lo = top.p_lo;
-          }
-          stack.push(cur);
-        }
-        isotonic = stack.map(b => ({ p_lo: b.p_lo, p_hi: b.p_hi, calib: b.sum / b.count }));
-      }
       const baselineBrier = val.reduce((s, smp) => s + (0.6 - smp.label) ** 2, 0) / val.length;
       const lift = ((baselineBrier - valM.brier) / baselineBrier) * 100;
       const params = {
@@ -10773,7 +10754,7 @@ setInterval(load, 10000);
         n_train: train.length, n_val: val.length,
         val_period: { from: val[0]?.gameDate, to: val[val.length - 1]?.gameDate },
         metrics: { train_brier: trainM.brier, train_acc: trainM.acc, val_brier: valM.brier, val_ll: valM.ll, val_acc: valM.acc, val_ece: ece, baseline_brier: baselineBrier, lift_pct: lift },
-        features: FEATURE_NAMES, weights, intercept, isotonic,
+        features: FEATURE_NAMES, weights, intercept,
         rolling_window: ROLLING, elo_init: ELO_INIT, elo_k: ELO_K, home_adv: HOME_ADV,
       };
       const dbDir = path.dirname(path.resolve(process.env.DB_PATH || 'sportsedge.db'));
@@ -10843,7 +10824,8 @@ setInterval(load, 10000);
         }
       });
       tx(matches);
-      log('INFO', 'BASKET-SYNC', `espn: ${inserted} matches upserted ${updateElo ? `+ ${eloUpdated} elo` : ''} em ${daysBack}d (${skipped} skip)`);
+      const history = db.transaction(() => require('./lib/basket-ratings').recordFinishedGames(db, matches))();
+      log('INFO', 'BASKET-SYNC', `espn: ${inserted} matches upserted, ${history} in history ${updateElo ? `+ ${eloUpdated} elo` : ''} em ${daysBack}d (${skipped} skip)`);
       sendJson(res, { ok: true, source: 'espn', days_back: daysBack, inserted, skipped, elo_updated: eloUpdated, total_fetched: matches.length, sample });
     } catch (e) {
       log('ERROR', 'BASKET-SYNC', `espn: ${e.message}`);

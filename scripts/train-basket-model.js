@@ -7,7 +7,7 @@
  * Treina logistic regression pra prever home_won em NBA games. Lê
  * basket_match_history (seed via seed-basket-history.js), engineera features
  * rolling pra cada game point-in-time (sem leak temporal), treina via
- * gradient descent, calibra com isotonic regression, salva params.
+ * gradient descent, salva params.
  *
  * Run: node scripts/train-basket-model.js
  *
@@ -263,49 +263,6 @@ function expectedCalibrationError(samples, weights, intercept, bins = 10) {
 }
 
 // ── Isotonic regression (pool adjacent violators) ───────────────────────
-function fitIsotonic(samples, weights, intercept) {
-  const points = samples.map(s => {
-    let z = intercept;
-    for (let k = 0; k < weights.length; k++) z += weights[k] * s.features[k];
-    return { p: sigmoid(z), y: s.label };
-  });
-  points.sort((a, b) => a.p - b.p);
-  // PAV
-  const stack = [];
-  for (const pt of points) {
-    let cur = { sum: pt.y, count: 1, p: pt.p };
-    while (stack.length && stack[stack.length - 1].mean > cur.sum / cur.count) {
-      const top = stack.pop();
-      cur.sum += top.sum;
-      cur.count += top.count;
-    }
-    cur.mean = cur.sum / cur.count;
-    stack.push(cur);
-  }
-  // Build mapping (raw_p → calib_p) at unique p points
-  const map = [];
-  let pIdx = 0;
-  for (const block of stack) {
-    const start = pIdx;
-    pIdx += block.count;
-    const lastP = points[pIdx - 1].p;
-    const firstP = points[start].p;
-    map.push({ p_lo: firstP, p_hi: lastP, calib: block.mean });
-  }
-  return map;
-}
-
-function applyIsotonic(map, p) {
-  if (!map?.length) return p;
-  // Find bin
-  for (const b of map) {
-    if (p >= b.p_lo && p <= b.p_hi) return b.calib;
-  }
-  // Edge cases
-  if (p < map[0].p_lo) return map[0].calib;
-  return map[map.length - 1].calib;
-}
-
 // ── Main ─────────────────────────────────────────────────────────────────
 async function main() {
   const dbPath = path.resolve(process.env.DB_PATH || 'sportsedge.db');
@@ -344,15 +301,6 @@ async function main() {
     console.log(`  ${FEATURE_NAMES[k]}: ${weights[k].toFixed(4)}`);
   }
 
-  // Isotonic se ECE > 0.03
-  let isotonic = null;
-  if (valEce > 0.03) {
-    isotonic = fitIsotonic(val, weights, intercept);
-    console.log(`[TRAIN] isotonic fit: ${isotonic.length} blocks`);
-  } else {
-    console.log(`[TRAIN] ECE ${valEce.toFixed(4)} ≤ 0.03 — skipping isotonic`);
-  }
-
   // Save params
   const outPath = path.join(path.dirname(dbPath), 'basket-trained-params.json');
   const params = {
@@ -374,7 +322,6 @@ async function main() {
     features: FEATURE_NAMES,
     weights,
     intercept,
-    isotonic, // null se ECE OK
     rolling_window: ROLLING_WINDOW,
     elo_init: ELO_INIT,
     elo_k: ELO_K,
