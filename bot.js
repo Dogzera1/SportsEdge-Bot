@@ -5371,7 +5371,7 @@ async function _settleCompletedTipsInner() {
 // pra evitar re-envio. Backfill da mig 100 já marcou tips antigas como
 // notificadas — só dispara pra liquidações novas.
 const _SETTLE_NOTIFY_SPORT_PREF = {
-  lol: 'esports', dota2: 'esports', esports: 'esports',
+  lol: 'esports', dota2: 'cs', esports: 'esports',
   cs: 'cs', cs2: 'cs', valorant: 'valorant',
   tennis: 'tennis', football: 'football', basket: 'basket',
   mma: 'mma', darts: 'darts', snooker: 'snooker',
@@ -5420,7 +5420,7 @@ async function notifySettledTips() {
     try {
       const sport = String(tip.sport || '').toLowerCase();
       const prefKey = _SETTLE_NOTIFY_SPORT_PREF[sport] || sport;
-      const tokenSport = (sport === 'lol' || sport === 'dota2') ? 'esports' : sport;
+      const tokenSport = prefKey;
       const token = resolveTipsToken(tokenSport) || resolveTipsToken('esports');
       if (!token) { markStmt.run(tip.id); continue; }
       const emoji = _SETTLE_NOTIFY_EMOJI[sport] || '📌';
@@ -10865,7 +10865,7 @@ async function _runDotaAiShadow(ctx) {
   return _runAiShadow('dota2', ctx, {
     canonicalSport: 'dota2',
     subPrefs: ['dota2', 'dota'],
-    dmTokenEnv: 'TELEGRAM_TOKEN_ESPORTS',
+    dmTokenEnv: 'TELEGRAM_TOKEN_CS',
     displayName: 'Dota 2',
   });
 }
@@ -17225,8 +17225,8 @@ async function pollDota(runOnce = false) {
 async function _pollDotaInner(runOnce = false) {
   const esportsConfig = SPORTS['esports'];
   if (!esportsConfig?.enabled || !esportsConfig?.token) return;
-  // TIPS_UNIFIED_TOKEN sobrescreve esportsConfig pra delivery — tips Dota podem ir pra bot diferente do polling.
-  const token = resolveTipsToken('esports');
+  // Dota tips go out through the CS2 bot (user request 2026-12-21); polling still gates on esports.
+  const token = resolveTipsToken('cs');
   const DOTA_INTERVAL = 4 * 60 * 60 * 1000;
   // Cooldown live adaptativo: 90s quando temos Steam RT (delay ~15s) ou stats live frescas;
   // 3min quando só OpenDota (delay nativo 3min — não vale re-analisar antes).
@@ -17734,7 +17734,7 @@ async function _pollDotaInner(runOnce = false) {
                       stake = mtp.snapStakeUnits(stake * (1 - t.correlationDiscount));
                     }
                     if (!(stake > 0)) continue;
-                    const tokenForMT = resolveTipsToken('esports') || resolveAlertsToken();
+                    const tokenForMT = resolveTipsToken('cs') || resolveAlertsToken();
                     if (!tokenForMT) continue;
                     // 2026-05-06: gate ANTES de buildDM pra usar stake final ajustado.
                     const _gate_dota = await _mtTryRecordAndShouldDm({ sport: 'dota2', match, tip: t, stake, isLive });
@@ -18271,7 +18271,7 @@ Máximo 200 palavras.`;
           const _betBtnDota = _buildTipBetButton('dota2', o, isT1bet ? 't1' : 't2', match, tipStakeAdj, tipOdd);
           let _dmOkDota = false;
           for (const [uid, sports] of subscribedUsers) {
-            if (!sports.has('esports')) continue;
+            if (!sports.has('cs')) continue;
             try { await sendDM(token, uid, _dmStake(msg, rec, 'dota2'), _betBtnDota || undefined); _dmOkDota = true; } catch (_) {}
           }
           if (_dmOkDota) _markDmDispatched(rec.tipId);
@@ -18518,7 +18518,7 @@ async function analyzeDotaMapTip(match, token) {
     } else {
       let _dmOkDotaMap = false;
       for (const [uid, sports] of subscribedUsers) {
-        if (!sports.has('esports')) continue;
+        if (!sports.has('cs')) continue;
         try { await sendDM(token, uid, _dmStake(msg, rec, 'dota2')); _dmOkDotaMap = true; } catch (_) {}
       }
       if (_dmOkDotaMap) _markDmDispatched(rec.tipId);
