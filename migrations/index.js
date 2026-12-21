@@ -3870,6 +3870,24 @@ const migrations = [
       `);
     },
   },
+  {
+    id: '147_dota_live_snapshots_map',
+    up(db) {
+      // Dota live research (does the game state add information beyond Pinnacle's live map line?): the line of the
+      // map in play with its fetch time, the OpenDota game it belongs to, and who won that map, filled after it ends.
+      // map_winner: 1/2 = team1/team2, 0 = result never found.
+      db.exec(`
+        ALTER TABLE dota_live_snapshots ADD COLUMN map_period INTEGER;
+        ALTER TABLE dota_live_snapshots ADD COLUMN pin_map_odds_t1 REAL;
+        ALTER TABLE dota_live_snapshots ADD COLUMN pin_map_odds_t2 REAL;
+        ALTER TABLE dota_live_snapshots ADD COLUMN pin_fetched_at TEXT;
+        ALTER TABLE dota_live_snapshots ADD COLUMN od_match_id TEXT;
+        ALTER TABLE dota_live_snapshots ADD COLUMN team1_radiant INTEGER;
+        ALTER TABLE dota_live_snapshots ADD COLUMN map_winner INTEGER;
+        CREATE INDEX IF NOT EXISTS idx_dota_snap_od_match ON dota_live_snapshots(od_match_id);
+      `);
+    },
+  },
 ];
 
 // Migrations run in DECLARATION order, not ID order: on a DB with pending migrations an out-of-order

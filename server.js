@@ -36891,13 +36891,13 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
     return;
   }
 
-  // Vetor 7 — Dota live snapshot collector + latency analysis
+  // Dota live research dataset (lib/dota-snapshot-collector): how close it is to the Benter test.
   if (p === '/agents/dota-snapshot-analyze') {
     if (!requireAdmin(req, res)) return;
     try {
-      const { analyzeLatency } = require('./lib/dota-snapshot-collector');
-      const days = parseInt(parsed.query.days || '7', 10);
-      sendJson(res, analyzeLatency(db, { days }));
+      const { datasetSummary } = require('./lib/dota-snapshot-collector');
+      const days = parseInt(parsed.query.days || '30', 10);
+      sendJson(res, datasetSummary(db, { days }));
     } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
     return;
   }

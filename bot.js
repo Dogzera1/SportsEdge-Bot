@@ -31247,14 +31247,19 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   setInterval(() => runScraperHealthCron(), 30 * 60 * 1000);
   setTimeout(() => runScraperHealthCron(), 4 * 60 * 1000);
 
-  // Vetor 7 — Dota snapshot collector: cron 60s captura Steam RT + Pinnacle pareados.
-  // Default ON. Desativar via DOTA_SNAPSHOT_ENABLED=false.
+  // Dota live research (lib/dota-snapshot-collector): game state + Pinnacle live lines every 60s; map winners
+  // filled every 10 min. Default ON. Desativar via DOTA_SNAPSHOT_ENABLED=false.
   if (/^(1|true|yes)$/i.test(String(process.env.DOTA_SNAPSHOT_ENABLED ?? 'true'))) {
+    let _dotaSnapTick = 0;
     setInterval(async () => {
       try {
-        const { collectSnapshot } = require('./lib/dota-snapshot-collector');
-        const r = await collectSnapshot(`http://127.0.0.1:${PORT}`, db);
+        const dsc = require('./lib/dota-snapshot-collector');
+        const r = await dsc.collectSnapshot(`http://127.0.0.1:${PORT}`, db);
         if (r?.captured > 0) log('DEBUG', 'DOTA-SNAP', `Captured ${r.captured} snapshots`);
+        if (_dotaSnapTick++ % 10 === 0) {
+          const w = await dsc.fillMapWinners(db);
+          if (w.filled || w.gaveUp) log('INFO', 'DOTA-SNAP', `map winners: ${w.filled} filled, ${w.gaveUp} not found`);
+        }
       } catch (e) { log('WARN', 'DOTA-SNAP', e.message); }
     }, 60 * 1000);
   }
