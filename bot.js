@@ -31355,6 +31355,8 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   // redundante (_wrapCron captura via heartbeat markCronHeartbeat result='error').
   setInterval(_wrapCron('cashout_monitor', runCashoutMonitor), 2 * 60 * 1000);
   setTimeout(_wrapCron('cashout_monitor', runCashoutMonitor), 90 * 1000); // primeiro check 90s pós-boot
+  // AZULAO tips inside the paper rule → DM to the admins (lib/tipster-watch). Information only, places no bet.
+  setInterval(_wrapCron('tipster_watch', () => require('./lib/tipster-watch').tick()), 60 * 1000);
   // CLV e Refresh de Tips agora são chamados internamente pelo runAutoAnalysis
 
 
