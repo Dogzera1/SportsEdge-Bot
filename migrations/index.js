@@ -3888,6 +3888,44 @@ const migrations = [
       `);
     },
   },
+  {
+    id: '148_lol_live_snapshots',
+    up(db) {
+      // LoL twin of dota_live_snapshots (lib/lol-snapshot-collector): Riot live state and series score with Pinnacle's
+      // live series/map lines, all oriented to Pinnacle team1. map_winner: 1/2 = team1/team2, 0 = never found.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS lol_live_snapshots (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          captured_at TEXT NOT NULL,
+          matchup_id TEXT NOT NULL,
+          team1 TEXT NOT NULL,
+          team2 TEXT NOT NULL,
+          league TEXT,
+          riot_match_id TEXT NOT NULL,
+          game_id TEXT NOT NULL,
+          game_number INTEGER,
+          team1_blue INTEGER NOT NULL,
+          game_state TEXT,
+          frame_at TEXT,
+          game_start_at TEXT,
+          gold_t1 INTEGER, gold_t2 INTEGER,
+          kills_t1 INTEGER, kills_t2 INTEGER,
+          towers_t1 INTEGER, towers_t2 INTEGER,
+          dragons_t1 INTEGER, dragons_t2 INTEGER,
+          barons_t1 INTEGER, barons_t2 INTEGER,
+          inhibs_t1 INTEGER, inhibs_t2 INTEGER,
+          series_t1 INTEGER, series_t2 INTEGER,
+          pin_series_odds_t1 REAL, pin_series_odds_t2 REAL,
+          map_period INTEGER,
+          pin_map_odds_t1 REAL, pin_map_odds_t2 REAL,
+          pin_fetched_at TEXT,
+          map_winner INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_lol_snap_game ON lol_live_snapshots(game_id, captured_at);
+        CREATE INDEX IF NOT EXISTS idx_lol_snap_riot_match ON lol_live_snapshots(riot_match_id, game_number);
+      `);
+    },
+  },
 ];
 
 // Migrations run in DECLARATION order, not ID order: on a DB with pending migrations an out-of-order

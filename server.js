@@ -2301,6 +2301,36 @@ async function _recordLiveFairTip(sport, q, move) {
     ` (+${move.deltaPp.toFixed(1)}pp) tip=${tipId || '-'}`);
 }
 
+// Riot series state from the cached schedule (30s TTL): score and status for lib/lol-snapshot-collector.
+async function riotSeriesById(riotMatchId) {
+  const r = await riotGet('/getSchedule?hl=en-US', RIOT_SCHEDULE_TTL_MS).catch(() => null);
+  const ev = (safeParse(r?.body, {})?.data?.schedule?.events || []).find(e => e.match?.id === String(riotMatchId));
+  if (!ev) return null;
+  return { state: ev.state, teams: (ev.match.teams || []).map(t => ({ name: t.name, wins: t.result?.gameWins ?? 0 })) };
+}
+
+// LoL live research snapshots (lib/lol-snapshot-collector): runs with the live Pinnacle refresh; map winners
+// every 10 min. LOL_SNAPSHOT_ENABLED=false turns it off.
+let _lolSnapWinnersAt = 0;
+async function runLolSnapshotCycle() {
+  if (/^(0|false|no)$/i.test(String(process.env.LOL_SNAPSHOT_ENABLED ?? 'true'))) return;
+  const lsc = require('./lib/lol-snapshot-collector');
+  const getJson = async (path) => {
+    const r = await httpGet(`http://127.0.0.1:${PORT}${path}`).catch(() => null);
+    return r?.status === 200 ? safeParse(r.body, null) : null;
+  };
+  const r = await lsc.collectLolSnapshots(db, {
+    entries: async () => require('./lib/lol-live-fair').lolEntriesFromOddsCache(oddsCache),
+    getJson, riotSeries: riotSeriesById,
+  });
+  if (r.captured > 0) log('DEBUG', 'LOL-SNAP', `Captured ${r.captured} snapshots`);
+  if (Date.now() - _lolSnapWinnersAt > 10 * 60e3) {
+    _lolSnapWinnersAt = Date.now();
+    const w = await lsc.fillLolMapWinners(db, { riotSeries: riotSeriesById });
+    if (w.filled || w.gaveUp) log('INFO', 'LOL-SNAP', `map winners: ${w.filled} filled, ${w.gaveUp} not found`);
+  }
+}
+
 async function runLiveFairCycle(sport) {
   if (!_liveFairEnabled(sport)) return;
   const LF = require('./lib/lol-live-fair');
@@ -7293,6 +7323,9 @@ const server = http.createServer(async (req, res) => {
         statsDisabled,
         framesTotal: frames.length,
         dataDelay: frameAge,
+        // Frame times: the window without startingTime holds the game's first frames, so their gap is the game clock.
+        frameAt: best?.rfc460Timestamp || null,
+        firstFrameAt: raw.frames?.[0]?.rfc460Timestamp || null,
         goldTrajectory,
         blueTeam: {
           name: blue?.esportsTeam?.name || 'Blue',
@@ -36891,13 +36924,16 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
     return;
   }
 
-  // Dota live research dataset (lib/dota-snapshot-collector): how close it is to the Benter test.
-  if (p === '/agents/dota-snapshot-analyze') {
+  // Live research datasets (lib/dota-snapshot-collector, lib/lol-snapshot-collector): how close each is to the
+  // Benter test.
+  if (p === '/agents/live-snapshot-analyze') {
     if (!requireAdmin(req, res)) return;
     try {
-      const { datasetSummary } = require('./lib/dota-snapshot-collector');
       const days = parseInt(parsed.query.days || '30', 10);
-      sendJson(res, datasetSummary(db, { days }));
+      sendJson(res, {
+        dota: require('./lib/dota-snapshot-collector').datasetSummary(db, { days }),
+        lol: require('./lib/lol-snapshot-collector').lolDatasetSummary(db, { days }),
+      });
     } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
     return;
   }
@@ -40014,8 +40050,10 @@ server.listen(PORT, BIND_HOST, () => {
       const hasLive = Object.values(oddsCache).some(v => v?.source === 'pinnacle' && v?.isLive);
       // Fetch failure propagates to the cron wrapper; only the alert cycle's own errors are logged here.
       const lol = hasLive
-        ? fetchLoLOddsFromPinnacle().then(() => runLiveFairCycle('lol')
-          .catch(e => log('WARN', 'LOL-LIVE-FAIR', `cycle: ${e.message}`)))
+        ? fetchLoLOddsFromPinnacle().then(() => Promise.all([
+          runLiveFairCycle('lol').catch(e => log('WARN', 'LOL-LIVE-FAIR', `cycle: ${e.message}`)),
+          runLolSnapshotCycle().catch(e => log('WARN', 'LOL-SNAP', e.message)),
+        ]))
         : null;
       // CS2 Pinnacle odds are pulled on demand (3-min cache). With no CS live in a recent cache the
       // cycle idles; the cache is re-read every 10min to catch a match going live.
