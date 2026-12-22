@@ -31377,6 +31377,15 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   setTimeout(_wrapCron('cashout_monitor', runCashoutMonitor), 90 * 1000); // primeiro check 90s pós-boot
   // AZULAO tips inside the paper rule → DM to the admins (lib/tipster-watch). Information only, places no bet.
   setInterval(_wrapCron('tipster_watch', () => require('./lib/tipster-watch').tick()), 60 * 1000);
+  // Claude's blind NBA forecasts, logged for the market-blend test (npm run nba-read). Feeds no tip, EV or stake.
+  setInterval(_wrapCron('nba_read', () => new Promise((resolve, reject) => {
+    require('child_process').execFile(process.execPath, ['scripts/nba-read.js', '--collect'],
+      { cwd: __dirname, windowsHide: true, timeout: 9 * 60 * 1000 }, (err, stdout, stderr) => {
+        if (stdout.trim()) log('INFO', 'NBA-READ', stdout.trim());
+        if (err || stderr.trim()) log('WARN', 'NBA-READ', stderr.trim() || err.message);
+        if (err) reject(err); else resolve();
+      });
+  })), 10 * 60 * 1000);
   // CLV e Refresh de Tips agora são chamados internamente pelo runAutoAnalysis
 
 
