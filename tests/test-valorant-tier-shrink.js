@@ -43,8 +43,15 @@ module.exports = function (t) {
     for (const l of ['Champions Tour 2026: Masters Toronto', 'Valorant Champions 2026', 'Valorant - Masters Toronto']) {
       t.assert(classifyTier('valorant', l) === 'tier1_intl', l);
     }
-    for (const l of ['Valorant Champions Tour 2026: Pacific Stage 1', 'VCT 2026: Americas Stage 2']) {
+    for (const l of ['Valorant Champions Tour 2026: Pacific Stage 1', 'VCT 2026: Americas Stage 2',
+      'Valorant - Pacific Kickoff: SEA Qualifier', 'VCT 2027: America Kickoff - LATAM Final']) {
       t.assert(classifyTier('valorant', l) === 'tier2_franchised', l);
+    }
+  });
+
+  t.test('classifyTier: a regional Challengers stage is not taken for the VCT', () => {
+    for (const l of ['Valorant Challengers 2027: Pacific Stage 1', 'VCT 2023: Challengers League Latin America']) {
+      t.assert(classifyTier('valorant', l) === 'tier3_challengers', l);
     }
   });
 };
