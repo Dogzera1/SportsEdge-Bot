@@ -8166,6 +8166,7 @@ const server = http.createServer(async (req, res) => {
                 t2: String(mapMl.oddsAway),
                 bookmaker: 'Pinnacle',
                 status: mapMl.status,
+                _fetchedAt: mapMl.pricedAtMs,
               };
             }
           } catch(_) {}

@@ -50,6 +50,26 @@ module.exports = function (t) {
     assert.strictEqual(C.clvRegime(5 * 3600 * 1000, false), 'far');
   });
 
+  const mapTip = { market_type: 'MAP1_WINNER', odds_fetched_at: '2026-12-22T13:35:00.000Z' };
+  const at = (min) => Date.parse(mapTip.odds_fetched_at) + min * 60e3;
+
+  t.test('isUsableClvOdds: a map tip rejects the series line', () => {
+    assert.strictEqual(C.isUsableClvOdds(mapTip, { t1: '2.29', seriesOnly: true, _fetchedAt: at(15) }), false);
+  });
+
+  t.test('isUsableClvOdds: a map tip rejects the same CDN copy it was priced from', () => {
+    assert.strictEqual(C.isUsableClvOdds(mapTip, { t1: '2.11', mapMarket: true, _fetchedAt: at(0) }), false);
+  });
+
+  t.test('isUsableClvOdds: a map tip takes a later line of its map', () => {
+    assert.strictEqual(C.isUsableClvOdds(mapTip, { t1: '1.25', mapMarket: true, _fetchedAt: at(15) }), true);
+  });
+
+  t.test('isUsableClvOdds: a series tip takes the series line, not the dropped-match cache', () => {
+    assert.strictEqual(C.isUsableClvOdds({ market_type: 'ML' }, { t1: '1.9' }), true);
+    assert.strictEqual(C.isUsableClvOdds({ market_type: 'ML' }, { t1: '1.9', fallback: 'pinnacle-cache' }), false);
+  });
+
   const mkDb = () => {
     const db = require('better-sqlite3')(':memory:');
     db.exec(`CREATE TABLE market_tips_shadow (id INTEGER PRIMARY KEY, sport TEXT, team1 TEXT, team2 TEXT, league TEXT,

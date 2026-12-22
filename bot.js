@@ -18334,7 +18334,7 @@ Máximo 200 palavras.`;
 // Chamado pelo AUTO-DOTA principal pra cada match live com match.mapOdds.
 // Usa lib/dota-map-model pra calcular P(mapa atual) com live stats OpenDota/Steam RT.
 async function analyzeDotaMapTip(match, token) {
-  const { predictMapWinner } = require('./lib/dota-map-model');
+  const { predictMapWinner, isMapLineFresh } = require('./lib/dota-map-model');
   const DOTA_MAP_MIN_EV = parseFloat(process.env.DOTA_MAP_MIN_EV || '8');
   const DOTA_MAP_MIN_CONF = parseFloat(process.env.DOTA_MAP_MIN_CONF || '0.5');
 
@@ -18352,6 +18352,13 @@ async function analyzeDotaMapTip(match, token) {
   if (prevMap?.tipSent) return;
   const now = Date.now();
   if (prevMap && (now - prevMap.ts < 5 * 60 * 1000)) return; // cooldown 5min
+
+  // No cooldown on this skip: the next cycle may already get a new Pinnacle copy.
+  if (!isMapLineFresh(match.mapOdds, now)) {
+    const ageMin = ((now - match.mapOdds._fetchedAt) / 60000).toFixed(1);
+    log('INFO', 'AUTO-DOTA-MAP', `Skip: mapa ${mapN} ${match.team1} vs ${match.team2} — odd com ${ageMin} min`);
+    return;
+  }
 
   // Staleness guard: confirma que o mapa ainda está em andamento via PandaScore games.
   // Match.score1/score2 do endpoint /dota-matches pode vir de cache de 1-2min,
@@ -18505,7 +18512,7 @@ async function analyzeDotaMapTip(match, token) {
       modelLabel: `dota-map-${mapN} (${pred.factors.map(f => f.name).join('+') || 'base'})`,
       tipReason: pred.reason.slice(0, 160),
       isShadow: isBucketShadowed('dota2', match.league) ? 1 : 0,
-      oddsFetchedAt: null,
+      oddsFetchedAt: match.mapOdds._fetchedAt,
       lineShopOdds: match.mapOdds || null,
       pickSide: pickDir,
       sport: 'dota2',
@@ -31597,9 +31604,11 @@ async function checkCLV(caches = {}) {
         // /odds retorna valor antigo (frequentemente == open) → CLV falsificado.
         // Audit LPL mostrou 6/6 tips com clv=open por este path. Esports only;
         // football/tennis/mma/darts/snooker usam fontes próprias (não /odds).
-        const isFreshOdds = (o) => o && parseFloat(o.t1) > 1 && o.fallback !== 'pinnacle-cache';
+        const { isUsableClvOdds, tipMapNumber } = require('./lib/clv-capture');
+        const isFreshOdds = (o) => isUsableClvOdds(tip, o);
+        const mapParam = tipMapNumber(tip) ? `&map=${tipMapNumber(tip)}` : '';
         if (sport === 'esports') {
-          const o = await serverGet(`/odds?team1=${encodeURIComponent(tip.participant1)}&team2=${encodeURIComponent(tip.participant2)}&game=lol`).catch(() => null);
+          const o = await serverGet(`/odds?team1=${encodeURIComponent(tip.participant1)}&team2=${encodeURIComponent(tip.participant2)}&game=lol${mapParam}`).catch(() => null);
           if (isFreshOdds(o)) {
             clvOdds = (norm(tip.tip_participant) === norm(tip.participant1)) ? o.t1 : o.t2;
           }
@@ -31689,12 +31698,12 @@ async function checkCLV(caches = {}) {
             clvOdds = (norm(tip.tip_participant) === norm(tip.participant1)) ? o.t1 : o.t2;
           }
         } else if (sport === 'lol') {
-          const o = await serverGet(`/odds?team1=${encodeURIComponent(tip.participant1)}&team2=${encodeURIComponent(tip.participant2)}&game=lol`).catch(() => null);
+          const o = await serverGet(`/odds?team1=${encodeURIComponent(tip.participant1)}&team2=${encodeURIComponent(tip.participant2)}&game=lol${mapParam}`).catch(() => null);
           if (isFreshOdds(o)) {
             clvOdds = (norm(tip.tip_participant) === norm(tip.participant1)) ? o.t1 : o.t2;
           }
         } else if (sport === 'dota2') {
-          const o = await serverGet(`/odds?team1=${encodeURIComponent(tip.participant1)}&team2=${encodeURIComponent(tip.participant2)}&game=dota2`).catch(() => null);
+          const o = await serverGet(`/odds?team1=${encodeURIComponent(tip.participant1)}&team2=${encodeURIComponent(tip.participant2)}&game=dota2${mapParam}`).catch(() => null);
           if (isFreshOdds(o)) {
             clvOdds = (norm(tip.tip_participant) === norm(tip.participant1)) ? o.t1 : o.t2;
           }
