@@ -30,6 +30,7 @@ const apiFootball   = require('./lib/api-football');
 const { tennisSinglePlayerNameMatch, tennisPairMatchesPlayers } = require('./lib/tennis-match');
 const { nameMatches } = require('./lib/name-match');
 const { LOL_ALIASES, CS_ALIASES } = require('./lib/esports-aliases');
+const { teamForm, headToHead } = require('./lib/team-form');
 const { getLeagueTier } = require('./lib/league-tier');
 // Report-only tennis tier labels for /admin/tips-by-confidence and /admin/tips-by-format.
 const _TENNIS_TIER_LABELS = ['tier1_slam_masters', 'tier2_atp_wta_main', 'tier3_challenger_itf'];
@@ -4949,47 +4950,8 @@ const EXPENSIVE_ROUTES = new Set([
 
 /** Forma + H2H (mesma lógica que /team-form, /h2h). */
 function lolEnrichmentFromDb(t1, t2, game = 'lol') {
-  const days = 45;
-  const limit = 10;
-  const formFor = (team) => {
-    if (!team) return { wins: 0, draws: 0, losses: 0, winRate: 0, streak: '—', recent: [] };
-    let rows = stmts.getTeamFormCustom.all(team, team, game, days, limit);
-    if (!rows.length) {
-      const fuzzy = `%${team}%`;
-      rows = stmts.getTeamFormFuzzyCustom.all(fuzzy, fuzzy, game, days, limit);
-    }
-    if (!rows.length) return { wins: 0, draws: 0, losses: 0, winRate: 0, streak: '—', recent: [] };
-    let wins = 0, losses = 0, draws = 0, streak = '', streakCount = 0;
-    const recent = [];
-    let streakActive = true;
-    for (const r of rows) {
-      const isDraw = r.winner && norm(r.winner) === 'draw';
-      const won = !isDraw && norm(r.winner) === norm(team);
-      const resChar = won ? 'W' : (isDraw ? 'D' : 'L');
-      recent.push(resChar);
-      if (won) wins++; else if (isDraw) draws++; else losses++;
-      if (streakActive) {
-        if (streak === '') { streak = resChar; streakCount = 1; }
-        else if (streak === resChar) streakCount++;
-        else streakActive = false;
-      }
-    }
-    return { wins, draws, losses, winRate: Math.round((wins / rows.length) * 100), streak: `${streakCount}${streak}`, recent };
-  };
-  const form1 = formFor(t1);
-  const form2 = formFor(t2);
-  let rows = stmts.getH2HCustom.all(t1, t2, t2, t1, game, days, limit);
-  if (!rows.length) {
-    rows = stmts.getH2HFuzzyCustom.all(`%${t1}%`, `%${t2}%`, `%${t2}%`, `%${t1}%`, game, days, limit);
-  }
-  let t1w = 0, t2w = 0;
-  for (const r of rows) {
-    const isDraw = r.winner && norm(r.winner) === 'draw';
-    if (norm(r.winner) === norm(t1)) t1w++;
-    else if (!isDraw) t2w++;
-  }
-  const h2h = { totalMatches: rows.length, t1Wins: t1w, t2Wins: t2w };
-  return { form1, form2, h2h };
+  const { rows: _rows, ...h2h } = headToHead(db, { team1: t1, team2: t2, game });
+  return { form1: teamForm(db, { team: t1, game }), form2: teamForm(db, { team: t2, game }), h2h };
 }
 
 /** WR médio pro play por lado + linha por rota (espelha lógica do bot / champ-winrates). */
@@ -37771,35 +37733,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
     const limit = parseInt(parsed.query.limit) || 10;
     if (!team) { sendJson(res, { error: 'team param required' }, 400); return; }
 
-    // Tentativa 1: match exato
-    let rows = stmts.getTeamFormCustom.all(team, team, game, days, limit);
-
-    // Tentativa 2: match parcial (LIKE) — captura divergências de nome como
-    // "Hanwha Life" vs "Hanwha Life Esports" ou "T1" vs "T1 Academy"
-    if (!rows.length) {
-      const fuzzy = `%${team}%`;
-      rows = stmts.getTeamFormFuzzyCustom.all(fuzzy, fuzzy, game, days, limit);
-    }
-
-    if (!rows.length) { sendJson(res, { wins: 0, draws: 0, losses: 0, winRate: 0, streak: '—', recent: [] }); return; }
-    let wins = 0, losses = 0, draws = 0, streak = '', streakCount = 0;
-    const recent = [];
-    let streakActive = true;
-    for (const r of rows) {
-      const isDraw = r.winner && norm(r.winner) === 'draw';
-      const won = !isDraw && norm(r.winner) === norm(team);
-      const resChar = won ? 'W' : (isDraw ? 'D' : 'L');
-      recent.push(resChar);
-
-      if (won) wins++; else if (isDraw) draws++; else losses++;
-      
-      if (streakActive) {
-        if (streak === '') { streak = resChar; streakCount = 1; }
-        else if (streak === resChar) streakCount++;
-        else streakActive = false;
-      }
-    }
-    sendJson(res, { wins, draws, losses, winRate: Math.round((wins / rows.length) * 100), streak: `${streakCount}${streak}`, recent });
+    sendJson(res, teamForm(db, { team, game, days, limit }));
     return;
   }
 
@@ -37810,31 +37744,14 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
     const limit = parseInt(parsed.query.limit) || 10;
     if (!t1 || !t2) { sendJson(res, { totalMatches: 0, t1Wins: 0, t2Wins: 0 }); return; }
 
-    // Tentativa 1: match exato
-    let rows = stmts.getH2HCustom.all(t1, t2, t2, t1, game, days, limit);
-
-    // Tentativa 2: match parcial
-    if (!rows.length) {
-      rows = stmts.getH2HFuzzyCustom.all(`%${t1}%`, `%${t2}%`, `%${t2}%`, `%${t1}%`, game, days, limit);
-    }
-
-    let t1w = 0, t2w = 0;
-    const results = rows.map(r => {
-      const isDraw = r.winner && norm(r.winner) === 'draw';
-      if (norm(r.winner) === norm(t1)) t1w++;
-      else if (!isDraw) t2w++;
-
-      let hG = 0, aG = 0;
-      if (r.final_score && r.final_score.includes('-')) {
-        const parts = r.final_score.split('-');
-        hG = parseInt(parts[0]) || 0;
-        aG = parseInt(parts[1]) || 0;
-      }
+    const { rows, ...h2h } = headToHead(db, { team1: t1, team2: t2, game, days, limit });
+    const results = rows.map((r) => {
+      const [hG, aG] = r.final_score?.includes('-') ? r.final_score.split('-').map((x) => parseInt(x, 10) || 0) : [0, 0];
       // 2026-05-01: incluir league no payload pra surface-specific H2H ensemble.
       // Tennis H2H weighing by surface match (clay vs hard vs grass) move-edge real.
       return { home: r.team1, away: r.team2, homeGoals: hG, awayGoals: aG, date: r.resolved_at, league: r.league || null };
     });
-    sendJson(res, { totalMatches: rows.length, t1Wins: t1w, t2Wins: t2w, results });
+    sendJson(res, { ...h2h, results });
     return;
   }
 

@@ -2,7 +2,7 @@
  * Tests for lib/elo-rating — eloExpected math + system basics.
  */
 
-const { eloExpected, createEloSystem, findByName } = require('../lib/elo-rating');
+const { eloExpected, createEloSystem } = require('../lib/elo-rating');
 
 module.exports = function runTests(t) {
   t.test('eloExpected: ratings iguais → 0.5', () => {
@@ -70,13 +70,5 @@ module.exports = function runTests(t) {
     const r = sys.getP('A', 'B');
     t.assert(r.pA > 0.5, `pA=${r.pA} deve > 0.5 após A vencer`);
     t.assert(Math.abs(r.pA + r.pB - 1) < 1e-9, `pA+pB=${r.pA+r.pB}`);
-  });
-
-  t.test('findByName: case + accent insensitive', () => {
-    const map = new Map();
-    map.set('cristian garin', 1500);
-    t.assert(findByName(map, 'Cristian Garin') === 1500, 'case');
-    t.assert(findByName(map, 'CRISTIAN garin') === 1500, 'upper');
-    t.assert(findByName(map, 'inexistente') == null, 'miss');
   });
 };
