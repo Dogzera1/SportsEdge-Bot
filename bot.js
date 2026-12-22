@@ -26026,7 +26026,9 @@ async function runAutoBasket() {
       if (odd1 <= 1.01 || odd2 <= 1.01) continue;
       // The Elo/trained blend sits 10-15pp off Pinnacle: keep 30% of its gap to the devigged line
       // (lib/edge-shrink, BASKET_ML_EDGE_SHRINK / BASKET_MT_EDGE_SHRINK override).
-      pHome = require('./lib/edge-shrink').anchorTwoWay('basket', 'ml', pHome, odd1, odd2);
+      const pHomeRaw = pHome;
+      const { anchorTwoWay, devigTwoWay } = require('./lib/edge-shrink');
+      pHome = anchorTwoWay('basket', 'ml', pHome, odd1, odd2);
       pAway = 1 - pHome;
       const ev1 = pHome * odd1 - 1;
       const ev2 = pAway * odd2 - 1;
@@ -26057,6 +26059,22 @@ async function runAutoBasket() {
       if (pickOdd > maxOdd) {
         analyzedBasket.set(key, { ts: now, tipSent: false });
         log('INFO', 'AUTO-BASKET', `Longshot cap: ${pickTeam} @ ${pickOdd} > ${maxOdd} (P=${(pickP*100).toFixed(1)}% EV=${evPct.toFixed(1)}%)`);
+        continue;
+      }
+
+      // The anchor hides a raw model far from Pinnacle, and at long odds what is left still reads as a big EV
+      // (Clippers @4.60, 2026-12-21: raw 38% vs fair 21%, EV +22%). The model sees no injuries or lineups.
+      const fairHome = devigTwoWay(odd1, odd2);
+      const maxDivBasket = parseFloat(process.env.BASKET_MAX_DIVERGENCE_PP ?? '15');
+      const div = _sharpDivergenceGate({
+        oddsObj: match.odds, modelP: pickP, maxPp: maxDivBasket,
+        rawModelP: direction === 't1' ? pHomeRaw : 1 - pHomeRaw,
+        impliedP: direction === 't1' ? fairHome : 1 - fairHome,
+        context: { sport: 'basket', league: match.league || '', teams: `${match.team1} vs ${match.team2}` },
+      });
+      if (!div.ok) {
+        log('INFO', 'AUTO-BASKET', `Tip rejeitada (${match.team1} vs ${match.team2}): ${div.reason}`);
+        analyzedBasket.set(key, { ts: now, tipSent: false });
         continue;
       }
 
@@ -26121,6 +26139,8 @@ async function runAutoBasket() {
           { gate: 'league_allowed', passed: true, value: match.league || 'nba', threshold: 'isLeagueBlocked(basket,ML)=false' },
           { gate: 'kelly_positive', passed: true, value: stakeAdj + 'u', threshold: '> 0u' },
           { gate: 'elo_rating_diff', passed: true, value: Math.round(elo?.ratingDiff ?? 0), threshold: 'sample size + edge available' },
+          { gate: 'sharp_divergence', passed: true, value: div.divPp == null ? null : `${div.divPp.toFixed(1)}pp`,
+            threshold: maxDivBasket },
           { gate: 'trained_used', passed: true, value: hasTrained ? `trained pH=${(trained.pHome*100).toFixed(1)}%` : 'elo_only', threshold: 'hasTrained + confidence > 0.4' },
         ],
       }, 'basket');
