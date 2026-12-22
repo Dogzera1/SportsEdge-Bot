@@ -40,3 +40,6 @@ dm_cooldowns.json.tmp
 
 # eval baselines are derived from the local DB
 eval/
+
+# local permissions file; it once carried API keys into the public repo
+.claude/settings.local.json
