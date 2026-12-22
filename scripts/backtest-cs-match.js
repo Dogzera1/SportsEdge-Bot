@@ -1,6 +1,6 @@
 'use strict';
 // Point-in-time Elo replay for the CS match predictor (display-only).
-// Predicts P(team1 wins); getP() BEFORE rate() (no leakage). Mirrors backtest-dota-match.js.
+// Predicts P(team1 wins); getP() BEFORE rate() (no leakage).
 const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
