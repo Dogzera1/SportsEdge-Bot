@@ -1513,32 +1513,11 @@ async function getValorantMatchesCombined() {
     const normTeam = s => String(_expandValAlias(s) || '').toLowerCase()
       .normalize('NFD').replace(/[̀-ͯ]/g, '')
       .replace(/[^a-z0-9]/g,'');
-    const _pairMatch = (n1, n2, pn1, pn2) => {
-      const fwd = (pn1.includes(n1) || n1.includes(pn1)) && (pn2.includes(n2) || n2.includes(pn2));
-      if (fwd) return true;
-      // Swap: source pode ter team order reverso
-      return (pn1.includes(n2) || n2.includes(pn1)) && (pn2.includes(n1) || n1.includes(pn2));
-    };
+    const { teamOrder, mergePandaMatch } = require('./lib/panda-score-merge');
+    for (const om of pinMatches) mergePandaMatch(om, psMatches, normTeam);
 
-    for (const om of pinMatches) {
-      const n1 = normTeam(om.team1), n2 = normTeam(om.team2);
-      const ps = psMatches.find(p => _pairMatch(n1, n2, normTeam(p.team1), normTeam(p.team2)));
-      if (ps) {
-        om.format = ps.format;
-        om.leagueSlug = ps.leagueSlug || '';
-        // _pairMatch also accepts the reversed order: keep score1 = Pinnacle's team1.
-        const pn1 = normTeam(ps.team1);
-        const sameOrder = pn1.includes(n1) || n1.includes(pn1);
-        om.score1 = sameOrder ? ps.score1 : ps.score2; om.score2 = sameOrder ? ps.score2 : ps.score1;
-        om._psId = ps._psId || null;
-      }
-    }
-
-    const liveFromPs = psMatches.filter(p => {
-      if (p.status !== 'live') return false;
-      const pn1 = normTeam(p.team1), pn2 = normTeam(p.team2);
-      return !pinMatches.some(om => _pairMatch(normTeam(om.team1), normTeam(om.team2), pn1, pn2));
-    });
+    const liveFromPs = psMatches.filter(p => p.status === 'live'
+      && !pinMatches.some(om => teamOrder(om, p, normTeam)));
 
     const combined = [...liveFromPs, ...pinMatches];
     combined.sort((a, b) => {
@@ -8231,39 +8210,13 @@ const server = http.createServer(async (req, res) => {
         const base = String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
         return Object.keys(CS_ALIASES).find(k => CS_ALIASES[k].includes(base)) || base;
       };
-      // Match cruzado: aceita inclusão OU igualdade pós-alias.
-      const teamsMatch = (a1, a2, b1, b2) =>
-        (a1 === b1 || a1.includes(b1) || b1.includes(a1)) &&
-        (a2 === b2 || a2.includes(b2) || b2.includes(a2));
-
-      // Enriquece Pinnacle com formato/score do PandaScore (testa ambas ordens — PS pode inverter t1/t2)
-      for (const om of pinMatches) {
-        const n1 = normTeam(om.team1), n2 = normTeam(om.team2);
-        let swapped = false;
-        const ps = psMatches.find(p => {
-          const pn1 = normTeam(p.team1), pn2 = normTeam(p.team2);
-          if (teamsMatch(n1, n2, pn1, pn2)) { swapped = false; return true; }
-          if (teamsMatch(n1, n2, pn2, pn1)) { swapped = true; return true; }
-          return false;
-        });
-        if (ps) {
-          om.format = ps.format;
-          om.leagueSlug = ps.leagueSlug || '';
-          // PandaScore can list the teams the other way round: keep score1 = Pinnacle's team1.
-          om.score1 = swapped ? ps.score2 : ps.score1; om.score2 = swapped ? ps.score1 : ps.score2;
-          om._psId = ps._psId || null;
-        }
-      }
+      // Enriquece Pinnacle com formato/score do PandaScore
+      const { teamOrder, mergePandaMatch } = require('./lib/panda-score-merge');
+      for (const om of pinMatches) mergePandaMatch(om, psMatches, normTeam);
 
       // Live PS sem odds Pinnacle → inclui mesmo assim
-      const liveFromPs = psMatches.filter(p => {
-        if (p.status !== 'live') return false;
-        const pn1 = normTeam(p.team1), pn2 = normTeam(p.team2);
-        return !pinMatches.some(om => {
-          const n1 = normTeam(om.team1), n2 = normTeam(om.team2);
-          return teamsMatch(n1, n2, pn1, pn2) || teamsMatch(n1, n2, pn2, pn1);
-        });
-      });
+      const liveFromPs = psMatches.filter(p => p.status === 'live'
+        && !pinMatches.some(om => teamOrder(om, p, normTeam)));
 
       const combined = [...liveFromPs, ...pinMatches];
       combined.sort((a, b) => {

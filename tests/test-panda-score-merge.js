@@ -25,7 +25,12 @@ module.exports = function (t) {
     assert.strictEqual(om.score1, undefined);
   });
 
-  t.test('teamOrder: a name that normalizes to nothing matches no team', () => {
+  t.test('teamOrder: a name that normalizes to nothing does not match every team', () => {
     assert.strictEqual(teamOrder({ team1: 'Spirit', team2: 'Tundra' }, { team1: '???', team2: 'Tundra' }, norm), null);
+  });
+
+  t.test('teamOrder: a non-Latin name still matches itself', () => {
+    const a = { team1: '雨のち晴れ', team2: 'MIIL AXELIA' };
+    assert.strictEqual(teamOrder(a, { team1: 'AXELIA', team2: '雨のち晴れ' }, norm), 'swapped');
   });
 };
