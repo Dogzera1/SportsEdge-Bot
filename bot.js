@@ -17487,7 +17487,11 @@ async function _pollDotaInner(runOnce = false) {
       // maxDivergence: Dota tier-2 com small-sample (3-0 vs 0-3) infla modelP; clamp a ±15pp
       // impede a IA de derivar EV absurdo (>50%) que o sanity gate em bot.js rejeita.
       const dotaMaxDiv = parseFloat(process.env.DOTA_ML_MAX_DIVERGENCE ?? '0.15') || 0.15;
-      const mlResult = esportsPreFilter(match, o, enrich, isLive, dotaLiveContext, null, stmts, { maxDivergence: dotaMaxDiv, sport: 'dota2' });
+      // Pre-match the model is the Elo. Live keeps form/H2H as a nudge on the price: the price carries the score and
+      // the gold, the Elo does not, so mixing it in would read a lead as an edge on the other side.
+      const dotaElo = isLive ? null : require('./lib/dota-ml').getDotaElo(db, match.team1, match.team2);
+      const mlResult = esportsPreFilter(match, o, enrich, isLive, dotaLiveContext, null, stmts,
+        { maxDivergence: dotaMaxDiv, sport: 'dota2', elo: dotaElo });
       // A failed ML prefilter stops only the ML path (after the MT scan below), like LoL/CS/Val:
       // the MT scan prices off mlResult.modelP1, which the prefilter computes either way.
       const _dotaMlPrefilterFail = !mlResult.pass;
@@ -17724,7 +17728,7 @@ async function _pollDotaInner(runOnce = false) {
         timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
       }) : '—';
 
-      const fairLabel = hasModelData ? 'P modelo (forma+H2H)' : 'Fair odds (de-juice)';
+      const fairLabel = hasModelData ? `P modelo (${isLive ? 'forma+H2H' : 'Elo'})` : 'Fair odds (de-juice)';
       // EV threshold per-sport (Dota2 lift ≈4% → 7% default; override DOTA_EV_THRESHOLD).
       // +1 sem model data (signal fraco).
       const evBaseDota = parseFloat(process.env.DOTA_EV_THRESHOLD || getEvThreshold('dota2'));

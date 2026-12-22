@@ -58,10 +58,13 @@ module.exports = function (t) {
     db.close();
   });
 
-  t.test('cs/dota match labs use K 64/32', () => {
-    for (const g of ['cs', 'dota']) {
-      const { kBase, kMin } = require(`../lib/${g}-match-meta.json`).eloConfig;
-      assert.deepStrictEqual({ kBase, kMin }, { kBase: 64, kMin: 32 }, `${g} lab eloConfig`);
-    }
+  t.test('dota-ml Elo K defaults 64/32 over 40 games', () => {
+    const { computeEloFromDB } = require('../lib/dota-ml');
+    assertK(kSteps(computeEloFromDB, (m, n) => m.get(n).elo, 'dota2', 40), 64, 32);
+  });
+
+  t.test('cs match lab uses K 64/32', () => {
+    const { kBase, kMin } = require('../lib/cs-match-meta.json').eloConfig;
+    assert.deepStrictEqual({ kBase, kMin }, { kBase: 64, kMin: 32 });
   });
 };

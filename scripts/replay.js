@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * npm run replay -- <football|cs|valorant|basket> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--min-n 20] [--save-baseline]
+ * npm run replay -- <football|cs|valorant|dota2|basket> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--min-n 20] [--save-baseline]
  *   [--json]
  *   football: [--fold-days 7] [--years-back N] [--min-games N]
- *   cs/valorant: [--k-base N] [--k-min N] [--k-scale N] [--min-games N]
+ *   cs/valorant/dota2: [--k-base N] [--k-min N] [--k-scale N] [--min-games N]
  *   basket: [--model current|ratings|both] [--tune-to YYYY-MM-DD] [--half-life N --lambda N] [--min-games N]
  *     NBA margin/total market model (lib/basket-trained) vs the opponent-adjusted candidate (lib/basket-ratings),
  *     and vs Pinnacle's main spread where logged
@@ -26,8 +26,8 @@ const flag = (name) => args.includes(`--${name}`);
 const ROOT = path.join(__dirname, '..');
 const DB_PATH = (process.env.DB_PATH || path.join(ROOT, 'sportsedge.db')).trim();
 const model = args[0];
-if (!['football', 'cs', 'valorant', 'basket'].includes(model)) {
-  console.error('usage: npm run replay -- <football|cs|valorant|basket> [options]');
+if (!['football', 'cs', 'valorant', 'dota2', 'basket'].includes(model)) {
+  console.error('usage: npm run replay -- <football|cs|valorant|dota2|basket> [options]');
   process.exit(1);
 }
 const BASELINE = path.join(ROOT, 'eval', `replay-${model}.json`);
@@ -187,8 +187,9 @@ function printBasket(r) {
   }
 }
 
-const RUN = { football: runFootball, cs: runEsports, valorant: runEsports, basket: runBasket };
-const PRINT = { football: printFootball, cs: printEsports, valorant: printEsports, basket: printBasket };
+const RUN = { football: runFootball, cs: runEsports, valorant: runEsports, dota2: runEsports, basket: runBasket };
+const PRINT = { football: printFootball, cs: printEsports, valorant: printEsports, dota2: printEsports,
+  basket: printBasket };
 const r = RUN[model]();
 if (flag('json')) { process.stdout.write(JSON.stringify(r, null, 2)); process.exit(0); }
 PRINT[model](r);

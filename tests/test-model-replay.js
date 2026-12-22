@@ -61,8 +61,8 @@ module.exports = function (t) {
     const gain = (score, marginK) => rateResultsElo([{ team1: 'A', team2: 'B', winner: 'A', final_score: score }],
       { kBase: 64, kMin: 32, kScale: 40, marginK }).get('A').elo - 1500;
     const mk = { sweep: 1.25, dropped: 0.8 };
-    const got = ['Bo3 2-0', 'Bo3 2-1', 'Bo5 1-3', 'Bo1 1-0', 'Bo3 0-0', null].map((s) => gain(s, mk));
-    [40, 25.6, 25.6, 32, 32, 32].forEach((want, i) => t.assert(Math.abs(got[i] - want) < 1e-9, `${i}: ${got[i]}`));
+    const got = ['Bo3 2-0', 'Bo3 2-1', 'Bo5 1-3', 'Bo1 1-0', 'Bo3 0-0', null, 'Bo2 2-0', 'Bo2 1-1'].map((s) => gain(s, mk));
+    [40, 25.6, 25.6, 32, 32, 32, 40, 32].forEach((want, i) => t.assert(Math.abs(got[i] - want) < 1e-9, `${i}: ${got[i]}`));
     t.assert(gain('Bo3 2-0') === 32, 'no marginK: plain update');
   });
 };
