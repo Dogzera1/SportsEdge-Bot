@@ -2293,7 +2293,8 @@ async function _recordLiveFairTip(sport, q, move) {
       adminIds: String(process.env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean),
       token: String(process.env[_LIVE_FAIR_SPORTS[sport].tokenEnv] || '').trim(),
       text: sd.liveFairShadowText({ sport, team1: q.team1, team2: q.team2, league: q.league, marketLabel,
-        pick: p.pick, minOdd: p.minOdd, fairP: p.fairP, stake, tipId }),
+        pick: p.pick, minOdd: p.minOdd, fairP: p.fairP, stake, tipId,
+        history: sport === 'cs' && !recordedReal ? sd.liveFairHistory(db, sport, record.market_type) : null }),
       send,
     });
     if (r.errors.length) log('WARN', tag, `${recordedReal ? 'real' : 'shadow'} DM: ${r.errors.join('; ')}`);

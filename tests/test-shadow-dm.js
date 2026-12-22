@@ -64,4 +64,26 @@ module.exports = async function (t) {
     t.assert(text.includes('CS2') && text.includes('ao vivo') && text.includes('fnatic x PCIFIC'), text);
     t.assert(text.includes('PCIFIC — Mapa 3 (série 1-1) @ ≥3.82') && text.includes('#177'), text);
   });
+
+  await t.test('shadow-dm: paper ticket history counts only settled shadow tips of that sport', () => {
+    const db = new (require('better-sqlite3'))(':memory:');
+    db.exec(`CREATE TABLE tips (sport, is_live, model_label, market_type, result, odds, is_shadow, archived);
+      INSERT INTO tips VALUES ('cs',1,'cs-live-fair','MAP1_WINNER','win',1.8,1,0),
+        ('cs',1,'cs-live-fair','ML','loss',1.5,1,0), ('cs',1,'cs-live-fair','ML',NULL,1.5,1,0),
+        ('cs',1,'cs-live-fair','MAP1_WINNER','win',9,1,1), ('cs',1,'cs-live-fair','MAP1_WINNER','win',9,0,0),
+        ('lol',1,'lol-live-fair','MAP1_WINNER','win',9,1,0)`);
+    const h = sd.liveFairHistory(db, 'cs', 'MAP1_WINNER');
+    db.close();
+    t.assert(h.n === 1 && Math.abs(h.units - 0.8) < 1e-9 && h.totalN === 2 && Math.abs(h.totalUnits + 0.2) < 1e-9,
+      JSON.stringify(h));
+  });
+
+  await t.test('shadow-dm: paper ticket shows value, return and a losing market, without any link', () => {
+    const text = sd.liveFairShadowText({ sport: 'cs', team1: 'A', team2: 'B', league: 'CCT', marketLabel: 'Série',
+      pick: 'A', minOdd: 1.7, fairP: 0.6, stake: '1u', tipId: 1,
+      history: { marketType: 'ML', n: 23, units: -8.5, totalN: 91, totalUnits: -8.3 } });
+    t.assert(text.includes('Se ganhar: +R$ 7,00 | Se perder: -R$ 10,00'), text);
+    t.assert(text.includes('-37% em 23 tips (⚠️ no prejuízo até agora)') && text.includes('-R$ 83,00 em 91'), text);
+    t.assert(!/https?:/.test(text), text);
+  });
 };
