@@ -6,6 +6,7 @@
  *
  * Diferente de copiar o .db direto: VACUUM INTO produz arquivo único snapshot
  * mesmo com WAL ativo (consolida WAL → main DB). Sem race com escritas live.
+ * O backup diário é gravado em gzip (~1/4 do tamanho). Restaurar: gunzip -k sportsedge_<stamp>.db.gz
  *
  * Uso CLI:
  *   node scripts/backup-db.js                          # snapshot pra backups/
@@ -20,6 +21,8 @@
 
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
+const { pipeline } = require('stream/promises');
 const Database = require('better-sqlite3');
 
 function _argVal(name, def = null) {
@@ -44,6 +47,8 @@ function _ensureBackupDir(dir) {
   }
 }
 
+const BACKUP_FILE_RE = /^sportsedge_\d{8}-\d{4}\.db(\.gz)?$/;
+
 function _formatStamp(d = new Date()) {
   // YYYYMMDD-HHMM (UTC) — ordenable lexicograficamente, não colide em <1min runs.
   const pad = n => String(n).padStart(2, '0');
@@ -63,7 +68,7 @@ function _humanBytes(n) {
  *
  * @param {object} opts
  * @param {string} [opts.source]    — caminho do DB origem (default: DB_PATH env)
- * @param {string} [opts.dest]      — caminho destino (default: backups/sportsedge_<stamp>.db)
+ * @param {string} [opts.dest]      — caminho destino (default: backups/sportsedge_<stamp>.db.gz; .gz = comprimido)
  * @param {number} [opts.keepDays=7] — retenção (deleta backups mais velhos)
  * @param {boolean} [opts.silent]   — sem console.log
  */
@@ -87,7 +92,7 @@ async function runBackup(opts = {}) {
   }
   const dest = opts.dest
     ? path.resolve(opts.dest)
-    : path.join(backupDir, `sportsedge_${_formatStamp()}.db`);
+    : path.join(backupDir, `sportsedge_${_formatStamp()}.db.gz`);
 
   // Se destino já existe, abortar pra não sobrescrever silenciosamente.
   if (fs.existsSync(dest)) {
@@ -97,8 +102,13 @@ async function runBackup(opts = {}) {
   // VACUUM INTO requer abrir DB em modo read-write — abre em readonly não funciona.
   // Mas como SQLite suporta múltiplos readers + 1 writer, podemos abrir paralelo
   // ao bot rodando. Risco mínimo de lock se busy_timeout permitir 5s.
+  // The raw snapshot stays next to the DB: written in a OneDrive backup folder it would be uploaded too.
+  const gz = dest.endsWith('.gz');
+  const snapshot = gz ? `${source}.backup-tmp` : dest;
+  const part = `${dest}.part`;
   let db;
   try {
+    if (gz) fs.rmSync(snapshot, { force: true }); // left by a run that was killed
     db = new Database(source, { fileMustExist: true });
     db.pragma('busy_timeout = 10000');
     // VACUUM INTO escapa via prepared statement seguro — path em string literal.
@@ -108,12 +118,12 @@ async function runBackup(opts = {}) {
     // 2026-05-06: bloqueio explícito de `..` (path traversal). Antes regex char
     // permitia "../../../etc/passwd" — VACUUM INTO escreveria onde quisermos
     // que apontasse. CLI argv pode vir de hook envoy externo.
-    if (!/^[\w\-./:\\ ]+$/.test(dest) || dest.includes('..')) {
+    if (![dest, snapshot].every((p) => /^[\w\-./:\\ ]+$/.test(p) && !p.includes('..'))) {
       db.close();
       return { ok: false, reason: 'unsafe_dest_chars_or_traversal', dest };
     }
     // Escape single quotes in path (Windows users).
-    const escaped = dest.replace(/'/g, "''");
+    const escaped = snapshot.replace(/'/g, "''");
     db.exec(`VACUUM INTO '${escaped}'`);
     // Checkpoint TRUNCATE: força WAL flush + shrink. Sem isso, journal pode
     // crescer entre backups quando journal_size_limit não consegue compactar
@@ -128,8 +138,14 @@ async function runBackup(opts = {}) {
       }
     } catch (_) { /* best-effort */ }
     db.close();
+    if (gz) {
+      await pipeline(fs.createReadStream(snapshot), zlib.createGzip({ level: 1 }), fs.createWriteStream(part));
+      fs.renameSync(part, dest);
+      fs.rmSync(snapshot, { force: true });
+    }
   } catch (e) {
     if (db) try { db.close(); } catch (_) {}
+    if (gz) for (const f of [snapshot, part]) try { fs.rmSync(f, { force: true }); } catch (_) {}
     return { ok: false, reason: 'vacuum_failed', error: e.message, dest };
   }
 
@@ -143,7 +159,7 @@ async function runBackup(opts = {}) {
     const cutoffMs = Date.now() - keepDays * 86400 * 1000;
     const files = fs.readdirSync(backupDir);
     for (const f of files) {
-      if (!/^sportsedge_\d{8}-\d{4}\.db$/.test(f)) continue; // só formato padrão
+      if (!BACKUP_FILE_RE.test(f)) continue; // só formato padrão
       const fp = path.join(backupDir, f);
       try {
         const st = fs.statSync(fp);
@@ -171,7 +187,7 @@ async function runBackup(opts = {}) {
     const compressionPct = sourceStat.size > 0
       ? ((1 - destStat.size / sourceStat.size) * 100).toFixed(1)
       : '0';
-    console.log(`[backup-db] ${path.basename(dest)} | ${_humanBytes(destStat.size)} (${compressionPct}% smaller via VACUUM) | ${out.duration_ms}ms${swept.length ? ` | swept ${swept.length} old (>${keepDays}d)` : ''}`);
+    console.log(`[backup-db] ${path.basename(dest)} | ${_humanBytes(destStat.size)} (${compressionPct}% smaller) | ${out.duration_ms}ms${swept.length ? ` | swept ${swept.length} old (>${keepDays}d)` : ''}`);
   }
   return out;
 }
@@ -208,7 +224,7 @@ function lastBackupAgeMs() {
     const dir = _defaultBackupDir();
     let newest = 0;
     for (const f of fs.readdirSync(dir)) {
-      if (!/^sportsedge_\d{8}-\d{4}\.db$/.test(f)) continue;
+      if (!BACKUP_FILE_RE.test(f)) continue;
       newest = Math.max(newest, fs.statSync(path.join(dir, f)).mtimeMs);
     }
     return newest ? Date.now() - newest : Infinity;

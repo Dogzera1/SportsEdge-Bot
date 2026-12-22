@@ -37,6 +37,26 @@ function chunk({ odd = '2.10', scheduled = FUTURE, extra = {} } = {}) {
 const count = (db) => db.prepare('SELECT COUNT(*) n FROM betby_odds').get().n;
 
 module.exports = function (t) {
+  t.test('betby-store: a sport Pinnacle does not price is not stored', () => {
+    const db = freshDb();
+    const c = chunk();
+    c.events.e1.desc.sport = '300'; // simulated football
+    freshStore().recordSnapshot(db, 'auge', [c], NOW);
+    t.assert(count(db) === 0 && db.prepare('SELECT COUNT(*) n FROM betby_events').get().n === 0);
+  });
+
+  t.test('migration 149: drops the unpriced sports and leaves the others whole', () => {
+    const db = freshDb();
+    migrations.find((m) => m.id === '141_pinnacle_snapshot').up(db);
+    for (const [id, sport] of [['real', '1'], ['virtual', '300']]) {
+      db.prepare("INSERT INTO betby_events (brand, event_id, sport_id) VALUES ('auge', ?, ?)").run(id, sport);
+      db.prepare("INSERT INTO betby_odds VALUES ('auge', ?, '1', '', '1', 2, 'x')").run(id);
+    }
+    migrations.find((m) => m.id === '149_odds_history_slim').up(db);
+    const ids = db.prepare('SELECT event_id FROM betby_odds UNION ALL SELECT event_id FROM betby_events').all();
+    t.assert(JSON.stringify(ids.map((r) => r.event_id)) === '["real","real"]', JSON.stringify(ids));
+  });
+
   t.test('betby-store: first snapshot stores every outcome and the event names', () => {
     const db = freshDb();
     const r = freshStore().recordSnapshot(db, 'auge', [chunk()], NOW);

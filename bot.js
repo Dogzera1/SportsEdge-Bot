@@ -26892,10 +26892,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     if (isMemCritical()) return;
     const targetHour = parseInt(process.env.AUDIT_TABLES_RETENTION_HOUR_UTC || '5', 10) || 5;
     const now = new Date();
-    if (now.getUTCHours() !== targetHour) return;
     const today = now.toISOString().slice(0, 10);
     if (_lastAuditRetentionDay === today) return;
+    if (now.getUTCHours() !== targetHour && !_isDailyCronOverdue('audit_tables_retention')) return;
     _lastAuditRetentionDay = today;
+    _markDailyCronRun('audit_tables_retention');
     const _mlgraDays = Math.max(14, Math.min(180, parseInt(process.env.ML_GATE_REJECTED_AUDIT_RETENTION_DAYS || '60', 10) || 60));
     const _alertsDays = Math.max(14, Math.min(365, parseInt(process.env.ANALYTICS_ALERTS_RETENTION_DAYS || '90', 10) || 90));
     const _driftDays = Math.max(14, Math.min(365, parseInt(process.env.BANKROLL_DRIFT_LOG_RETENTION_DAYS || '90', 10) || 90));
@@ -26939,12 +26940,16 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       } catch (e) { log('DEBUG', 'CLEANUP', `${t.table} retention skip: ${e.message}`); }
     }
     // Odds history (betby_odds/pinnacle_odds change logs, ~1.4M rows in the first 2.5 days):
-    // finished events older than 14d keep only their closing price per line/outcome.
+    // finished events older than 14d keep only their closing price per line/outcome, and nothing after 60d.
     // Events a tip was recorded on keep everything: npm run eval reads their price at send and their close.
     for (const [name, lib, keepOf] of [['pinnacle_odds', './lib/pinnacle-snapshot-store', 'pinnacleEventsOfTips'],
       ['betby_odds', './lib/betby-snapshot-store', 'augeEventsOfTips']]) {
       try {
-        const n = require(lib).compactOldEvents(db, 14, Date.now(), require('./lib/odds-history-keep')[keepOf](db));
+        const store = require(lib);
+        const keep = require('./lib/odds-history-keep')[keepOf](db);
+        const purged = store.purgeOldEvents(db, 60, Date.now(), keep);
+        if (purged > 0) log('INFO', 'CLEANUP', `${name}: deleted ${purged} rows (events >60d)`);
+        const n = store.compactOldEvents(db, 14, Date.now(), keep);
         if (n > 0) log('INFO', 'CLEANUP', `${name}: compacted ${n} rows (events >14d keep closing price only)`);
       } catch (e) { log('WARN', 'CLEANUP', `${name} compaction failed: ${e.message}`); }
     }

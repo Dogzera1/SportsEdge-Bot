@@ -50,7 +50,8 @@ module.exports = function (t) {
     fx.odd('e3', '186', '', '4', 1.80, KICK_MS - HOUR);
     const q = augeQuote(fx.db, { sport: 'cs', team1: 'GenOne', team2: 'Nice Try', startAt: KICK, marketId: 'ML',
       side: 't1' }, KICK_MS + 10 * 60e3);
-    t.assert(q.reason === 'after_kickoff', JSON.stringify(q));
+    // The event id still comes: the odds cleanup keeps every event a tip was recorded on.
+    t.assert(q.reason === 'after_kickoff' && q.eventId === 'e3', JSON.stringify(q));
   });
 
   t.test('auge-quote: esports kickoff drifting over an hour between sources still pairs', () => {

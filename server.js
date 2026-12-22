@@ -2208,7 +2208,7 @@ async function _findLivePsMatch(sport, team1, team2) {
   return null;
 }
 
-// OLTP (PK + idx_pinnacle_odds_key). Last series moneyline before the start: the snapshot log only
+// OLTP (PK + idx_pinnacle_odds_matchup). Last series moneyline before the start: the snapshot log only
 // lists pre-match matchups, so this is the pre-match close. [home, away] or null.
 function _livePrematchOdds(matchupId) {
   const id = Number(matchupId);

@@ -3926,6 +3926,23 @@ const migrations = [
       `);
     },
   },
+  {
+    id: '149_odds_history_slim',
+    up(db) {
+      // The two odds change logs were 800MB of a 1.1GB file, half of it in indexes repeating almost the whole row.
+      // Every reader filters by event first, so the event alone finds the rows.
+      // Then drop the auge sports Pinnacle does not price (lib/betby-snapshot-store STORED_SPORT_IDS).
+      const stored = `('1','2','16','4','5','109','23','117','111','12','6','22','194','21','10','19','110','20')`;
+      db.exec(`
+        DROP INDEX IF EXISTS idx_betby_odds_key;
+        DROP INDEX IF EXISTS idx_pinnacle_odds_key;
+        CREATE INDEX IF NOT EXISTS idx_betby_odds_event ON betby_odds(event_id);
+        CREATE INDEX IF NOT EXISTS idx_pinnacle_odds_matchup ON pinnacle_odds(matchup_id, period, type);
+        DELETE FROM betby_odds WHERE event_id IN (SELECT event_id FROM betby_events WHERE sport_id NOT IN ${stored});
+        DELETE FROM betby_events WHERE sport_id NOT IN ${stored};
+      `);
+    },
+  },
 ];
 
 // Migrations run in DECLARATION order, not ID order: on a DB with pending migrations an out-of-order
