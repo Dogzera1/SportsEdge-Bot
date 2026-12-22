@@ -37682,8 +37682,8 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
             // project_ai_tracking_bug_2026_05_23). Increment SEMPRE, tokens só em sucesso.
             try {
               const _month = new Date().toISOString().slice(0, 7);
-              stmts.incrApiUsage.run('deepseek', _month);
-              stmts.incrApiUsage.run('deepseek_lol', _month);
+              stmts.incrementApiUsage.run('deepseek', _month);
+              stmts.incrementApiUsage.run('deepseek_lol', _month);
               const _ptok = r ? (safeParse(r.body, {})?.usage?.prompt_tokens || 0) : 0;
               const _ctok = r ? (safeParse(r.body, {})?.usage?.completion_tokens || 0) : 0;
               if (_ptok || _ctok) {
@@ -37814,8 +37814,8 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
         // accuracy. Tokens em sucesso apenas (billing).
         try {
           const _month = new Date().toISOString().slice(0, 7);
-          stmts.incrApiUsage.run('deepseek', _month);
-          stmts.incrApiUsage.run('deepseek_ocr', _month);
+          stmts.incrementApiUsage.run('deepseek', _month);
+          stmts.incrementApiUsage.run('deepseek_ocr', _month);
           const _rj = r ? safeParse(r.body, {}) : {};
           const _ptok = _rj?.usage?.prompt_tokens || 0;
           const _ctok = _rj?.usage?.completion_tokens || 0;
@@ -38011,9 +38011,9 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
           // Track bloqueio pra visibilidade
           try {
             const month = new Date().toISOString().slice(0, 7);
-            stmts.incrApiUsage.run('deepseek_blocked_by_kill_switch', month);
+            stmts.incrementApiUsage.run('deepseek_blocked_by_kill_switch', month);
             const sportRaw = String(payload.sport || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
-            if (sportRaw) stmts.incrApiUsage.run(`deepseek_blocked_${sportRaw}`, month);
+            if (sportRaw) stmts.incrementApiUsage.run(`deepseek_blocked_${sportRaw}`, month);
           } catch (_) {}
           _emitAiMetric('disabled', _sportTag);
           // Resposta que callers interpretam como "IA sem texto" → fallback path
@@ -38023,7 +38023,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
         if (_shadowBypassAllowed) {
           try {
             const month = new Date().toISOString().slice(0, 7);
-            stmts.incrApiUsage.run(`deepseek_shadow_${_sportTag}`, month);
+            stmts.incrementApiUsage.run(`deepseek_shadow_${_sportTag}`, month);
           } catch (_) {}
         }
 
@@ -38053,7 +38053,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
             // após primeiro hit no mês. Cap agora token-only (real billing).
             // /cost-summary (server.js:30360) ainda mostra estimate pra visibility.
             if (costUSD >= _budgetCap) {
-              try { stmts.incrApiUsage.run('deepseek_blocked_by_budget_cap', month); } catch (_) {}
+              try { stmts.incrementApiUsage.run('deepseek_blocked_by_budget_cap', month); } catch (_) {}
               log('WARN', 'AI', `Budget cap reached: $${costUSD.toFixed(4)} >= $${_budgetCap} (mês ${month}) — blocking /claude. Set AI_MONTHLY_BUDGET_USD=0 pra desativar cap.`);
               _emitAiMetric('budget_cap_block', _sportTag);
               sendJson(res, {
@@ -38080,8 +38080,8 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
           const ai = await runClaudeCli({ prompt, effort: 'low' });
           try {
             const _month = new Date().toISOString().slice(0, 7);
-            stmts.incrApiUsage.run('claude_cli', _month);
-            stmts.incrApiUsage.run(`claude_cli_${_sportTag}`, _month);
+            stmts.incrementApiUsage.run('claude_cli', _month);
+            stmts.incrementApiUsage.run(`claude_cli_${_sportTag}`, _month);
           } catch (_) { /* tracking best-effort */ }
           if (ai.error) {
             // A plan usage limit answers 429 so the bot's existing AI backoff kicks in.
@@ -38118,9 +38118,9 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
         // visibility count, não inflam custo computado.
         try {
           const _month = new Date().toISOString().slice(0, 7);
-          stmts.incrApiUsage.run('deepseek', _month);
+          stmts.incrementApiUsage.run('deepseek', _month);
           const _spRaw = String(payload.sport || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
-          if (_spRaw) stmts.incrApiUsage.run(`deepseek_${_spRaw}`, _month);
+          if (_spRaw) stmts.incrementApiUsage.run(`deepseek_${_spRaw}`, _month);
         } catch (_) { /* tracking best-effort */ }
         if (!r || r.status !== 200) {
           log('WARN', 'AI', `DeepSeek HTTP ${r?.status || 'fail'} body=${String(r?.body || '').slice(0, 900)}`);
@@ -38144,7 +38144,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
           const ptok = ds.usage?.prompt_tokens || 0;
           const ctok = ds.usage?.completion_tokens || 0;
           if (ptok || ctok) {
-            stmts.incrApiUsage.run(`deepseek_tokens_in_${month}`, month);
+            stmts.incrementApiUsage.run(`deepseek_tokens_in_${month}`, month);
             // Acumula tokens via UPDATE direto (api_usage só guarda count, hack: usar provider compositekey)
             db.prepare(`INSERT INTO api_usage (provider, month, count) VALUES (?, ?, ?) ON CONFLICT(provider, month) DO UPDATE SET count = count + excluded.count`).run('deepseek_prompt_tokens', month, ptok);
             db.prepare(`INSERT INTO api_usage (provider, month, count) VALUES (?, ?, ?) ON CONFLICT(provider, month) DO UPDATE SET count = count + excluded.count`).run('deepseek_completion_tokens', month, ctok);
