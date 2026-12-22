@@ -48,6 +48,32 @@ module.exports = function (t) {
     t.assert(b.t1Wins === 1 && b.t2Wins === 2, JSON.stringify(b));
   });
 
+  t.test('football/tennis: a name found by substring keeps its wins', () => {
+    const db = makeDb([['football', 'Brighton & Hove Albion', 'Leeds', 'Brighton & Hove Albion', 2],
+      ['tennis', 'Jan-Lennard Struff', 'X Y', 'Jan-Lennard Struff', 2],
+      ['tennis', 'X Y', 'Jan-Lennard Struff', 'X Y', 1]]);
+    const f = teamForm(db, { team: 'Brighton & Hove', game: 'football' });
+    t.assert(f.wins === 2 && f.losses === 0, JSON.stringify(f));
+    const h = headToHead(db, { team1: 'X Y', team2: 'Lennard Struff', game: 'tennis' });
+    t.assert(h.t1Wins === 1 && h.t2Wins === 2, JSON.stringify(h));
+  });
+
+  t.test('headToHead football: a derby logged under longer names is found', () => {
+    const db = makeDb([['football', 'SS Lazio', 'AS Roma', 'SS Lazio', 1],
+      ['football', 'AS Roma', 'SS Lazio', 'draw', 1],
+      ['football', 'Lazio', 'X', 'X', 1], ['football', 'Lazio B', 'AS Roma', 'AS Roma', 1]]);
+    const h = headToHead(db, { team1: 'Lazio', team2: 'Roma', game: 'football' });
+    t.assert(h.totalMatches === 2 && h.t1Wins === 1 && h.t2Wins === 0, JSON.stringify({ ...h, rows: 0 }));
+  });
+
+  t.test('football: two candidates or a reserve side give no form instead of a mixed one', () => {
+    const db = makeDb([['football', 'Real Sociedad B', 'X', 'X', 3], ['football', 'Athletic Club', 'X', 'X', 2],
+      ['football', 'Athletico Club', 'X', 'X', 2]]);
+    for (const team of ['Real Sociedad', 'Athletic', 'Real']) {
+      t.assert(teamForm(db, { team, game: 'football' }).recent.length === 0, team);
+    }
+  });
+
   t.test('knownSpelling: most results wins, aliases when the name has none, null when unknown', () => {
     const db = makeDb([['lol', 'FURIA', 'X', 'X', 1], ['lol', 'FURIA Esports', 'X', 'X', 4],
       ['lol', 'Vivo Keyd Stars', 'X', 'X', 2]]);
