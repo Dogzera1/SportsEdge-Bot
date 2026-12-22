@@ -236,7 +236,9 @@ function dotaHeroMetaLine(blueTeam, redTeam) {
 }
 const { getFootballProbability } = require('./lib/football-model');
 const { hasTrainedFootballModel, predictFootball: predictFootballTrained } = require('./lib/football-poisson-trained');
-const { getTennisProbability, detectSurface, tennisProhibitedTournament, tennisResultSourceMissing } = require('./lib/tennis-model');
+const {
+  getTennisProbability, detectSurface, tennisProhibitedTournament, tennisResultSourceMissing, parseRankLabel,
+} = require('./lib/tennis-model');
 const { esportsSegmentGate } = require('./lib/esports-segment-gate');
 const { extractServeProbs, priceTennisMatch, priceTennisLive, estimateTennisAces, estimateTennisDoubleFaults } = require('./lib/tennis-markov-model');
 const { getPlayerInjuryRisk } = require('./lib/tennis-injury-risk');
@@ -19662,8 +19664,8 @@ async function pollTennis(runOnce = false) {
           const surfaceForModel = detectSurface(match.league || '');
           const tennisModelEnrich = {
             ...tennisEnrich,
-            ranking1: rank1 ? parseInt(String(rank1).replace(/[^\d]/g, ''), 10) || null : null,
-            ranking2: rank2 ? parseInt(String(rank2).replace(/[^\d]/g, ''), 10) || null : null,
+            ranking1: parseRankLabel(rank1),
+            ranking2: parseRankLabel(rank2),
             serveStats1, serveStats2,
           };
           tennisModelResult = getTennisProbability(db, match, o, tennisModelEnrich, surfaceForModel || surface);
