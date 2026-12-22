@@ -5,7 +5,7 @@
  * com football_data_csv populado). Foca em getMarketDivergence (puro).
  */
 
-const { getMarketDivergence, getLeagueBaseline, getShotXgForm } = require('../lib/football-data-features');
+const { getMarketDivergence, getShotXgForm } = require('../lib/football-data-features');
 
 module.exports = function runTests(t) {
   t.test('getMarketDivergence: input null retorna null', () => {
@@ -53,12 +53,6 @@ module.exports = function runTests(t) {
     t.assert(Math.abs(r.divergence_h + 0.10) < 1e-9, `h=${r.divergence_h}`);
   });
 
-  t.test('getLeagueBaseline: invalid league retorna null', () => {
-    t.assert(getLeagueBaseline(null, null) === null);
-    t.assert(getLeagueBaseline(null, '') === null);
-    // db null não causa throw
-    t.assert(getLeagueBaseline(null, 'Premier League') === null);
-  });
   t.test('getShotXgForm: latest games by real date, not by day of month (DD/MM/YYYY text)', () => {
     const db = new (require('better-sqlite3'))(':memory:');
     db.exec('CREATE TABLE football_data_csv (date TEXT, home TEXT, away TEXT, fthg INT, ftag INT, home_shots INT, '

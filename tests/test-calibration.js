@@ -3,7 +3,7 @@
  */
 
 const Database = require('better-sqlite3');
-const { calibrateProbability, getCalibrationStats, invalidateCache } = require('../lib/calibration');
+const { calibrateProbability, invalidateCache } = require('../lib/calibration');
 
 function _setupDb(rows) {
   const db = new Database(':memory:');
@@ -51,16 +51,15 @@ module.exports = function runTests(t) {
     for (let i = 0; i < 50; i++) rows.push({ p: 0.70, result: i < 35 ? 'win' : 'loss' });
     for (let i = 0; i < 50; i++) rows.push({ p: 0.90, result: i < 45 ? 'win' : 'loss' });
     const db = _setupDb(rows);
-    const stats = getCalibrationStats(db, 'lol');
-    t.assert(stats.samples === 150, `samples=${stats.samples}`);
-    if (stats.calibrated) {
-      const c = stats.curve;
-      // Empírical deve ser monotônico não-decrescente em bin order
-      for (let i = 1; i < c.length; i++) {
-        t.assert(c[i].empirical >= c[i - 1].empirical - 1e-9,
-          `não-monotônico bin[${i}]=${c[i].empirical} < bin[${i-1}]=${c[i-1].empirical}`);
-      }
+    let prev = 0;
+    for (let p = 0.4; p <= 1; p += 0.01) {
+      const cal = calibrateProbability(db, 'lol', p);
+      t.assert(cal >= prev - 1e-9, `não-monotônico em p=${p.toFixed(2)}: ${cal} < ${prev}`);
+      prev = cal;
     }
+    // 90% raw won 90%, 50% raw won 50%: the curve was fitted (not a flat or missing one) and stays near the truth.
+    t.assert(calibrateProbability(db, 'lol', 0.4) >= 0.45, 'curva não foi ajustada');
+    t.assert(prev > 0.8 && prev < 0.95, `topo=${prev}`);
     db.close();
   });
 
@@ -72,17 +71,6 @@ module.exports = function runTests(t) {
     const db = _setupDb(rows);
     const cal = calibrateProbability(db, 'lol', 0.65);
     t.assert(cal >= 0 && cal <= 1, `cal=${cal} fora de [0,1]`);
-    db.close();
-  });
-
-  t.test('getCalibrationStats retorna shape correto', () => {
-    invalidateCache();
-    const db = _setupDb([{ p: 0.5, result: 'win' }]);
-    const s = getCalibrationStats(db, 'lol');
-    t.assert(typeof s.samples === 'number', 'samples');
-    t.assert(typeof s.calibrated === 'boolean', 'calibrated bool');
-    t.assert('curve' in s, 'curve key');
-    t.assert(typeof s.minSamplesRequired === 'number', 'minSamplesRequired');
     db.close();
   });
 

@@ -738,15 +738,6 @@ Removido em 2026-12: `lib/polymarket-watcher.js` era um stub @DORMANT que retorn
 
 `auto-healer` — registry de fixes (ver seção 9).
 
-### 8.3 Decision tree (sugere, não age)
-
-`getDecisionTree()` retorna lista de actions sugeridas:
-- Cortar sport com ROI<-15% n>=30 60d
-- Apertar gate sport com Brier degraded
-- Promover MT (sport, market) com critérios atingidos
-- Reverter MT promotion com ROI atual<0
-- Auto-shadow sport com DD>15%
-
 ---
 
 ## 9. Auto-healer (registry de fixes)
@@ -1263,7 +1254,7 @@ lib/
   agents-extended.js              — runBankrollGuardian, runPreMatchFinalCheck,
                                     runModelCalibrationWatcher, runCutAdvisor,
                                     runLiveStormManager, runIaHealthMonitor,
-                                    runNewsMonitor, getDecisionTree
+                                    runNewsMonitor
   auto-healer.js                  — registry de fixes + runAutoHealer
   agent-orchestrator.js           — runWorkflow + WORKFLOWS
 
