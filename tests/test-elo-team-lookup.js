@@ -19,6 +19,7 @@ module.exports = function (t) {
     t.assert(findTeamEntry(teams, 'Spectre')?.name === 'Spectre Esports', 'org word');
     t.assert(findTeamEntry(teams, 'Team Spectre').name === 'Team Spectre', 'exact name first');
     t.assert(findTeamEntry(teams, 'Fnatic Academy') === null, 'academy is another team');
+    t.assert(findTeamEntry(teams, 'Fnatic GC') === null, 'game changers is another team');
   });
 
   t.test('findTeamEntry: aliases come after the own name', () => {
