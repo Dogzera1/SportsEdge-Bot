@@ -22188,6 +22188,9 @@ Máximo 200 palavras.`;
         let resp;
         if (_fbHybridText) {
           text = _fbHybridText + '\n';
+        } else if (parseFloat(mlScore?.bestEv) <= 0) {
+          // Without a model edge a tip would rest on the AI's opinion alone, and the calls cost 200-500 a day.
+          text = '';
         } else {
           try {
             resp = await serverPost('/claude', {
