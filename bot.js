@@ -646,43 +646,6 @@ require('./lib/betby-odds').onSnapshot((brand, chunks, atMs) => {
   }
 });
 
-// DB integrity check — DEFERRED background (era 6.3s blocking, atrasava boot).
-// 2026-05-01: log audit identificou 36 boots/24h; Railway pode estar com
-// healthcheck timeout. Boot rápido > integridade síncrona. Detecta corruption
-// igualmente, só não bloqueia inicialização. Override: BOOT_INTEGRITY_SYNC=true
-// pra voltar ao comportamento anterior.
-const _integritySync = /^(1|true|yes)$/i.test(String(process.env.BOOT_INTEGRITY_SYNC || ''));
-function _runIntegrityCheck() {
-  try {
-    const t0 = Date.now();
-    // quick_check: same page/b-tree corruption checks as integrity_check (what OOM/WAL crashes break) minus
-    // index-vs-table content matching; 1.4s vs ~9.5s blocking the bot's event loop on a 490MB DB.
-    const row = db.prepare('PRAGMA quick_check').get();
-    const result = row?.quick_check || 'unknown';
-    const dt = Date.now() - t0;
-    global._bootIntegrityCheckedAt = Date.now();
-    if (result === 'ok') {
-      log('INFO', 'BOOT', `db integrity check: ok (${dt}ms)`);
-      try { require('./lib/metrics').gauge('db_integrity_ok', 1); } catch (_) {}
-    } else {
-      log('ERROR', 'BOOT', `DB INTEGRITY FAILED: ${result} (${dt}ms) — investigar urgente`);
-      try { require('./lib/metrics').gauge('db_integrity_ok', 0); } catch (_) {}
-      // 2026-05-16: sinaliza pra runIntegrityCheck cron disparar DM admin imediato.
-      // Boot scope não tem acesso a ADMIN_IDS/sendDM (declarados depois); delega.
-      global._bootIntegrityFail = { result, ts: Date.now() };
-    }
-  } catch (e) {
-    log('WARN', 'BOOT', `db integrity check threw: ${e.message}`);
-  }
-}
-if (_integritySync) {
-  _runIntegrityCheck();
-} else {
-  // Background: 30s pós-boot. Bot já está running, polls iniciaram, healthchecks
-  // passaram. Integridade ainda checada, só não bloqueia.
-  setTimeout(_runIntegrityCheck, 30 * 1000).unref?.();
-}
-
 // ── Patch Meta Persistência ──
 // Salva no mesmo diretório do DB para sobreviver restarts no volume Railway
 const PATCH_META_FILE = (() => {
@@ -1333,6 +1296,7 @@ function _wrapCron(name, fn) {
       _checkMemDelta(name, memBefore, durationMs);
     } catch (e) {
       try { markCronHeartbeat(name, { result: 'error', error: String(e?.message || e), durationMs: Date.now() - t0 }); } catch (_) {}
+      log('ERROR', 'CRON', `${name}: ${e?.message || e}`);
       // Não re-throw: setInterval continua chamando.
     } finally {
       _cronRunning.delete(name);
@@ -4073,7 +4037,7 @@ async function runAutoAnalysis() {
             matchStartAt: match?.time,
             matchId: canonicalMatchId('esports', String(match.id) + mapTag), eventName: match.league,
             p1: match.team1, p2: match.team2, tipParticipant: tipTeam,
-            odds: tipOdd, ev: tipEV, stake: tipStakeAdj,
+            odds: tipOdd, ev: tipEV, stake: tipStakeAdj, oddsFetchedAt: result.o?._fetchedAt,
             confidence: tipConf, isLive: result.hasLiveStats,
             modelP1: result.modelP1,
             modelP2: result.modelP2,
@@ -4512,7 +4476,7 @@ async function runAutoAnalysis() {
             const recUp = await serverPost('/record-tip', {
               matchStartAt: match?.time,
               matchId: canonicalMatchId('esports', match.id), eventName: match.league,
-              p1: match.team1, p2: match.team2, tipParticipant: tipTeam,
+              p1: match.team1, p2: match.team2, tipParticipant: tipTeam, oddsFetchedAt: result.o?._fetchedAt,
               odds: tipOdd, ev: tipEV, stake: tipStakeAdj,
               confidence: tipConf, isLive: false,
               modelP1: result.modelP1, modelP2: result.modelP2,
@@ -10764,6 +10728,7 @@ async function _runAiShadow(sport, ctx, opts = {}) {
     const tipResp = await serverPost('/record-tip', {
       matchStartAt: match?.time,
       matchId: canonicalMatchId(canonicalSport, String(match.id)),
+      oddsFetchedAt: oddsToUse?._fetchedAt,
       eventName,
       p1: match.team1, p2: match.team2,
       tipParticipant: tipTeam,
@@ -19322,7 +19287,7 @@ Máximo 220 palavras. Seja direto e fundamentado.`;
         const rec = await serverPost('/record-tip', {
           matchStartAt: fight?.time,
           matchId: String(fight.id), eventName: recEventName,
-          p1: fight.team1, p2: fight.team2, tipParticipant: tipTeam,
+          p1: fight.team1, p2: fight.team2, tipParticipant: tipTeam, oddsFetchedAt: fight.odds?._fetchedAt,
           odds: String(tipOdd), ev: String(tipEV), stake: tipStakeAdjMma,
           confidence: _confEffMma, isLive: false, market_type: 'ML',
           modelP1: mlResultMma.modelP1,
@@ -22767,7 +22732,7 @@ Máximo 200 palavras.`;
 
         const recFb = await serverPost('/record-tip', {
           matchStartAt: match?.time,
-          matchId: recordMatchId, eventName: match.league,
+          matchId: recordMatchId, eventName: match.league, oddsFetchedAt: match.odds?._fetchedAt,
           p1: match.team1, p2: match.team2, tipParticipant: tipTeam,
           odds: String(tipOdd), ev: String(tipEV), stake: tipStakeAdjFb,
           confidence: tipConf, isLive: isFbLive, market_type: _recordMarketType,
@@ -23047,7 +23012,7 @@ async function pollTableTennis(runOnce = false) {
         }
         const rec = await serverPost('/record-tip', {
           matchStartAt: match?.time,
-          matchId: String(match.id), eventName: match.league,
+          matchId: String(match.id), eventName: match.league, oddsFetchedAt: match.odds?._fetchedAt,
           p1: match.team1, p2: match.team2, tipParticipant: pickTeam,
           odds: String(pickOdd), ev: evPct.toFixed(1), stake: stakeAdj,
           confidence: conf,
@@ -24103,7 +24068,7 @@ Máximo 200 palavras.`;
         try {
           rec = await serverPost('/record-tip', {
             matchStartAt: match?.time,
-            matchId: String(match.id) + csMapTag, eventName: match.league,
+            matchId: String(match.id) + csMapTag, eventName: match.league, oddsFetchedAt: match.odds?._fetchedAt,
             p1: match.team1, p2: match.team2, tipParticipant: pickTeam,
             odds: String(pickOdd), ev: evPct.toFixed(1), stake: stakeAdj,
             confidence: conf,
@@ -25016,7 +24981,7 @@ Máximo 180 palavras.`;
 
         const rec = await serverPost('/record-tip', {
           matchStartAt: match?.time,
-          matchId: String(match.id) + valMapTag, eventName: match.league,
+          matchId: String(match.id) + valMapTag, eventName: match.league, oddsFetchedAt: match.odds?._fetchedAt,
           p1: match.team1, p2: match.team2, tipParticipant: pickTeam,
           odds: String(pickOdd), ev: evPct.toFixed(1), stake: stakeAdj,
           confidence: conf,
@@ -25369,7 +25334,7 @@ async function runAutoDarts() {
           }
           const rec = await serverPost('/record-tip', {
             matchStartAt: match?.time,
-            matchId: String(match.id), eventName: match.league,
+            matchId: String(match.id), eventName: match.league, oddsFetchedAt: match.odds?._fetchedAt,
             p1: match.team1, p2: match.team2, tipParticipant: pickTeam,
             odds: String(pickOdd), ev: evPct.toFixed(1), stake: stakeAdj,
             confidence: _confDarts,
@@ -25658,7 +25623,7 @@ async function runAutoSnooker() {
           }
           const rec = await serverPost('/record-tip', {
             matchStartAt: match?.time,
-            matchId: String(match.id), eventName: match.league,
+            matchId: String(match.id), eventName: match.league, oddsFetchedAt: match.odds?._fetchedAt,
             p1: match.team1, p2: match.team2, tipParticipant: pickTeam,
             odds: String(pickOdd), ev: evPct.toFixed(1), stake: stakeAdj,
             confidence: _confSnooker,
@@ -26132,7 +26097,7 @@ async function runAutoBasket() {
 
       const rec = await serverPost('/record-tip', {
         matchStartAt: match?.time,
-        matchId: String(match.id), eventName: match.league || 'nba',
+        matchId: String(match.id), eventName: match.league || 'nba', oddsFetchedAt: match.odds?._fetchedAt,
         p1: match.team1, p2: match.team2, tipParticipant: pickTeam,
         odds: String(pickOdd), ev: evPct.toFixed(1), stake: stakeAdj,
         confidence: conf,
@@ -26977,9 +26942,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     }
     // Odds history (betby_odds/pinnacle_odds change logs, ~1.4M rows in the first 2.5 days):
     // finished events older than 14d keep only their closing price per line/outcome.
-    for (const [name, lib] of [['pinnacle_odds', './lib/pinnacle-snapshot-store'], ['betby_odds', './lib/betby-snapshot-store']]) {
+    // Events a tip was recorded on keep everything: npm run eval reads their price at send and their close.
+    for (const [name, lib, keepOf] of [['pinnacle_odds', './lib/pinnacle-snapshot-store', 'pinnacleEventsOfTips'],
+      ['betby_odds', './lib/betby-snapshot-store', 'augeEventsOfTips']]) {
       try {
-        const n = require(lib).compactOldEvents(db, 14);
+        const n = require(lib).compactOldEvents(db, 14, Date.now(), require('./lib/odds-history-keep')[keepOf](db));
         if (n > 0) log('INFO', 'CLEANUP', `${name}: compacted ${n} rows (events >14d keep closing price only)`);
       } catch (e) { log('WARN', 'CLEANUP', `${name} compaction failed: ${e.message}`); }
     }
@@ -27488,41 +27455,26 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   // 2026-05-16: gate daily 1x/dia → interval cada 4h (default).
   //   Corrupção pós-OOM (caso 14:48-15:08 UTC) ficava invisível ~24h. Custo: 5-15s
   //   × 6 = ~1min/dia I/O off-peak (_wrapCron já tem isMemCritical guard).
-  //   DB_INTEGRITY_CHECK_INTERVAL_HOURS=4 (default). Boot-time _bootIntegrityFail
-  //   força run imediato no primeiro tick.
+  //   DB_INTEGRITY_CHECK_INTERVAL_HOURS=4 (default); a primeira roda 5min pós-boot.
   let _lastIntegrityCheckTs = 0;
   async function runIntegrityCheck() {
     if (/^(0|false|no)$/i.test(String(process.env.DB_INTEGRITY_CHECK_AUTO ?? 'true'))) return;
     const now = new Date();
     const intervalH = Math.max(1, parseInt(process.env.DB_INTEGRITY_CHECK_INTERVAL_HOURS || '4', 10) || 4);
     const intervalMs = intervalH * 60 * 60 * 1000;
-    // The boot check already scanned the whole DB; count it so the 5-min tick doesn't redo it.
-    if (!_lastIntegrityCheckTs && global._bootIntegrityCheckedAt) _lastIntegrityCheckTs = global._bootIntegrityCheckedAt;
-    const bootFail = global._bootIntegrityFail && !global._bootIntegrityFail.processed
-      ? global._bootIntegrityFail : null;
-    if (!bootFail && (now.getTime() - _lastIntegrityCheckTs) < intervalMs) return;
+    if (now.getTime() - _lastIntegrityCheckTs < intervalMs) return;
     _lastIntegrityCheckTs = now.getTime();
-    if (bootFail) bootFail.processed = true;
-    const _t0 = Date.now();
     try {
-      const r = db.pragma('quick_check', { simple: false }); // see _runIntegrityCheck for why not integrity_check
-      const ok = Array.isArray(r) && r.length === 1 && r[0]?.quick_check === 'ok';
-      const dur = Date.now() - _t0;
+      // A child process: quick_check blocks for the whole scan of the file.
+      const { ok, issues: found, fkViolations, ms: dur } =
+        await require('./lib/db-quick-check').quickCheck(path.resolve(DB_PATH));
       try { _metrics.gauge('db_integrity_ok', ok ? 1 : 0); } catch (_) {}
       if (ok) {
         log('INFO', 'DB-INTEGRITY', `check ok (${dur}ms)`);
       } else {
-        const issues = (Array.isArray(r) ? r : []).slice(0, 5).map(x => x?.quick_check || '?').join(' | ');
+        const issues = found.join(' | ');
         log('ERROR', 'DB-INTEGRITY', `FAIL after ${dur}ms: ${issues}`);
-        // FK consistency separado — se foreign_keys=ON, lista violations
-        let fkOut = '';
-        try {
-          const fk = db.pragma('foreign_key_check', { simple: false });
-          if (Array.isArray(fk) && fk.length) {
-            fkOut = ` | fk_violations=${fk.length}`;
-            log('ERROR', 'DB-INTEGRITY', `FK violations: ${JSON.stringify(fk.slice(0, 3))}`);
-          }
-        } catch (_) {}
+        const fkOut = fkViolations ? ` | fk_violations=${fkViolations}` : '';
         if (ADMIN_IDS.size) {
           const msg = `🚨 *DB quick_check FAIL*\n\n${issues}${fkOut}\n\n_DB pode estar corrompido. Backup + restore recomendado._`;
           const routed = _pickTokenForAlert('integrity') || _pickTokenForAlert('system');
@@ -27530,10 +27482,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
           if (token) for (const adminId of ADMIN_IDS) await sendDM(token, adminId, msg).catch(() => {});
         }
       }
-    } catch (e) { log('ERROR', 'DB-INTEGRITY', `pragma falhou: ${e.message}`); }
+    } catch (e) { log('ERROR', 'DB-INTEGRITY', `check did not run: ${e.message}`); }
   }
   setInterval(_wrapCron('db_integrity_check', runIntegrityCheck), 15 * 60 * 1000);
-  // 2026-05-16: 5min pós-boot pra pegar global._bootIntegrityFail antes do interval.
   setTimeout(_wrapCron('db_integrity_check', runIntegrityCheck), 5 * 60 * 1000);
 
   // 2026-05-10 P1 brain audit: cron unificado pra refresh calib in-memory.
@@ -30349,12 +30300,13 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   };
   // Shared /record-tip payload + admin DM for the soft-vs-sharp signal path.
   function _signalTipPayload({ sport, match, matchId, sideLabel, side, odd, evPct, stake, isLive, fairP,
-    modelLabel, tipReason, lineShopOdds, gates }) {
+    modelLabel, tipReason, lineShopOdds, gates, oddsFetchedAt }) {
     const payload = {
       matchId, eventName: match.league || sport, matchStartAt: match.time,
       p1: match.team1, p2: match.team2,
       tipParticipant: sideLabel,
       odds: String(odd),
+      oddsFetchedAt,
       ev: evPct.toFixed(2),
       stake,
       confidence: 'BAIXA', // sinal (sharp move / mispricing), não modelo
@@ -30498,6 +30450,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         sport, match, matchId: `${baseMid}::softvssharp::${side}`, sideLabel, side,
         odd: verdict.odd, evPct: verdict.evPct, stake, isLive: false,
         fairP: verdict.fairP, modelLabel: 'soft-vs-sharp',
+        oddsFetchedAt: Date.now() - verdict.ageMin * 60e3, // the soft book's price, the one taken
         tipReason: `Soft vs sharp: ${verdict.book} @ ${verdict.odd} (preço de ${verdict.ageMin}min) vs Pinnacle fair `
           + `${(verdict.fairP * 100).toFixed(1)}% (EV +${verdict.evPct.toFixed(1)}%).`,
         lineShopOdds: { bookmaker: verdict.book, [side]: verdict.odd, _allOdds: [{ bookmaker: 'Pinnacle', [side]: pinOdd }] },

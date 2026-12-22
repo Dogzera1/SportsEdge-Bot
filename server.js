@@ -1668,18 +1668,11 @@ function _wrapServerCron(name, fn) {
   };
 }
 
-// Cache /health + /alerts (10s default). Railway healthcheck timeout (~30s) batia
-// quando DB estava em integrity_check/settle batch — `pendingBySport` lockava e
-// derrubava o container. Cache curto serve stale enquanto query pesada ainda corre.
+// /health + /alerts answer from this cache and recompute at most every HEALTH_CACHE_MS.
 let _healthCache = { ts: 0, response: null, alerts: null };
-// 2026-05-13: stale-while-revalidate. Default cache window 30s pra trigger
-// background refresh, mas /health SEMPRE retorna cache se existe (any age) —
-// Railway healthcheck NUNCA bloqueia em DB compute. Refit isotonics ou settle
-// batch podiam segurar /health 70s+ (boot 535 confirmou).
-// Override via HEALTH_CACHE_MS=N (ms).
 const HEALTH_CACHE_MS = (() => {
   const raw = parseInt(process.env.HEALTH_CACHE_MS || '', 10);
-  return Number.isFinite(raw) && raw >= 0 ? raw : 30000;
+  return Number.isFinite(raw) && raw >= 0 ? raw : 60000;
 })();
 
 // 2026-05-26 fix bot_restart_loop falso-positivo: cache permanente do /health
@@ -1732,8 +1725,6 @@ function _refreshTransientAlerts(cachedAlerts, g) {
   }
   return out;
 }
-let _healthRefreshInFlight = false;
-let _healthRefreshLastStart = 0;
 let _oddsBackoffLogTs = 0;
 const _raw429Backoff = parseInt(process.env.ODDSPAPI_429_BACKOFF_MS || '', 10);
 const ESPORTS_BACKOFF_TTL = Math.max(5 * 60 * 1000, Number.isFinite(_raw429Backoff) && _raw429Backoff > 0 ? _raw429Backoff : 2 * 60 * 60 * 1000);
@@ -2175,7 +2166,7 @@ const _liveFair = {
   lol: { tracker: null, quotes: [], mapPeriod: new Map() },
   cs: { tracker: null, quotes: [], mapPeriod: new Map() },
 };
-// clv: alerts waiting for their delayed CLV read (lib/lol-live-fair createClvWatch); in memory like the tracker.
+// clv: alerts waiting for their delayed CLV read (lib/lol-live-fair createClvWatch), refilled from the tips at boot.
 
 function _liveFairEnabled(sport) {
   return /^(1|true|yes)$/i.test(String(process.env[_LIVE_FAIR_SPORTS[sport].enabledEnv] || ''));
@@ -2249,13 +2240,13 @@ async function _recordLiveFairTip(sport, q, move) {
   // Epoch seconds, not a counter: a counter restarts at 1 after a reboot and collides with the
   // still-active row (idx_tips_unique_active) → no tipId. One alert per key per cycle → unique.
   const seq = Math.floor(Date.now() / 1000);
-  const context = LF.alertContext({ side: move.side, deltaPp: move.deltaPp,
+  const context = { matchup_id: q.matchupId, ...LF.alertContext({ side: move.side, deltaPp: move.deltaPp,
     mapInPlay: q.market === 'map' ? q.period : q.mapInPlay, score1: ps?.score1, score2: ps?.score2,
-    prematchOdds: _livePrematchOdds(q.matchupId) });
+    prematchOdds: _livePrematchOdds(q.matchupId) }) };
   const isReal = /^(1|true|yes)$/i.test(String(process.env[`LIVE_FAIR_REAL_${sport.toUpperCase()}`] || ''));
   const record = LF.buildAlertRecord({ sport, psId: ps?.psId, market: q.market, period: q.period,
     side: move.side, team1: q.team1, team2: q.team2, league: q.league, minOdd: p.minOdd, fairP: p.fairP, seq,
-    context, isReal });
+    context, isReal, pricedAtMs: q.pinFetchedAt });
   let tipId = null;
   let recordedReal = false;
   let stake = record?.stake;
@@ -2343,7 +2334,10 @@ async function runLiveFairCycle(sport) {
   const cfg = _LIVE_FAIR_SPORTS[sport];
   const state = _liveFair[sport];
   if (!state.tracker) state.tracker = LF.createMoveTracker();
-  if (!state.clv) state.clv = LF.createClvWatch();
+  if (!state.clv) {
+    state.clv = LF.createClvWatch();
+    for (const a of LF.pendingClvAlerts(db, sport, Date.now())) state.clv.add(a);
+  }
   const refreshMin = Math.max(1, parseInt(process.env.PINNACLE_LOL_LIVE_REFRESH_MIN || '2', 10) || 2);
   const now = Date.now();
   const quotes = [];
@@ -5279,8 +5273,12 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
 
       // game, not sport: tips are stored as 'lol' (and legacy 'esports' → deriveGame).
       // Loss only when row.winner is recognised as the other team; otherwise quarantine.
-      const _pick = require('./lib/settle-pick').decidePickResult(
-        game, tip.tip_participant, row.winner, tip.participant1, tip.participant2);
+      const { settleOutcome, auditSettlement } = require('./lib/settle-pick');
+      // A "..._MAPn" row holds that map's winner, not the series'.
+      const _rowMap = /_MAP(\d+)$/.exec(row.match_id || '');
+      const _pick = settleOutcome({ sport: game, tip, winner: row.winner, score: row.final_score,
+        perMapN: _rowMap ? Number(_rowMap[1]) : null });
+      if (_pick.method === 'needs_per_map_result') { info.skipped_map++; continue; }
       if (_pick.result == null) {
         log('WARN', 'SETTLE-SWEEP', `QUARANTINE ${sport} tip=${tip.id} "${tip.tip_participant}" vs "${row.winner}" [${_pick.method}] — requer manual`);
         try { require('./lib/metrics').incr('settle_quarantine', { sport, reason: _pick.method }); } catch (_) {}
@@ -5316,7 +5314,7 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
       const odds = parseFloat(tip.odds) || 1;
       const profitR = result === 'win'
         ? parseFloat((stakeR * (odds - 1)).toFixed(2))
-        : parseFloat((-stakeR).toFixed(2));
+        : result === 'void' ? 0 : parseFloat((-stakeR).toFixed(2));
 
       // 2026-05-06 FIX: TOCTOU bankroll + ML shadow filter.
       // (a) ML shadow tips antes mexiam em current_banca aqui — só MT shadow
@@ -5329,6 +5327,9 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
           .run(result, stakeR, profitR, tip.id);
         // changes=0 → outro settle ganhou a corrida; não credita de novo.
         require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport, delta: profitR, isShadow: tip.is_shadow });
+        if (upd.changes) {
+          auditSettlement(db, { tipId: tip.id, sport, result, profit: profitR, reason: _pick.method, source: 'sweep' });
+        }
       })();
 
       log('INFO', 'SETTLE-SWEEP', `${sport} tip=${tip.id} "${tip.tip_participant}" vs winner="${row.winner}" → ${result} [${_pick.method}] Δ=${profitR}`);
@@ -9020,13 +9021,9 @@ const server = http.createServer(async (req, res) => {
 
   if (p === '/health' || p === '/alerts') {
     const _now = Date.now();
-    // 2026-05-13 v3: cache permanente, NUNCA refresh em background.
-    // Background refresh via internal HTTP triggava sync compute que bloqueia
-    // event loop (db.prepare.get serializa SQLite), paralisando server.js E
-    // próximo healthcheck Railway — pior que original. Cache fica "stale" mas
-    // /health sempre <1ms. Refresh único na first request pós-boot.
-    // Consumers que precisam fresh data devem usar /admin/risk-metrics etc.
-    if (_healthCache.ts > 0 && _healthCache.response) {
+    // Recomputed at most once per HEALTH_CACHE_MS (a few ms of small queries). It used to be computed once per boot, so
+    // a feed that stopped, a pending backlog or the AI budget never changed after the first request.
+    if (_healthCache.response && _now - _healthCache.ts < HEALTH_CACHE_MS) {
       const cacheAgeMs = _now - _healthCache.ts;
       // 2026-05-26 fix bot_restart_loop falso-positivo: cache permanente
       // congelava o snapshot inicial de uptime+rapid_boots, fazendo o alert
@@ -9085,6 +9082,10 @@ const server = http.createServer(async (req, res) => {
     // ── Alertas críticos (consumidos pelo bot via polling) ──
     const alerts = [];
     if (!dbOk) alerts.push({ id: 'db_error', severity: 'critical', msg: 'SQLite connection falhou' });
+    if (global._schemaIncomplete) {
+      alerts.push({ id: 'schema_incomplete', severity: 'critical',
+        msg: `Migration falhou no boot, as seguintes não rodaram: ${global._schemaIncomplete}` });
+    }
     // OddsPapi descontinuado — odds esports agora vêm de Pinnacle. Alerta suprimido
     // por padrão; reative setando ODDSPAPI_ALERT_ENABLED=true se voltar a usar OddsPapi.
     const _oddspapiAlerts = /^(1|true|yes)$/i.test(String(process.env.ODDSPAPI_ALERT_ENABLED || ''));
@@ -9313,12 +9314,6 @@ const server = http.createServer(async (req, res) => {
       }
     } catch (_) { /* opcional */ }
 
-    if (p === '/alerts') {
-      _healthCache = { ts: _now, response: _healthCache.response, alerts };
-      sendJson(res, { alerts, ts: new Date(_now).toISOString() });
-      return;
-    }
-
     // Build identity: code SHA, boot timestamp, metrics cardinality. Antes precisava
     // cruzar tip mais recente pra saber qual SHA está rodando — agora exposto direto.
     let buildInfo = null;
@@ -9395,7 +9390,7 @@ const server = http.createServer(async (req, res) => {
       lastTipBySport,
     };
     _healthCache = { ts: _now, response: _healthResponse, alerts };
-    sendJson(res, _healthResponse);
+    sendJson(res, p === '/alerts' ? { alerts, ts: new Date(_now).toISOString() } : _healthResponse);
     return;
   }
 
@@ -10432,25 +10427,15 @@ setInterval(load, 10000);
       // 2026-05-12 BUG FIX: também skipa quando ESPN matchId é authoritative (vide acima).
       if (!row?.winner && sentAt && !_isAuthoritativeEspnId) {
         try {
-          const _normB = (s) => String(s || '').toLowerCase().normalize('NFD')
-            .replace(/[̀-ͯ]/g, '')
-            .replace(/\b(the|los|new|golden|state|city|of)\b/g, '')
-            .replace(/[^a-z0-9]/g, '');
+          const { isSamePair } = require('./lib/settle-pick');
           const candidates = db.prepare(`
             SELECT * FROM match_results
             WHERE game = 'basket'
               AND resolved_at BETWEEN datetime(?, '-12 hours') AND datetime(?, '+30 hours')
           `).all(sentAt, sentAt);
-          const t1n = _normB(team1), t2n = _normB(team2);
-          for (const c of candidates) {
-            const cT1 = _normB(c.team1), cT2 = _normB(c.team2);
-            const fwd = (cT1.includes(t1n) || t1n.includes(cT1)) && (cT2.includes(t2n) || t2n.includes(cT2));
-            const rev = (cT1.includes(t2n) || t2n.includes(cT1)) && (cT2.includes(t1n) || t1n.includes(cT2));
-            if (fwd || rev) {
-              row = c;
-              log('INFO', 'BASKET-RESULT', `fuzzy-norm matched: tip "${team1}" vs "${team2}" → results "${c.team1}" vs "${c.team2}" → winner=${c.winner}`);
-              break;
-            }
+          row = candidates.find((c) => isSamePair('basket', team1, team2, c.team1, c.team2)) || row;
+          if (row?.winner) {
+            log('INFO', 'BASKET-RESULT', `"${team1}" vs "${team2}" → "${row.team1}" vs "${row.team2}": ${row.winner}`);
           }
         } catch (_) {}
       }
@@ -19470,6 +19455,11 @@ load();
           // bypass match_results lookup (que falhava sem sync prévio). Walkover
           // detection não se aplica a totais (kills parciais ainda contam).
           let result, profitR;
+          const auditIf = (upd, reason) => {
+            if (!upd.changes) return;
+            require('./lib/settle-pick').auditSettlement(db, { tipId: t.id, sport: t.sport, result, profit: profitR, reason,
+              source: '/admin/run-settle' });
+          };
           if (isKills) {
             const _killReason = (r) => {
               if (!summary.skipped_reasons) summary.skipped_reasons = {};
@@ -19531,10 +19521,11 @@ load();
               const upd = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ? WHERE id = ? AND result IS NULL`)
                 .run(result, stakeR, profitR, t.id);
               require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport: t.sport, delta: profitR, isShadow: t.is_shadow });
+              auditIf(upd, 'map_kills');
             });
             tx();
             if (summary.samples.length < 10) {
-              summary.samples.push({ id: t.id, sport: t.sport, tip: t.tip_participant, total_kills: totalKills, line, side, result, profit_reais: profitR, shadow: !!t.is_shadow });
+              summary.samples.push({ id: t.id, sport: t.sport, tip: t.tip_participant, total_kills: killsRes.totalKills ?? null, line, side, result, profit_reais: profitR, shadow: !!t.is_shadow });
             }
             continue;
           }
@@ -19742,13 +19733,15 @@ load();
             } else {
               // ML / 1X2_H / 1X2_A: per-sport aliases + accents; loss only when the winner is the
               // other team (was bare includes(): Leganés lost, "Milan" won Inter's games).
-              const _pick = require('./lib/settle-pick').decidePickResult(
-                t.sport === 'esports' ? 'lol' : t.sport, t.tip_participant, m.winner, t.participant1, t.participant2);
+              const _rowMap = /_MAP(\d+)$/.exec(m.match_id || '');
+              const _pick = require('./lib/settle-pick').settleOutcome({ sport: t.sport === 'esports' ? 'lol' : t.sport,
+                tip: t, winner: m.winner, score: m.final_score, perMapN: _rowMap ? Number(_rowMap[1]) : null });
               if (_pick.result == null) {
                 log('WARN', 'RUN-SETTLE', `QUARANTINE ${t.sport} tip=${t.id} "${t.tip_participant}" vs "${m.winner}" [${_pick.method}]`);
                 summary.skipped++; continue;
               }
               isWin = _pick.result === 'win';
+              isPush = _pick.result === 'void';
             }
             result = isPush ? 'void' : (isWin ? 'win' : 'loss');
             profitR = isPush ? 0 : (isWin ? +(stakeR * (odds - 1)).toFixed(2) : -stakeR);
@@ -19839,6 +19832,7 @@ load();
             const upd = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now'), stake_reais = ?, profit_reais = ? WHERE id = ? AND result IS NULL`)
               .run(result, stakeR, profitR, t.id);
             require('./lib/bankroll-reconciliation').applyBankrollDeltaIfChanged(db, upd, { sport: t.sport, delta: profitR, isShadow: t.is_shadow });
+            auditIf(upd, isWalkover ? 'walkover_void' : 'match_result');
           });
           tx();
           if (summary.samples.length < 10) {
@@ -30872,9 +30866,8 @@ load();
           model_label: modelLabel,
           tip_reason: tipReason,
           isShadow,
-          odds_fetched_at: t.oddsFetchedAt
-            ? new Date(t.oddsFetchedAt).toISOString()
-            : (t._oddsFetchedAt ? new Date(t._oddsFetchedAt).toISOString() : new Date().toISOString()),
+          // When the price was current, from the emitter. NULL when it did not say: the send time is not a price time.
+          odds_fetched_at: t.oddsFetchedAt ? new Date(t.oddsFetchedAt).toISOString() : null,
           code_sha: _codeSha,
           gate_state: _gateState,
           tip_context_json: _tipContextJson,
@@ -35469,16 +35462,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
         const _perMapN = Number.isInteger(mapWinner) && mapWinner > 0 ? mapWinner : null;
         const sport = parsed.query.sport || 'esports';
         if (!matchId || !winner) { sendJson(res, { error: 'Missing matchId/winner' }, 400); _emitSettleMetric('bad_payload', sport); return; }
-        // 2026-04-28: walkover/retirement detection. Tennis match com RET/W.O./
-        // Walkover/Cancelled vira VOID (não loss do perdedor). MMA "no contest"
-        // idem. ESPN sometimes retorna winner mesmo em RET; sem essa guard,
-        // tip do perdedor virava loss fantasma.
         const _scoreStr = String(score || '').trim();
-        const { TENNIS_NOT_COMPLETED_RE: _walkoverRe } = require('./lib/market-tips-shadow');
-        // Tennis: a structurally incomplete set-by-set score ("6-2 3-1", no RET token)
-        // is a retirement too. Set-count strings ("2-1 completed") parse to null → false.
-        const _isWalkover = _scoreStr && (_walkoverRe.test(_scoreStr)
-          || (sport === 'tennis' && require('./lib/market-tips-shadow').tennisMatchNotCompleted(_scoreStr)));
         // HARD GUARD: MT-promoted tips (match_id LIKE '%::mt::%' OR market_type non-ML)
         // jamais passam pelo /settle name-match — esse endpoint só sabe casar winner
         // com tip_participant, o que falha pra HANDICAP/TOTAL/TIEBREAK e marca loss
@@ -35591,30 +35575,11 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
           let bancaDelta = 0;
           for (const tip of eligibleTips) {
             // Loss only when the winner is recognised as the other team; unknown spelling = quarantine.
-            const { decidePickResult, footballScoreResult } = require('./lib/settle-pick');
-            const _pick = (sport === 'football' && footballScoreResult(tip.market_type, _scoreStr))
-              || decidePickResult(sport, tip.tip_participant, winner, tip.participant1, tip.participant2);
+            const { settleOutcome, auditSettlement } = require('./lib/settle-pick');
+            const _pick = settleOutcome({ sport, tip, winner, score: _scoreStr, perMapN: _perMapN });
             const matchMethod = _pick.method;
             const matchScore = _pick.score;
-            // Walkover/RET → void (override result). Aplica antes do quarantine
-            // pra cobrir ambos perdedor (loss fantasma) e vencedor por walkover.
-            // MAP{N}_WINNER esports: usa sweep helper p/ classificar map_not_played
-            // como void (Bo3 2-0 tip MAP3 = void: mapa 3 nunca jogado).
-            const _mkt = String(tip.market_type || 'ML').toUpperCase();
-            const _mapTipMatch = _mkt.match(/^MAP(\d+)_WINNER$/);
-            let mapVoidReason = null;
-            if (_mapTipMatch && !_isWalkover) {
-              const { classifyMapTipSettle } = require('./lib/market-tips-shadow');
-              mapVoidReason = classifyMapTipSettle(parseInt(_mapTipMatch[1], 10), _scoreStr, _perMapN).voidReason;
-            }
-            const result = _isWalkover ? 'void'
-              : mapVoidReason ? 'void'
-              : _pick.result;
-            if (_isWalkover) {
-              log('INFO', 'SETTLE', `${sport} matchId=${matchId} tip="${tip.tip_participant}" → VOID (walkover/RET detectado em score="${_scoreStr.slice(0, 50)}")`);
-            } else if (mapVoidReason) {
-              log('INFO', 'SETTLE', `${sport} matchId=${matchId} tip="${tip.tip_participant}" mkt=${_mkt} → VOID (${mapVoidReason}, score="${_scoreStr.slice(0, 50)}")`);
-            }
+            const result = _pick.result;
             if (result == null) {
               log('WARN', 'SETTLE', `QUARANTINE ${sport} matchId=${matchId} tip="${tip.tip_participant}" vs winner="${winner}" [method=${matchMethod} score=${matchScore}] — NÃO liquidado (requer /settle-manual)`);
               try { require('./lib/metrics').incr('settle_quarantine', { sport, reason: matchMethod }); } catch (_) {}
@@ -35649,20 +35614,7 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
               : parseFloat((-stakeR).toFixed(2));
             db.prepare("UPDATE tips SET stake_reais = ?, profit_reais = ? WHERE id = ?")
               .run(stakeR, profitR, tip.id);
-            // 2026-05-06 FIX: tip_settlement_audit row no path principal de
-            // /settle. Antes só /admin/mt-revert e force-settle endpoints
-            // escreviam — incidentes de mass-mark via /settle exigiam
-            // reconstrução por log diff. Mig 073 documenta "audit per
-            // settlement" mas faltava no caminho mais usado.
-            try {
-              db.prepare(`
-                INSERT INTO tip_settlement_audit
-                  (tip_id, sport, prev_result, new_result, prev_profit_reais, new_profit_reais, actor, reason, source)
-                VALUES (?, ?, NULL, ?, NULL, ?, ?, ?, ?)
-              `).run(tip.id, sport, result, profitR, 'system',
-                _isWalkover ? 'walkover_void' : (mapVoidReason || `name_match_${matchMethod}`),
-                '/settle');
-            } catch (_) { /* audit non-blocking */ }
+            auditSettlement(db, { tipId: tip.id, sport, result, profit: profitR, reason: matchMethod, source: '/settle' });
             // 2026-05-03: shadow tips (is_shadow=1) acumulam result+profit_reais
             // pra ROI/CLV tracking, mas NÃO afetam bankroll (shadow = track-only).
             // Antes do fix, shadow tips ficavam pending eternamente e bankroll

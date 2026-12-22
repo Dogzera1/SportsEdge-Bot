@@ -44,7 +44,12 @@ if (flag('json')) {
 const pct = (x, d = 1) => (x == null ? '   -  ' : `${x >= 0 ? '+' : ''}${x.toFixed(d)}`);
 const ci = (m) => (m && m.lo != null ? `[${pct(m.lo, 0)},${pct(m.hi, 0)}]` : '');
 console.log(`Eval since ${sinceIso.slice(0, 10)} — ${rows.length} settled rows${flag('real-only') ? ' (real only)' : ''}`);
-console.log(`CLV fair coverage: ${Object.entries(reasons).map(([k, v]) => `${k}=${v}`).join(' ')}\n`);
+console.log(`CLV fair coverage: ${Object.entries(reasons).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+const doubtful = rows.filter((r) => r.withdrawalUnknown).length;
+if (doubtful) {
+  console.log(`${doubtful} fechamentos são de jogos antes de 21/12: podem usar uma linha que a Pinnacle já tinha retirado`);
+}
+console.log();
 const header = 'segment'.padEnd(58) + '   n  hit%  p%   brier   ROI% [95%]        CLVfair% [95%] cov  verdict';
 console.log(header);
 for (const [k, s] of Object.entries(result)) {

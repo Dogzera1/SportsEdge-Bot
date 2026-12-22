@@ -84,7 +84,7 @@ function pipeLineToServer(raw) {
   else scheduleIngestFlush();
 }
 
-let PORT = process.env.PORT || process.env.SERVER_PORT || '3000';
+const PORT = process.env.PORT || process.env.SERVER_PORT || '3000';
 process.env.SERVER_PORT = String(PORT); // keep in sync
 // Em dev local, algumas máquinas já tem PORT=3000 setado no ambiente.
 // Mantém ambos alinhados para que server.js use a porta correta.
@@ -328,8 +328,6 @@ function spawnChild(name, file) {
 }
 
 let botStarted = false;
-let serverStartTs = 0;
-let serverRestarts = 0;
 let botStartTimer = null;
 
 function startBotOnce() {
@@ -338,8 +336,7 @@ function startBotOnce() {
   spawnChild('bot.js', 'bot.js');
 }
 
-function spawnServerWithPortRetry() {
-  serverStartTs = Date.now();
+function spawnServer() {
   // Sempre passa PORT+SERVER_PORT para o child (evita usar valor "antigo")
   const env = { ...process.env, PORT: String(PORT), SERVER_PORT: String(PORT) };
   // 2026-05-22: --expose-gc mirror em server.js (server.js:37915 já chama global.gc() fallback).
@@ -357,27 +354,8 @@ function spawnServerWithPortRetry() {
   botStartTimer = setTimeout(() => startBotOnce(), 10000);
 
   srv.on('exit', (code, signal) => {
-    const ranMs = Date.now() - serverStartTs;
-    const portN = parseInt(String(PORT), 10);
-    const canBumpPort =
-      Number.isFinite(portN) &&
-      ranMs < 8000 && // falhou rápido → provável bind
-      serverRestarts < 25;
-
-    // Se porta ocupada localmente, tenta próxima porta automaticamente
-    if (canBumpPort && code === 1) {
-      serverRestarts++;
-      const next = String(portN + 1);
-      PORT = next;
-      process.env.SERVER_PORT = next;
-      process.env.PORT = next;
-      launcherLog(`[LAUNCHER] server.js saiu rápido (code=1). Tentando PORT=${next}...`);
-      setTimeout(() => spawnServerWithPortRetry(), 800);
-      return;
-    }
-
     launcherLog(`[LAUNCHER] server.js exited (code=${code} signal=${signal}) — restarting in 3s`);
-    setTimeout(() => spawnServerWithPortRetry(), 3000);
+    setTimeout(() => spawnServer(), 3000);
   });
 
   srv.on('error', (err) => {
@@ -387,10 +365,6 @@ function spawnServerWithPortRetry() {
   return srv;
 }
 
-// Server first
-spawnServerWithPortRetry();
-// Bot inicia via timer após server ficar vivo
-
 // The children load .env with override, so .env wins over the shell here too; the launcher itself never loads it.
 const _dotenvFile = path.join(__dirname, '.env');
 const _dotenvVals = fs.existsSync(_dotenvFile) ? require('dotenv').parse(fs.readFileSync(_dotenvFile)) : {};
@@ -398,9 +372,29 @@ const _envOf = (k) => _dotenvVals[k] ?? process.env[k];
 // The auge bettor drives a real-money browser session: only with the kill switch on and auge as the book
 // (lib/auto-bet queues for auge when AUTO_BET_BOOK is unset). Delayed so Chromium does not boot with server.js.
 const _autoBetOn = /^(1|true|yes)$/i.test(String(_envOf('AUTO_BET_ENABLED') || ''));
-if (_autoBetOn && (_envOf('AUTO_BET_BOOK') || 'auge') === 'auge') {
-  setTimeout(() => spawnChild('auge-bettor', 'scripts/auge-bettor.js'), 15000);
+
+function refuseStart(reason) {
+  launcherLog(`[LAUNCHER] not starting: ${reason}`);
+  _exitReasonRecorded = true; // last_launcher_exit.json belongs to the launcher that is running
+  setTimeout(() => process.exit(1), 300); // lets the log line reach the file
 }
+
+async function main() {
+  const { acquireInstanceLock, waitForFreePort } = require('./lib/single-instance');
+  if (!(await acquireInstanceLock(path.resolve(__dirname, DB_PATH)))) {
+    refuseStart(`another launcher already runs ${DB_PATH}`);
+    return;
+  }
+  if (!(await waitForFreePort(Number(PORT), _envOf('BIND_HOST') || '0.0.0.0'))) {
+    refuseStart(`port ${PORT} is in use`);
+    return;
+  }
+  spawnServer(); // the bot follows 10s later
+  if (_autoBetOn && (_envOf('AUTO_BET_BOOK') || 'auge') === 'auge') {
+    setTimeout(() => spawnChild('auge-bettor', 'scripts/auge-bettor.js'), 15000);
+  }
+}
+main();
 
 // Keep the launcher process alive and propagate signals
 process.on('SIGTERM', () => process.exit(0));
