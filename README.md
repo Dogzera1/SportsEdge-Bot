@@ -85,7 +85,6 @@ SportsEdge é um bot de Telegram autônomo que:
 │      │      • /lol-matches, /odds, /record-tip, /claude proxy ... │
 │      │      • /admin/* (login, today, sport-detail, env-audit ...)│
 │      │      • Endpoints de calibração (/admin/mt-refit-calib)     │
-│      │      • SSE /logs/stream                                    │
 │      │      • SQLite via volume Railway (/data/sportsedge.db)     │
 │      │      • WAL mode, checkpoint TRUNCATE, journal_size_limit   │
 │      │      • signal handlers SIGTERM/SIGINT (graceful shutdown)  │
@@ -493,7 +492,6 @@ Em ordem de aplicação:
 
 `lib/ev-calibration.js` — data-driven per (sport, ev_bucket). Sobrescreve `HIGH_EV_THROTTLE` quando n≥10. Cron 6h.
 
-- Endpoint: `/admin/ev-calibration`
 - Preserva CS 8-12% bucket (ROI +29.9%)
 - Aplica throttle severo em EV>30% (gap+50pp em 5 sports)
 
@@ -994,11 +992,11 @@ GET /migrations-status   # check applied vs available
 
 ### Discovery / odds
 
-- `/lol-matches`, `/dota-matches`, `/cs-matches`, `/valorant-matches`, `/mma-odds`, `/basket-matches`
-- `/lol-slugs`, `/lol-raw`, `/live-gameids`, `/ps-compositions`, `/debug-livestats`
+- `/lol-matches`, `/dota-matches`, `/cs-matches`, `/valorant-matches`, `/basket-matches`
+- `/lol-slugs`, `/lol-raw`, `/live-gameids`, `/ps-compositions`
 - `/opendota-live`, `/ps-dota-live`, `/live-game`
-- `/odds`, `/odds-markets`, `/player-props-debug`, `/sx-status`, `/debug-odds`
-- `/dota-map-result`, `/live-snapshot`, `/upcoming-snapshot`, `/debug-vlr`, `/debug-teams`, `/debug-match-odds`, `/debug-map-odds`
+- `/odds`, `/odds-markets`, `/sx-status`, `/debug-odds`
+- `/dota-map-result`, `/live-snapshot`, `/upcoming-snapshot`
 
 ### Records
 
@@ -1011,8 +1009,8 @@ GET /migrations-status   # check applied vs available
 - `/tips-history?limit=N&sport=X&filter=settled|open`
 - `/shadow-tips`, `/unsettled-tips`, `/cashout-alerts`
 - `/market-tips-recent`, `/market-tips-by-sport`, `/market-tips-breakdown`, `/market-tips-by-league`
-- `/equity-curve?sport=X&days=N`, `/hourly-roi`, `/shadow-vs-active`
-- `/clv-histogram`, `/roi`, `/sports-risk-status`, `/pipeline-status`, `/tips-produced-rate`
+- `/equity-curve?sport=X&days=N`, `/shadow-vs-active`
+- `/clv-histogram`, `/roi`, `/sports-risk-status`, `/pipeline-status`
 
 ### Settle / void
 
@@ -1024,33 +1022,31 @@ GET /migrations-status   # check applied vs available
 
 - `/admin/login`, `/admin/logout`, `/admin/me` — cookie-based session
 - `/admin/today`, `/admin/sport-detail`, `/admin/cron-status`, `/admin/env-audit`, `/admin/tg-commands`
-- `/admin/mt-status`, `/admin/mt-shadow-audit`, `/admin/mt-shadow-comprehensive-audit`, `/admin/mt-shadow-by-league`, `/admin/mt-shadow-by-ev`, `/admin/mt-historical-learnings`, `/admin/mt-promote-status`, `/admin/mt-disable-list`, `/admin/mt-calib-validation`, `/admin/mt-brier-history`, `/admin/mt-refit-calib`
-- `/admin/blocklist-stats`, `/admin/cs-live-debug`, `/admin/repair`, `/admin/force-sync-bankroll`, `/admin/move-football-mt-to-shadow`
-- `/admin/repair-market-tips-dedup`, `/admin/purge-voided-market-tips`
+- `/admin/mt-status`, `/admin/mt-shadow-audit`, `/admin/mt-shadow-by-league`, `/admin/mt-shadow-by-ev`, `/admin/mt-historical-learnings`, `/admin/mt-promote-status`, `/admin/mt-disable-list`, `/admin/mt-calib-validation`, `/admin/mt-brier-history`, `/admin/mt-refit-calib`
+- `/admin/blocklist-stats`, `/admin/cs-live-debug`, `/admin/repair`, `/admin/force-sync-bankroll`
+- `/admin/purge-voided-market-tips`
 - `/admin/boot-diag`, `/admin/forensics`, `/admin/quick-stats`
-- `/admin/tennis-sources-diag`, `/admin/tennis-tip-match-debug`
-- `/admin/basket-seed`, `/admin/basket-train`, `/admin/basket-train-status`, `/sync-basket-espn`
+- `/admin/basket-seed`, `/admin/basket-train`, `/sync-basket-espn`
 - `/admin/clv-capture-trace`
-- `/admin/ev-calibration`
 - `/admin/bookmaker-deltas`
 - `/admin/oe-status`, `/sync-oe`, `/sync-tennis-espn-range`
 
 ### Agentes
 
 - `/agents/orchestrator?workflow=X`
-- `/agents/post-fix-monitor`, `/agents/gate-optimizer`, `/agents/sentinel`, `/agents/scout`, `/agents/medic`, `/agents/healer`, `/agents/cut-advisor`, `/agents/ia-health`
+- `/agents/post-fix-monitor`, `/agents/sentinel`, `/agents/scout`, `/agents/medic`, `/agents/healer`, `/agents/cut-advisor`
 
 ### Health / metrics
 
 - `/health`, `/alerts` (cached 10s)
-- `/metrics-lite`, `/metrics`, `/health/metrics`
+- `/metrics`, `/health/metrics`
 - `/metrics/ingest` (POST — bot heartbeat bridge)
 - `/health/metrics.html`, `/metrics.html`
 
 ### Logs
 
 - `/logs/ingest` (POST batched from start.js)
-- `/logs` (HTML), `/logs/stream` (SSE)
+- `/logs` (HTML)
 - `/rejections`
 
 ### Dashboards
@@ -1885,10 +1881,9 @@ Indice de ~80 memory files cobrindo:
 ### Settlement travado
 
 1. `/unsettled` — list pending
-2. `/admin/tennis-tip-match-debug` (tennis) — fuzzy match diag
-3. `/admin/run-settle?sport=X` — force-settle window
-4. Verifica match_results pre-sync errors em `/logs`
-5. `AUTO_VOID_STUCK_AUTO=true` faz auto-void após 3d
+2. `/admin/run-settle?sport=X` — force-settle window
+3. Verifica match_results pre-sync errors em `/logs`
+4. `AUTO_VOID_STUCK_AUTO=true` faz auto-void após 3d
 
 ### Crash loop Railway
 
@@ -1932,7 +1927,6 @@ Indice de ~80 memory files cobrindo:
 1. `/health` retorna 200?
 2. `/logs/ingest` POST funciona? (check via curl)
 3. `start.js` está propagando stdout? (pipeLineToServer)
-4. `/logs/stream` SSE conecta?
 
 ---
 

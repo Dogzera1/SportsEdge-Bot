@@ -29,7 +29,6 @@ Documentação do fluxo end-to-end interno: do momento que uma partida aparece n
 │      │      • Endpoints admin (/admin/*) cookie-session ou key    │
 │      │      • Endpoints calibration (/admin/mt-refit-calib ...)   │
 │      │      • Agentes (/agents/*)                                 │
-│      │      • SSE /logs/stream                                    │
 │      │      • DeepSeek proxy /claude (rate-limit + retry)         │
 │      │      • Healthcheck cached 10s                              │
 │      │      • Migrations on boot (91 migrations idempotentes)     │
@@ -506,7 +505,6 @@ pShrink = 0.5 + k * (pCalib - 0.5)
 **Aprendizados:**
 - CS bucket 8-12%: ROI +29.9% (preserva)
 - EV>30% sangra catastrófico em 5 sports (gap +40-115pp) — aplica throttle severo
-- Endpoint: `/admin/ev-calibration`
 
 ### 3.5 CLV calibration layer
 
@@ -546,7 +544,6 @@ Sistema paralelo em **markets secundários** (handicap, totals, kills, sets, etc
     ▼
 [Backtest periódico]
     │  npm run eval (lib/perf-eval)
-    │  /admin/mt-shadow-comprehensive-audit
     ▼
 [Auto-promote — lib/mt-auto-promote.js]
     │  Critérios: n≥30 + CLV≥0 + ROI≥0 em 14d
@@ -722,20 +719,19 @@ Removido em 2026-12: `lib/polymarket-watcher.js` era um stub @DORMANT que retorn
 
 | Agent | Função | Endpoint |
 |---|---|---|
-| `live-scout` | Detecta gaps stats live (no_pandascore_data, stats_disabled, coverage_missing) | `/agents/live-scout` |
+| `live-scout` | Detecta gaps stats live (no_pandascore_data, stats_disabled, coverage_missing) | — |
 | `feed-medic` | Diagnostica saúde APIs externas (HTTP, latência, rate-limits) | `/agents/medic` |
 | `roi-analyst` | Analisa ROI/calibração por janela | `/agents/roi-analyst` |
 | `weekly-review` | Review semanal (ROI, CLV, Brier, hit) | `/agents/weekly-review` |
 | `health-sentinel` | Detecta anomalias operacionais | `/agents/sentinel` |
-| `bankroll-guardian` | Adaptive DD per sport | `/agents/bankroll-guardian` |
-| `pre-match-final-check` | Re-valida tips pendentes <30min antes match | `/agents/pre-match-check` |
+| `bankroll-guardian` | Adaptive DD per sport | — |
+| `pre-match-final-check` | Re-valida tips pendentes <30min antes match | — |
 | `model-calibration-watcher` | Detecta drift calib | `/agents/model-calibration` |
 | `cut-advisor` | Sugere sports/ligas pra cortar | `/agents/cut-advisor` |
-| `live-storm-manager` | Detecta storm (totalLive>15) e flip mode | `/agents/live-storm` |
-| `ia-health-monitor` | Monitora rate-limit + parse_fail DeepSeek | `/agents/ia-health` |
-| `news-monitor` | Google News RSS para times com tip pendente | `/agents/news-monitor` |
-| `decision-tree` | Sugere ações baseadas em stats atuais | `/agents/decision-tree` |
-| `gate-optimizer` | Sugere caps ótimos via backtest retroativo | `/agents/gate-optimizer?sport=X&days=N` |
+| `live-storm-manager` | Detecta storm (totalLive>15) e flip mode | — |
+| `ia-health-monitor` | Monitora rate-limit + parse_fail DeepSeek | — |
+| `news-monitor` | Google News RSS para times com tip pendente | — |
+| `gate-optimizer` | Sugere caps ótimos via backtest retroativo | — |
 | `post-fix-monitor` | Alert se sport sangra pós gate-fix | `/agents/post-fix-monitor` |
 
 ### 8.2 Agent de ação
@@ -1455,10 +1451,8 @@ Em produção (Maio/2026, ~250-500 tips/mês total):
 /admin/today                     — daily summary
 /admin/sport-detail              — per-sport drill-down
 /admin/mt-status                 — MT promote state
-/admin/mt-shadow-comprehensive-audit
 /admin/mt-refit-calib?sport=X&days=90&write=true
 /admin/clv-capture-trace
-/admin/ev-calibration
 /admin/forensics
 /admin/run-settle?sport=X
 ```
@@ -1497,12 +1491,12 @@ Em produção (Maio/2026, ~250-500 tips/mês total):
 ## 22. Quando pedir ajuda
 
 - **Tip não dispatcha:** `/rejections`, `/diag-tip <id>`, check `<SPORT>_ENABLED` + `<SPORT>_SHADOW` + `LOL_ML_DISABLED` etc.
-- **Settlement travado:** `/unsettled`, `/admin/tennis-tip-match-debug`, `/admin/run-settle`
+- **Settlement travado:** `/unsettled`, `/admin/run-settle`
 - **CLV negativo:** `/clv-histogram`, `node scripts/clv-by-league.js`, `/admin/clv-capture-trace`
 - **EV inflado:** `/admin/mt-calib-validation`, `/admin/mt-refit-calib?sport=X&write=true`
 - **Banca dessincronizada:** `/admin/force-sync-bankroll`, `/bankroll-audit`, mig 044
 - **Crash loop:** `/admin/boot-diag`, `last_child_exit_*.json`, mem_watchdog
-- **Logs não aparecem:** `/health`, `/logs/ingest` POST test, `/logs/stream` SSE
+- **Logs não aparecem:** `/health`, `/logs/ingest` POST test
 
 ---
 

@@ -92,13 +92,11 @@ Effective stake = baseline × 6 multipliers. **Não adicionar 7º sem evidência
 | `/health` | Status geral, alertas, pending tips |
 | `/admin/p2-status` | Compliance P2 + commit deployed |
 | `/admin/risk-metrics?days=30` | Sharpe/DD/concentração per sport |
-| `/admin/sport-correlation?days=30` | Pearson matrix daily PnL |
 | `/admin/sport-detail?sport=X` | ROI real/shadow + top markets |
 | `/admin/mt-disable-list` | Disables ativos com source |
 | `/admin/mt-promote-explain?...` | Why tip não promove |
 | `/admin/holdout-status` | Frozen holdout per sistema |
 | `/admin/overfeaturing-audit?days=30` | Dormant features + dead envs |
-| `/admin/time-of-day-analysis?days=60` | ROI per hour BRT |
 | `/admin/mt-refit-calib?sport=X` | Walk-forward refit calib |
 | `/admin/mt-shadow-by-ev?sport=X` | Shadow ROI per EV bucket |
 | `/admin/mt-shadow-by-league?sport=X` | Shadow ROI per liga |
@@ -107,7 +105,6 @@ Effective stake = baseline × 6 multipliers. **Não adicionar 7º sem evidência
 | `/admin/tip-debug?id=X` | Tip details + `gate_state` parsed + `tip_context_json` (commit b2e8151) |
 | `/admin/mt-historical-learnings?breakdown=by_market_version` | (sport, market, model_version) ROI + outliers ±15% n≥20 (commit b5069cf) |
 | `/admin/shadow-tier-divergence?sport=X` | Cross-tier ROI/calib_gap; flagga buckets ≥10pp gap |
-| `/admin/mt-auto-promote` | MT league_blocks + recent decisions + per-sport envs |
 
 ## Auto-tunes (com FROZEN_HOLDOUT 60d default)
 
