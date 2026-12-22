@@ -29797,13 +29797,33 @@ load();
           return;
         }
         // Flat staking (user decision 2026-12-21): every tip risks the same unit instead of the bot's Kelly size.
-        // The correlated-exposure discount below still applies.
+        // The loss brake and the correlated-exposure discount below still apply.
         // Below the minimum on the bot's own size = not worth betting: the flat unit must not lift it back (gate below).
         const _botStakeUnits = _stakeUnitsCurrent;
         const _flatStakeUnits = parseFiniteNumber(process.env.TIP_FLAT_STAKE_UNITS);
         if (_flatStakeUnits > 0 && _stakeUnitsCurrent > 0) {
           _stakeUnitsCurrent = _flatStakeUnits;
           t.stake = `${_flatStakeUnits}u`;
+        }
+        // The flat unit overwrites the drawdown cut the bot already made, and live-fair never asks for one, so the
+        // brake is applied here for both. Blocked → shadow at the minimum-stake check below.
+        let _riskBrake = null;
+        if (!t.isShadow && _stakeUnitsCurrent > 0 && (_flatStakeUnits > 0 || String(matchId).includes('::livefair::'))) {
+          try {
+            _riskBrake = require('./lib/stake-adjuster').computeRiskBrake(db, sport);
+          } catch (e) {
+            _noteFailClosed('risk_brake', e);
+            _emitSkip('risk_brake_check_error');
+            return;
+          }
+          if (_riskBrake.reasons.length) {
+            log('WARN', 'RISK', `${sport} ${p1} vs ${p2}: ${_riskBrake.blocked ? 'BLOCKED' : `stake ×${_riskBrake.mult}`}`
+              + ` (${_riskBrake.reasons.join(', ')})`);
+          }
+          if (!_riskBrake.blocked && _riskBrake.mult < 1) {
+            _stakeUnitsCurrent = +(_stakeUnitsCurrent * _riskBrake.mult).toFixed(2);
+            t.stake = `${_stakeUnitsCurrent}u`;
+          }
         }
         // 2026-05-19 audit P0-3: clamp stake units hard cap ANTES de portfolio adjust.
         // /record-tip aceita t.stake string ("50u") direto do payload, baipassando
@@ -29825,9 +29845,11 @@ load();
           try {
             const { applyPortfolioDiscount } = require('./lib/portfolio-kelly');
             const newTipShape = {
-              market: t.marketType || t.market || 'ML',
-              side: t.pickSide || t.side || 'team1',
-              line: Number.isFinite(t.line) ? Number(t.line) : null,
+              market: t.market_type || 'ML',
+              // Same reading as the stored tips: live-fair sends no pickSide, the picked name always comes.
+              side: t.mtSourceMarket ? t.mtSourceSide
+                : tipParticipant.toLowerCase() === p2.toLowerCase() ? 'team2' : 'team1',
+              line: parseFiniteNumber(t.mtSourceLine),
               pModel: Number(t.modelPPick || t.modelP1) || 0,
               kellyStake: _stakeUnitsCurrent,
             };
@@ -30086,8 +30108,14 @@ load();
               matchStartAt: toIsoTimestamp(t.matchStartAt), mtSourceMarket: t.mtSourceMarket,
               mtSourceSide: t.mtSourceSide, mtSourceLine: t.mtSourceLine,
             }, { minEvPct: _augeMinEv });
+            // The odd floor and the EV cap were checked on the sender's price; the auge price must respect them too.
+            const _mtFloor = t.mtSourceMarket
+              ? require('./lib/market-tip-processor').mtMinOdd(sport, t.mtSourceMarket) : 0;
+            const _augeEvCap = parseFiniteNumber(process.env.RECORD_TIP_EV_CAP_PCT) ?? 50;
             const _augeShadowReason = aq.reason ? `auge_${aq.reason}`
-              : aq.ev < _augeMinEv ? 'auge_ev_below_min' : null;
+              : aq.ev < _augeMinEv ? 'auge_ev_below_min'
+                : aq.odd < _mtFloor ? 'auge_odd_below_floor'
+                  : _augeEvCap > 0 && aq.ev > _augeEvCap ? 'auge_ev_above_cap' : null;
             if (_augeShadowReason) {
               log('INFO', 'AUGE-PRICE', `${sport} ${p1} vs ${p2} ${tipParticipant}: ${_augeShadowReason}`
                 + `${aq.odd ? ` (auge ${aq.odd} EV ${aq.ev.toFixed(1)}% vs Pinnacle ${oddsN})` : ''}`);
@@ -30104,6 +30132,12 @@ load();
             }
           } catch (e) {
             if (_gateErrorFailClosed('auge_price', e)) return;
+          }
+        }
+        if (!_isShadowTip && _riskBrake?.blocked) {
+          if (!_autoRouteToShadow(_riskBrake.blocked)) {
+            _emitSkip(_riskBrake.blocked, { reasons: _riskBrake.reasons });
+            return;
           }
         }
         // Stake final (pós redutores do bot + portfolio discount) abaixo do mínimo apostável:
@@ -37192,54 +37226,29 @@ ROI em amostra pequena tem variance alta — só considere cortes com <b>n ≥ 3
   if (p === '/bankroll') {
     if (!requireAdmin(req, res)) return;  // SEC P0 2026-05-27: financial state — admin only
     const sport = parsed.query.sport || 'esports';
-    const bk = stmts.getBankroll.get(sport);
-    if (!bk) { sendJson(res, { error: 'Bankroll não inicializado' }, 500); return; }
-    // 2026-05-06: ambas queries (accumulated profit + peak) filtram is_shadow=0 pra
-    // consistência. Antes, profit incluía shadow mas peak não → peak<current possível
-    // (ex: dota2 current=100.49 peak=100). Banca real só conta tips não-shadow.
-    const profitRow = db.prepare(
-      "SELECT COALESCE(SUM(profit_reais), 0) as total_profit FROM tips WHERE sport = ? AND result IS NOT NULL AND result != 'void' AND profit_reais IS NOT NULL AND (archived IS NULL OR archived = 0) AND COALESCE(is_shadow, 0) = 0"
-    ).get(sport);
-    const accumulatedProfit = parseFloat((profitRow?.total_profit || 0).toFixed(2));
-    const currentBanca = parseFloat((bk.initial_banca + accumulatedProfit).toFixed(2));
-
-    // peak_banca via SQL window function (running max do profit cumulativo).
-    // Risk gate em bot.js usa pra DD verdadeiro (peak-based) ao invés de
-    // growth-from-initial (que era misnamed "drawdown"). Fallback: se peak<initial
-    // (banca nunca subiu acima de initial), retorna initial pra DD não ser 0.
-    let peakBanca = bk.initial_banca;
+    let st;
     try {
-      const peakRow = db.prepare(`
-        SELECT MAX(running) AS max_profit FROM (
-          SELECT SUM(profit_reais) OVER (ORDER BY COALESCE(settled_at, created_at)) AS running
-          FROM tips
-          WHERE sport = ?
-            AND result IS NOT NULL AND result != 'void'
-            AND profit_reais IS NOT NULL
-            AND (archived IS NULL OR archived = 0)
-            AND COALESCE(is_shadow, 0) = 0
-        )
-      `).get(sport);
-      const maxProfit = Number(peakRow?.max_profit) || 0;
-      // Peak >= initial sempre. Também garantir peak >= current (consistência: se
-      // current subiu acima do max running histórico, peak = current).
-      peakBanca = parseFloat(Math.max(bk.initial_banca, bk.initial_banca + maxProfit, currentBanca).toFixed(2));
-    } catch (_) {
-      // SQLite sem window functions ou erro de query — mantém fallback initial
-      // mas garante peak >= current
-      peakBanca = Math.max(peakBanca, currentBanca);
+      st = require('./lib/stake-adjuster').getBankrollState(db, sport);
+    } catch (e) {
+      // No peak means no drawdown: applyGlobalRisk blocks on an error answer, it must not read a wrong balance.
+      log('ERROR', 'BANCA', `${sport}: bankroll read failed: ${e.message}`);
+      sendJson(res, { error: e.message }, 500);
+      return;
     }
-
+    if (!st) { sendJson(res, { error: 'Bankroll não inicializado' }, 500); return; }
+    const accumulatedProfit = parseFloat(st.profit.toFixed(2));
+    const currentBanca = parseFloat(st.current.toFixed(2));
+    const peakBanca = parseFloat(st.peak.toFixed(2));
     const drawdownVsPeak = peakBanca > 0 ? parseFloat((((peakBanca - currentBanca) / peakBanca) * 100).toFixed(2)) : 0;
     sendJson(res, {
-      initialBanca: bk.initial_banca,
+      initialBanca: st.initial,
       currentBanca: currentBanca,
       peakBanca: peakBanca,
       unitValue: parseFloat((currentBanca / 100).toFixed(4)),
       profitReais: accumulatedProfit,
-      growthPct: parseFloat((accumulatedProfit / bk.initial_banca * 100).toFixed(2)),
+      growthPct: parseFloat((accumulatedProfit / st.initial * 100).toFixed(2)),
       drawdownVsPeakPct: drawdownVsPeak,
-      updatedAt: bk.updated_at
+      updatedAt: st.updatedAt
     });
     return;
   }

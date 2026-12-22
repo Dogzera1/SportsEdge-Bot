@@ -85,6 +85,21 @@ module.exports = function runTests(t) {
     t.assert(getLeagueTier('football', 'Brasileirão A') === 1);
   });
 
+  t.test('football: shared league names are tier 1 only in their own country', () => {
+    const tier1 = ['England - Premier League', 'England - Premier League Corners', 'Italy - Serie A', 'Brazil - Serie A',
+      'Spain - La Liga', 'La Liga - Spain', 'Germany - Bundesliga', 'France - Ligue 1', 'UEFA - Champions League',
+      'UEFA - Conference League'];
+    const not = ['Uganda - Premier League', 'Mauritania - Ligue 1', 'Austria - Bundesliga', 'Ecuador - Serie A',
+      'CAF - Champions League', 'Gulf Club Champions League', 'England - Premier League 2 U21',
+      'England - Northern Premier League', 'Germany - Bundesliga Women', 'International - Premier League Cup U21'];
+    const { classifyTierString } = require('../lib/tier-classifier');
+    for (const l of tier1) t.assert(getLeagueTier('football', l) === 1, l);
+    for (const l of not) {
+      t.assert(getLeagueTier('football', l) === 3, l);
+      t.assert(classifyTierString('football', l) === 'other', `string tier ${l}`);
+    }
+  });
+
   t.test('football tier 2: segundas divisões + ligas secundárias', () => {
     t.assert(getLeagueTier('football', 'Championship') === 2, 'EFL Championship');
     t.assert(getLeagueTier('football', 'Bundesliga 2') === 2);

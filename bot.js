@@ -2795,7 +2795,10 @@ async function applyGlobalRisk(sport, desiredUnits, leagueSlug) {
     let bkErr = null;
     try {
       bk = await serverGet(`/bankroll`, sport);
-    } catch (e) { bkErr = e; }
+      if (!(bk?.initialBanca > 0) || bk.currentBanca == null) {
+        throw new Error(bk?.error || 'resposta sem banca');
+      }
+    } catch (e) { bkErr = e; bk = null; }
     if (!bk) {
       // Sem banca não dá pra medir drawdown. Usa o último DD conhecido (mesmo expirado);
       // sem nenhum, bloqueia — cortar stake em queda é proteção, não enriquecimento.
@@ -4764,6 +4767,12 @@ async function settleCompletedTips() {
 }
 
 async function _settleCompletedTipsInner() {
+  // Before any result is read: a queued bet the bettor never took is not a real tip.
+  const expired = require('./lib/auto-bet').expireStaleQueued(db);
+  for (const r of expired) {
+    alertFailClosed('AUTO-BET-QUEUE',
+      `auto_bets#${r.id} (tip#${r.tip_id}) ficou na fila sem o apostador pegar: sem aposta, a tip foi para shadow`);
+  }
 
   // 'lol' e 'dota2' são buckets separados pós-Abr/2026 — não existem como chaves em
   // SPORTS, mas precisam ser settle INCONDICIONALMENTE (mesmo se SPORTS.esports=false)
@@ -7314,18 +7323,7 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
     //   MT_MIN_ODD_<SPORT>_<MARKET> > MT_MIN_ODD_<SPORT> > MT_MIN_ODD > 1.40
     // Mesmo path do gate em logShadowTip e shouldSendMarketTip (defense in depth).
     try {
-      const _sportKeyOdd = String(sport || '').toUpperCase();
-      const _marketKeyOdd = String(marketKey || '').toUpperCase().replace(/[^A-Z0-9]/g, '_');
-      const _oddCandidates = [
-        _sportKeyOdd && _marketKeyOdd ? `MT_MIN_ODD_${_sportKeyOdd}_${_marketKeyOdd}` : null,
-        _sportKeyOdd ? `MT_MIN_ODD_${_sportKeyOdd}` : null,
-        'MT_MIN_ODD',
-      ].filter(Boolean);
-      let _minOddCap = 1.40;
-      for (const k of _oddCandidates) {
-        const v = parseFloat(process.env[k]);
-        if (Number.isFinite(v) && v > 1) { _minOddCap = v; break; }
-      }
+      const _minOddCap = require('./lib/market-tip-processor').mtMinOdd(sport, marketKey);
       const tipOddNum = parseFloat(tip.odd);
       if (Number.isFinite(tipOddNum) && tipOddNum > 0 && tipOddNum < _minOddCap) {
         log('INFO', 'MT-ODD-FLOOR',

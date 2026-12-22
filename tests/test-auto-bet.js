@@ -6,7 +6,7 @@ const os = require('os');
 
 const {
   minOddFor, matchKeyOf, sourceOf, enqueueAutoBet, fireAutoBetHook,
-  claimNextAutoBet, resolveAutoBet, recoverStalePlacing, isHalted, haltAutoBet, clearHalts,
+  claimNextAutoBet, resolveAutoBet, recoverStalePlacing, expireStaleQueued, isHalted, haltAutoBet, clearHalts,
   resolveUnknownAutoBet, autoBetSummary,
 } = require('../lib/auto-bet');
 
@@ -339,17 +339,46 @@ module.exports = function (t) {
     fx.cleanup();
   });
 
-  t.test('hook: disabled, shadow and duplicate leave the tip alone', () => {
+  t.test('hook: auto-bet switched off sends the real tip to shadow (nobody bets it)', () => {
     const fx = freshDb();
     const off = insertTip(fx.db);
     fireAutoBetHook(fx.db, { tipId: off.id, marketId: 'ML', side: 't1' }, {}, NOW);
+    assertRejected(fx, off, /^disabled$/);
+    fx.cleanup();
+  });
+
+  t.test('expireStaleQueued: only rows the bettor left 10 min past kickoff (or creation when live)', () => {
+    const fx = freshDb();
+    const at = (min) => new Date(NOW + min * 60000).toISOString();
+    const add = (o, start, created) => {
+      const tip = insertTip(fx.db, o);
+      fx.db.prepare('UPDATE tips SET match_start_at = ? WHERE id = ?').run(start, tip.id);
+      insertBet(fx.db, { tip_id: tip.id, created_at: created, status: o.bet || 'queued' });
+      fx.db.prepare('UPDATE auto_bets SET is_live = ? WHERE tip_id = ?').run(o.is_live || 0, tip.id);
+      return tip.id;
+    };
+    const started = add({}, at(-11), at(-300));
+    const future = add({}, at(60), at(-300));
+    const live = add({ is_live: 1 }, null, at(-11));
+    const fresh = add({ is_live: 1 }, null, at(-1));
+    const unknown = add({ bet: 'unknown' }, at(-60), at(-90));
+    const expired = expireStaleQueued(fx.db, NOW).map(r => r.tip_id).sort((a, b) => a - b);
+    const shadow = [started, future, live, fresh, unknown].map(id =>
+      fx.db.prepare('SELECT is_shadow FROM tips WHERE id = ?').get(id).is_shadow);
+    fx.cleanup();
+    t.assert(JSON.stringify(expired) === JSON.stringify([started, live]), JSON.stringify(expired));
+    t.assert(JSON.stringify(shadow) === '[1,0,1,0,0]', JSON.stringify(shadow));
+  });
+
+  t.test('hook: shadow and duplicate leave the tip alone', () => {
+    const fx = freshDb();
     const shadow = insertTip(fx.db, { is_shadow: 1 });
     hookRun(fx, shadow);
     const twice = insertTip(fx.db);
     hookRun(fx, twice);
     hookRun(fx, twice);
     const st = (id) => fx.db.prepare('SELECT is_shadow FROM tips WHERE id = ?').get(id).is_shadow;
-    const stillReal = st(off.id) === 0 && st(twice.id) === 0;
+    const stillReal = st(twice.id) === 0;
     const rows = fx.db.prepare('SELECT tip_id, status FROM auto_bets').all();
     fx.cleanup();
     t.assert(stillReal, 'real tip flipped');

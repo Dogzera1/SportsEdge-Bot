@@ -343,6 +343,32 @@ module.exports = async function runTests(t) {
       t.assert(r.body.skipped === true && r.body.reason === 'signal_odds_out_of_range', JSON.stringify(r.body));
     });
 
+    await t.test('live-fair real tip: 16% drawdown halves the stake, 26% sends it to shadow', async () => {
+      const Database = require('better-sqlite3');
+      const lose = (reais) => {
+        const seedDb = new Database(tmpDb, { timeout: 5000 });
+        seedDb.prepare(`INSERT INTO tips (sport, match_id, participant1, participant2, tip_participant, odds, stake,
+          stake_reais, profit_reais, result, settled_at, sent_at, is_shadow, archived, market_type)
+          VALUES ('cs', ?, 'X', 'Y', 'X', 2, '1u', 1, ?, 'loss', datetime('now', '-3 days'), datetime('now', '-3 days'),
+          0, 0, 'ML')`).run(`brake_seed_${reais}`, -reais);
+        seedDb.close();
+      };
+      const post = async (n) => {
+        const r = await httpJson(port, 'POST', '/record-tip?sport=cs', {
+          matchId: `cs_ps_9${n}::livefair::${n}`, eventName: 'ESL Challenger League', p1: `BrkA${n}`, p2: `BrkB${n}`,
+          tipParticipant: `BrkA${n}`, odds: '1.80', ev: '3.0', modelPPick: 0.572, stake: '1u', isLive: true,
+          isShadow: 0, modelLabel: 'cs-live-fair', market_type: 'ML',
+        }, AUTH);
+        return [r.body.stake, r.body.isShadow];
+      };
+      lose(16);
+      const soft = await post(1);
+      lose(10);
+      const blocked = await post(2);
+      t.assert(JSON.stringify(soft) === '["0.5u",0]', `soft: ${JSON.stringify(soft)}`);
+      t.assert(blocked[1] === 1, `blocked: ${JSON.stringify(blocked)}`);
+    });
+
     await t.test('league_blocked: eventName em league_blocks → rejected', async () => {
       const Database = require('better-sqlite3');
       const blockedLeague = 'TestBlockedLeague_' + Date.now();
