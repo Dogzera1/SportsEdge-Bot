@@ -7461,6 +7461,8 @@ const server = http.createServer(async (req, res) => {
       const isTennisPath = !parsed.query.game;
       // Football: only the match's own markets — its '(Corners)' matchup comes back from /related too.
       const own = parsed.query.game === 'football' ? { onlyMatchupId: matchupId } : {};
+      // The calls below reuse this cached response. Read first, its age is never younger than the prices sent.
+      const priced = await pinnacle.getMatchupMarkets(matchupId).catch(() => null);
       const [handicapsRaw, totals, moneyline, allTotalGroups] = await Promise.all([
         isTennisPath
           ? pinnacle.getMatchupHandicaps(matchupId, period, { groupByVirtual: true }).catch(() => ({ sets: [], games: [] }))
@@ -7504,6 +7506,7 @@ const server = http.createServer(async (req, res) => {
       }
       sendJson(res, {
         matchupId: String(matchupId), period, moneyline, handicaps, totals,
+        pricedAtMs: priced ? pinnacle.pricedAtMs(priced) : null,
         ...(setsHandicaps !== undefined ? { setsHandicaps } : {}),
         ...(gamesHandicaps !== undefined ? { gamesHandicaps } : {}),
         ...(acesTotals ? { acesTotals } : {}),
@@ -8105,29 +8108,12 @@ const server = http.createServer(async (req, res) => {
       // Normaliza nome para matching entre fontes
       const normTeam = s => String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]/g,'');
 
-      // Enriquece The Odds API matches com formato e placar ao vivo do PandaScore
-      for (const om of oddsMatches) {
-        const n1 = normTeam(om.team1), n2 = normTeam(om.team2);
-        const ps = psMatches.find(p => {
-          const pn1 = normTeam(p.team1), pn2 = normTeam(p.team2);
-          return (pn1.includes(n1) || n1.includes(pn1)) && (pn2.includes(n2) || n2.includes(pn2));
-        });
-        if (ps) {
-          om.format = ps.format || om.format;
-          om.leagueSlug = ps.leagueSlug || '';
-          om._psId = ps._psId || null;
-        }
-      }
+      const { teamOrder, mergePandaMatch } = require('./lib/panda-score-merge');
+      for (const om of oddsMatches) mergePandaMatch(om, psMatches, normTeam);
 
-      // Inclui partidas ao vivo do PandaScore (sem odds The Odds API — live não disponível)
-      const liveFromPs = psMatches.filter(p => {
-        if (p.status !== 'live') return false;
-        const pn1 = normTeam(p.team1), pn2 = normTeam(p.team2);
-        return !oddsMatches.some(om => {
-          const n1 = normTeam(om.team1), n2 = normTeam(om.team2);
-          return (pn1.includes(n1) || n1.includes(pn1)) && (pn2.includes(n2) || n2.includes(pn2));
-        });
-      });
+      // Inclui partidas ao vivo do PandaScore que a Pinnacle não lista
+      const liveFromPs = psMatches.filter(p => p.status === 'live'
+        && !oddsMatches.some(om => teamOrder(om, p, normTeam)));
 
       // Para partidas ao vivo do PS sem odds The Odds, tenta SX.Bet como fallback
       if (SXBET_ENABLED && liveFromPs.length) {

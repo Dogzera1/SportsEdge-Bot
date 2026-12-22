@@ -7085,6 +7085,7 @@ function perMarketEvGate(sport, market, defaultEv) {
 // env explícita, suas entries fazem UNION com DB (helper loadSet).
 // Aplica-se ANTES do runtime guard. Lowercase em ambos store e probe.
 const _mtPermDisable = require('./lib/mt-permanent-disable');
+const { isLivePriceFresh, stampPricedAt, priceAgeLabel } = require('./lib/market-price-age');
 function _getMtPermanentDisable() {
   return _mtPermDisable.loadSet(db);
 }
@@ -7296,6 +7297,13 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
         `${sport}/${marketKey}/${sideKey} ${match.team1} vs ${match.team2}: ${e?.message || e}`);
       return null;
     };
+
+    // ── LIVE PRICE AGE ── same rule as logShadowTip, for every sport.
+    if (isLive && !isLivePriceFresh(tip.pricedAtMs)) {
+      log('INFO', 'MT-LIVE-AGE', `${sport}/${marketKey}/${sideKey} ${match.team1} vs ${match.team2}: `
+        + `${priceAgeLabel(tip.pricedAtMs)} — skip promote`);
+      return null;
+    }
 
     // ── LEAGUE BLOCKLIST (MT path) ──
     // 2026-05-16 audit MT escape: league_blocklist era checada SOMENTE no path
@@ -7624,6 +7632,7 @@ async function recordMarketTipAsRegular({ sport, match, tip, stake, isLive }) {
       // o Pinnacle odd. Persistir explícito em tips.pinnacle_odd via /record-tip
       // pra fireAutoBetHook usar como expectedOdd (P0-1 fix 812830b).
       pinnacleOdd: parseFloat(tip.odd) || null,
+      oddsFetchedAt: tip.pricedAtMs ?? null,
       ev: tip.ev,
       stake: stakeStr,
       confidence: conf,
@@ -11260,6 +11269,7 @@ async function autoAnalyzeMatch(token, match) {
               if (_lolIsLivePartial) {
                 log('INFO', 'LOL-LIVE-PRICING', `${match.team1} vs ${match.team2} [Bo${lolModel.bestOf || 3}]: live ${match.score1}-${match.score2} → dist filtering ativo`);
               }
+              stampPricedAt(_scanResult, markets);
               let found = _scanResult.promotable || _scanResult;
               const _shadowAll = _scanResult.shadow || found;
               // ── Frente 4: extra markets (dragons/barons/towers) ──
@@ -11275,7 +11285,7 @@ async function autoAnalyzeMatch(token, match) {
                       log('INFO', 'LOL-EXTRA-MARKETS',
                         `${match.team1} vs ${match.team2}: ${extras.length} extra tip(s) (rates n=${rates.n} dragons/g=${rates.dragons_pg} barons/g=${rates.barons_pg})`);
                       // Adiciona ao found pra ser logado em shadow + correlation
-                      found = found.concat(extras);
+                      found = found.concat(stampPricedAt(extras, markets));
                     }
                   }
                 } catch (e) { log('DEBUG', 'LOL-EXTRA-MARKETS', e.message); }
@@ -11472,6 +11482,7 @@ async function autoAnalyzeMatch(token, match) {
                     log('DEBUG', 'LOL-KILLS', `${match.team1} vs ${match.team2} [Mapa ${mapNum}]: λ=${predictForMap.lambda}, sem EV ≥${minEvKills}% em ${killsMkt.totals.length} lines`);
                     continue;
                   }
+                  stampPricedAt(killTips, killsMkt);
                   for (const t of killTips) {
                     t.market = `total_kills_map${mapNum}`;
                     t.label = `Mapa ${mapNum}: ${t.label}`;
@@ -17316,7 +17327,10 @@ async function _pollDotaInner(runOnce = false) {
       //   (Pinnacle period=N) ou SX.Bet. Pré-jogo usa odds da série.
       let o = (!isLive && match.odds?.t1) ? match.odds : null;
       let dotaMapNum = null;
-      if (isLive && Number.isFinite(match.score1) && Number.isFinite(match.score2)) {
+      // This path estimates P(series): a map price is only right for the per-map market. Map tips have their own
+      // model (analyzeDotaMapTip).
+      const _dotaPerMapOn = isLive && /^(1|true|yes)$/i.test(String(process.env.DOTA2_ML_PER_MAP || ''));
+      if (_dotaPerMapOn && Number.isFinite(match.score1) && Number.isFinite(match.score2)) {
         const inferred = (match.score1 || 0) + (match.score2 || 0) + 1;
         if (inferred >= 1 && inferred <= 5) {
           dotaMapNum = inferred;
@@ -17515,58 +17529,6 @@ async function _pollDotaInner(runOnce = false) {
         } catch (e) { reportBug('DOTA-TRAINED', e); }
       }
 
-      // ── Live series-aware override ──
-      // Quando isLive + live stats disponíveis, combina P(mapa atual) derivado de
-      // gold/kill diff com P(mapas restantes) baseline via Monte Carlo. Resultado:
-      // pSeries atualizada com state real do match em vez de só prior + score.
-      if (isLive && od?.hasLiveStats && Number.isFinite(match.score1) && Number.isFinite(match.score2)) {
-        try {
-          const { predictMapWinner } = require('./lib/dota-map-model');
-          const { mapProbFromSeries, priceSeriesFromLiveMap } = require('./lib/lol-series-model');
-          // Parse bestOf from match.format (e.g., 'Bo3' → 3). Default 3 (BO3 dominante em Dota).
-          const boMatch = String(match.format || 'Bo3').match(/Bo(\d)/i);
-          const bestOf = boMatch ? parseInt(boMatch[1], 10) : 3;
-          // 2026-05-07 (causa-fix UNDER 2.5 leak audit): mesmo fix do LoL/CS.
-          // Antes hardcoded 0.04 em pricing + momentum=0 em mapProbFromSeries
-          // → inconsistência matemática + duplo-inflate em P(sweep).
-          // Override: DOTA_MOMENTUM_<TIER> > DOTA_MOMENTUM > 0.04 default.
-          const _dotaTierNum = _leagueTierLib.getLeagueTier('dota2', match.league);
-          const _dotaTierKey = _dotaTierNum === 1 ? 'TIER1' : _dotaTierNum === 2 ? 'TIER2' : 'OTHER';
-          const _dotaMomentumTier = parseFloat(process.env[`DOTA_MOMENTUM_${_dotaTierKey}`]);
-          const _dotaMomentumGlobal = parseFloat(process.env.DOTA_MOMENTUM);
-          const _dotaMomentum = Number.isFinite(_dotaMomentumTier) ? _dotaMomentumTier
-            : Number.isFinite(_dotaMomentumGlobal) ? _dotaMomentumGlobal
-            : 0.04;
-          // pMap baseline inferred from pSeries (inverse) — momentum-aware p/ consistency.
-          const pMapBase = mapProbFromSeries(mlResult.modelP1, bestOf, { momentum: _dotaMomentum });
-          // Live map prob (db injetado pra draft meta factor via dota-hero-features)
-          const pred = predictMapWinner({
-            liveStats: { ...od, _db: db },
-            seriesScore: { score1: match.score1, score2: match.score2, team1: match.team1, team2: match.team2 },
-            baselineP: pMapBase,
-            team1Name: match.team1,
-            // 2026-05-03 FIX: sem pickTeam, retorno é pBlue. priceSeriesFromLiveMap
-            // espera P(team1). Quando team1=Dire (red), P invertia toda tip live Dota.
-            pickTeam: match.team1,
-          });
-          if (pred.confidence >= 0.35) {
-            const pSeriesLive = priceSeriesFromLiveMap({
-              pMapCurrent: pred.p,
-              pMapBase,
-              bestOf,
-              setsA: match.score1,
-              setsB: match.score2,
-              momentum: _dotaMomentum,
-              iters: 8000,
-            });
-            log('INFO', 'DOTA-LIVE-SERIES',
-              `${match.team1} vs ${match.team2} [${match.score1}-${match.score2}, Bo${bestOf}]: pMapCur=${(pred.p*100).toFixed(1)}% base=${(pMapBase*100).toFixed(1)}% → pSeries ${(mlResult.modelP1*100).toFixed(1)}% → ${(pSeriesLive*100).toFixed(1)}%`);
-            mlResult.modelP1 = pSeriesLive;
-            mlResult.modelP2 = 1 - pSeriesLive;
-          }
-        } catch (e) { reportBug('DOTA-LIVE-SERIES', e); }
-      }
-
       // Market scanner Dota (log-only) — handicap + totais além de moneyline.
       if (process.env.DOTA_MARKET_SCAN !== 'false' && mlResult.modelP1 > 0) {
         try {
@@ -17582,7 +17544,13 @@ async function _pollDotaInner(runOnce = false) {
           const _dotaMt = Number.isFinite(_dotaMtT) ? _dotaMtT
             : Number.isFinite(_dotaMtG) ? _dotaMtG
             : 0.04;
-          const pMapDota = mapProbFromSeries(mlResult.modelP1, dotaBo, { momentum: _dotaMt });
+          // cs-live-pricing é sport-agnostic (mesma estrutura Bo3/Bo5).
+          const _dotaIsLivePartial = isLive && ((Number(match.score1) || 0) + (Number(match.score2) || 0) > 0);
+          // modelP1 is anchored on the live series price, so past 0-0 it already carries the score.
+          const pMapDota = _dotaIsLivePartial
+            ? require('./lib/cs-live-pricing').mapProbFromLiveSeries(mlResult.modelP1, dotaBo,
+              { score1: match.score1, score2: match.score2 })
+            : mapProbFromSeries(mlResult.modelP1, dotaBo, { momentum: _dotaMt });
           const markets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&period=0`).catch(() => null);
           if (markets && ((markets.handicaps?.length || 0) + (markets.totals?.length || 0)) > 0) {
             const { scanMarkets } = require('./lib/odds-markets-scanner');
@@ -17592,9 +17560,6 @@ async function _pollDotaInner(runOnce = false) {
             // Auto-guard preenche min/max odd quando shadow ROI per-bucket
             // identificar leak. Sem default — Dota ainda sem sample suficiente.
             const { minOdd: minOddDota, maxOdd: maxOddDota } = _resolveMtOddBounds('dota2');
-            // 2026-05-12: live-aware pricing quando isLive E score parcial.
-            // cs-live-pricing é sport-agnostic (mesma estrutura Bo3/Bo5).
-            const _dotaIsLivePartial = isLive && ((Number(match.score1) || 0) + (Number(match.score2) || 0) > 0);
             const _dotaPricingLib = _dotaIsLivePartial
               ? require('./lib/cs-live-pricing')
               : require('./lib/lol-markets');
@@ -17619,6 +17584,7 @@ async function _pollDotaInner(runOnce = false) {
             if (_dotaIsLivePartial) {
               log('INFO', 'DOTA-LIVE-PRICING', `${match.team1} vs ${match.team2} [Bo${dotaBo}]: live ${match.score1}-${match.score2} → dist filtering ativo`);
             }
+            stampPricedAt(_scanResultDota, markets);
             let found = _scanResultDota.promotable || _scanResultDota;
             const _shadowAllDota = _scanResultDota.shadow || found;
             if (found.length >= 2 && process.env.DOTA_CORRELATION_ADJ !== 'false') {
@@ -17631,6 +17597,7 @@ async function _pollDotaInner(runOnce = false) {
                 // Pinnacle's Dota per-map totals are kills only (49.5-58.5); there is no duration market.
                 const { scanKills } = require('./lib/dota-extras-scanner');
                 const extras = scanKills({ totals: mapMarkets.totals, mapNumber: 1, minEv });
+                stampPricedAt(extras, mapMarkets);
                 if (extras.length) {
                   log('INFO', 'DOTA-EXTRAS', `${match.team1} vs ${match.team2} map1: ${extras.length} kills tip(s)`);
                   try {
@@ -18112,12 +18079,10 @@ Máximo 200 palavras.`;
       const tipStakeAdj = `${riskAdj.units.toFixed(1).replace(/\.0$/, '')}u`;
 
       // 2026-05-20 Sprint 5 — Dota2 ML per-mapa (mirror LoL Sprint 1 + CS Sprint 5).
-      // Gate: DOTA2_ML_PER_MAP=true + isLive + dotaMapNum (já inferido em 16252).
+      // Gate: DOTA2_ML_PER_MAP=true + live (dotaMapNum só existe nesse caso, ver acima).
       // Settle covered by /dota-result _MAP{N} parsing (pre-existing).
-      // Reusa dotaMapNum declarado upstream (linha 16252).
       const _dotaMapTag = (dotaMapNum && dotaMapNum > 0) ? `_MAP${dotaMapNum}` : '';
-      const _dotaPerMapEnabled = isLive && dotaMapNum && dotaMapNum > 0
-        && /^(1|true|yes)$/i.test(String(process.env.DOTA2_ML_PER_MAP || ''));
+      const _dotaPerMapEnabled = dotaMapNum > 0;
       const _dotaPerMapShadow = !/^(0|false|no)$/i.test(String(process.env.DOTA2_ML_PER_MAP_SHADOW ?? 'true'));
       const matchId = `dota2_${match.id}` + _dotaMapTag;
       const liveTag = isLive ? ' 🔴 AO VIVO' : '';
@@ -18474,7 +18439,9 @@ async function analyzeDotaMapTip(match, token) {
       modelPPick: pickP,
       modelLabel: `dota-map-${mapN} (${pred.factors.map(f => f.name).join('+') || 'base'})`,
       tipReason: pred.reason.slice(0, 160),
-      isShadow: isBucketShadowed('dota2', match.league) ? 1 : 0,
+      // Always shadow: nothing shows yet that this model beats the Pinnacle map line. Only a passed Benter test over
+      // ~100 live maps (lib/market-blend) may lift it, not turning AUTO_BET_DRY off.
+      isShadow: 1,
       oddsFetchedAt: match.mapOdds._fetchedAt,
       lineShopOdds: match.mapOdds || null,
       pickSide: pickDir,
@@ -20046,6 +20013,7 @@ async function pollTennis(runOnce = false) {
                   gamesScale: _gamesScale,
                   tier: _tnTier,
                 });
+                stampPricedAt(_scanResultTn, markets);
                 let found = _scanResultTn.promotable || _scanResultTn;
                 const _shadowAllTn = _scanResultTn.shadow || found;
                 if (_gamesScale !== 1.0) {
@@ -21786,6 +21754,7 @@ async function pollFootball(runOnce = false) {
                 minOdd: fbMtMinOdd,
                 maxOdd: fbMtMaxOdd,
               });
+              stampPricedAt(_scanResultFb, pinMkt);
               const fbMtFound = _scanResultFb.promotable || _scanResultFb;
               const _shadowAllFb = _scanResultFb.shadow || fbMtFound;
               // 2026-05-10: counters dedicados pra observability do scanner output.
@@ -21927,6 +21896,7 @@ async function pollFootball(runOnce = false) {
                 lamH: fbTrained.lamH,
                 lamA: fbTrained.lamA,
               });
+              stampPricedAt(_fb1HTips, pin1H);
               if (_fb1HTips.length) {
                 log('INFO', 'FB-1H-SCAN', `${match.team1} vs ${match.team2}: ${_fb1HTips.length} tip(s) 1H EV ≥${parseFloat(process.env.FB_1H_MIN_EV ?? '5')}%`);
                 for (const t of _fb1HTips.slice(0, 5)) {
@@ -22581,6 +22551,7 @@ Máximo 200 palavras.`;
               pImplied: pImp,
               odd: parseFloat(tipOdd),
               ev: parseFloat(String(tipEV).replace(/[+%]/g, '')) || null,
+              pricedAtMs: match.odds?._fetchedAt ?? null,
             };
             const matchForMt = { team1: match.team1, team2: match.team2, league: match.league, time: match.time, id: recordMatchId };
             const written = logShadowTip(db, {
@@ -23392,6 +23363,7 @@ async function pollCs(runOnce = false) {
               if (_csIsLivePartial) {
                 log('INFO', 'CS-LIVE-PRICING', `${match.team1} vs ${match.team2} [Bo${csBestOf}]: live ${match.score1}-${match.score2} → dist filtering ativo`);
               }
+              stampPricedAt(_scanResultCs, markets);
               let found = _scanResultCs.promotable || _scanResultCs;
               const _shadowAllCs = _scanResultCs.shadow || found;
               if (found.length >= 2 && process.env.CS_CORRELATION_ADJ !== 'false') {
@@ -23550,6 +23522,7 @@ async function pollCs(runOnce = false) {
                 minOdd: _rdMinOdd, maxOdd: _rdMaxOdd,
                 isLive: isLiveCs && p === _csCurrentMap,
               });
+              stampPricedAt(_rdTips, periodMarkets);
               if (!_rdTips.length) continue;
               log('INFO', 'CS-ROUNDS', `${match.team1} vs ${match.team2} [map${p}${isLiveCs && p === _csCurrentMap ? ` live ${_score1Map}-${_score2Map}` : ''}]: ${_rdTips.length} tip(s) EV ≥${_rdMinEv}% (pMap=${(_pMapPeriod*100).toFixed(1)}%${_mapName ? ` ${_mapName}, series ${(_pMapSeries*100).toFixed(1)}%` : ''})`);
               for (const t of _rdTips.slice(0, 5)) {
@@ -24443,6 +24416,7 @@ async function pollValorant(runOnce = false) {
               if (_valIsLivePartial) {
                 log('INFO', 'VAL-LIVE-PRICING', `${match.team1} vs ${match.team2} [Bo${bo}]: live ${match.score1}-${match.score2} → dist filtering ativo`);
               }
+              stampPricedAt(_scanResultVal, markets);
               let found = _scanResultVal.promotable || _scanResultVal;
               const _shadowAllVal = _scanResultVal.shadow || found;
               if (found.length >= 2 && process.env.VAL_CORRELATION_ADJ !== 'false') {
@@ -24580,6 +24554,7 @@ async function pollValorant(runOnce = false) {
                 minOdd: _vrMinOdd, maxOdd: _vrMaxOdd,
                 isLive: isLiveVal && p === _valCurrentMap,
               });
+              stampPricedAt(_vrTips, periodMarkets);
               if (!_vrTips.length) continue;
               log('INFO', 'VAL-ROUNDS', `${match.team1} vs ${match.team2} [map${p}${_vrMapName ? ` ${_vrMapName}` : ''}${isLiveVal && p === _valCurrentMap ? ` live ${_score1Map}-${_score2Map}` : ''}]: ${_vrTips.length} tip(s) EV ≥${_vrMinEv}% (pMap=${(_pMapPeriod*100).toFixed(1)}% series ${(_vrPMapSeries*100).toFixed(1)}%)`);
               for (const t of _vrTips.slice(0, 5)) {
@@ -25192,6 +25167,7 @@ async function runAutoDarts() {
                   minOdd: parseFloat(process.env.DARTS_MT_MIN_ODD ?? '1.40'),
                   maxOdd: parseFloat(process.env.DARTS_MT_MAX_ODD ?? '4.50'),
                 });
+                stampPricedAt(_dartsMtTips, _dartsMtMarkets);
                 if (_dartsMtTips.length) {
                   log('INFO', 'DARTS-MT-SCAN',
                     `${match.team1} vs ${match.team2} [Bo${_dartsBo}]: ${_dartsMtTips.length} mercado(s) EV >=${parseFloat(process.env.DARTS_MT_MIN_EV ?? '5')}% (pModelT1=${(ml.modelP1*100).toFixed(1)}%)`);
@@ -25509,6 +25485,7 @@ async function runAutoSnooker() {
                   minOdd: parseFloat(process.env.SNOOKER_MT_MIN_ODD ?? '1.40'),
                   maxOdd: parseFloat(process.env.SNOOKER_MT_MAX_ODD ?? '4.50'),
                 });
+                stampPricedAt(_snkMtTips, _snkMtMarkets);
                 if (_snkMtTips.length) {
                   log('INFO', 'SNOOKER-MT-SCAN',
                     `${match.team1} vs ${match.team2} [Bo${_snkBo}]: ${_snkMtTips.length} mercado(s) EV >=${parseFloat(process.env.SNOOKER_MT_MIN_EV ?? '5')}% (pModelT1=${(ml.modelP1*100).toFixed(1)}%)`);
@@ -25782,6 +25759,7 @@ async function runAutoBasket() {
               minEv: _mtMinEv, maxEv: _mtMaxEv, minPmodel: _mtMinPm,
               minOdd: _mtMinOdd, maxOdd: _mtMaxOdd,
             });
+            stampPricedAt(found, pinMkt);
             if (found.length) {
               log('INFO', 'BASKET-MT-SCAN',
                 `${match.team1} vs ${match.team2}${isLiveBasket ? ' [LIVE]' : ''}: ${found.length} mercado(s) EV ≥${_mtMinEv}% | μT=${trMkt.totalMu} σT=${trMkt.totalSigma} μM=${trMkt.marginMu} σM=${trMkt.marginSigma}`);
@@ -25884,6 +25862,7 @@ async function runAutoBasket() {
                   minEv: _qMinEv, maxEv: _qMaxEv, minPmodel: _qMinPm,
                   minOdd: _mtMinOdd, maxOdd: _mtMaxOdd,
                 });
+                stampPricedAt(qTips, qMkt);
                 if (!qTips.length) continue;
                 log('INFO', 'BASKET-Q-SCAN', `${match.team1} vs ${match.team2} Q${q}: ${qTips.length} mercado(s) EV ≥${_qMinEv}%`);
                 for (const t of qTips.slice(0, 3)) {
