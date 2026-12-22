@@ -281,6 +281,16 @@ module.exports = async function (t) {
     t.assert(n.texts.length === 1, `notify x${n.texts.length}`);
   });
 
+  await t.test('runOnce: a click timeout names the element that is stuck', async () => {
+    queue(db);
+    const n = notifier();
+    const r = await run(fakeSite({ throws: 'locator.click: Timeout 30000ms exceeded.\nCall log:\n' +
+      '\x1b[2m  - waiting for locator(\'button[aria-label="Fechar"]\').first()\x1b[22m\n  - found' }), LIVE, n);
+    const want = 'locator.click: Timeout 30000ms exceeded. [locator(\'button[aria-label="Fechar"]\').first()]';
+    t.assert(r.status === 'failed' && r.reason === `error:${want}`, JSON.stringify(r));
+    t.assert(n.texts[0].includes(want), n.texts[0]);
+  });
+
   await t.test('runOnce: resolve fails → halt resolve_failed, row left placing, next claim halted', async () => {
     const { id } = queue(db);
     // Only the resolve write (placing → placed) fails; the claim (queued → placing) goes through.
