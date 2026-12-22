@@ -2,7 +2,7 @@
 // lib/tennis-model-trained + the ranking the bot hands to it (lib/tennis-model parseRankLabel).
 
 const Database = require('better-sqlite3');
-const { predictTrainedTennis } = require('../lib/tennis-model-trained');
+const { predictTrainedTennis, getPriorEventLoad } = require('../lib/tennis-model-trained');
 const { getTennisProbability, parseRankLabel } = require('../lib/tennis-model');
 
 const CTX = {
@@ -15,6 +15,21 @@ const SWAPPED = {
   surface: 'grama', bestOf: 5, rank1: 70, rank2: 12, rankPoints1: 800, rankPoints2: 3000,
   h2hSurface1: 0, h2hSurface2: 1, h2hAll1: 1, h2hAll2: 3, winStreakDiff: -4, wrLast10Diff: -0.2,
 };
+
+const NOW = Date.parse('2026-10-15T12:00:00Z');
+
+/** rows: [date, league, opponent, won, score] of player "Ana One" */
+function loadOf(rows) {
+  const db = new Database(':memory:');
+  db.exec(`CREATE TABLE match_results (match_id TEXT, game TEXT, team1 TEXT, team2 TEXT, winner TEXT,
+    final_score TEXT, league TEXT, resolved_at TEXT)`);
+  const ins = db.prepare("INSERT INTO match_results VALUES (?, 'tennis', ?, ?, ?, ?, ?, ?)");
+  rows.forEach(([date, league, opp, won, score = '6-4 6-4'], i) => {
+    const [a, b] = i % 2 ? [opp, 'Ana One'] : ['Ana One', opp];
+    ins.run(`m${i}`, a, b, won ? 'ana one' : opp, score, league, date);
+  });
+  return getPriorEventLoad(db, 'Aná-One', NOW); // the feed spells the name with an accent and a hyphen
+}
 
 module.exports = function (t) {
   t.test('the order of the players does not change the probability', () => {
@@ -54,5 +69,35 @@ module.exports = function (t) {
     const ranked = p('#140 (400pts)', '#5 (5000pts)');
     t.assert(ranked.nSignals === plain.nSignals + 1, `${ranked.nSignals} vs ${plain.nSignals}`);
     t.assert(ranked.p1 < plain.p1 && ranked.confidence === plain.confidence, JSON.stringify([plain, ranked]));
+  });
+
+  t.test('getPriorEventLoad: matches of the current event do not count', () => {
+    const load = loadOf([
+      ['2026-10-05 10:00:00', 'WTA Beijing', 'Bea', true], ['2026-10-07 10:00:00', 'WTA Beijing', 'Cia', false],
+      ['2026-10-12 10:00:00', 'WTA Wuhan Open', 'Dea', true], ['2026-10-14 10:00:00', 'WTA Wuhan Open', 'Eva', true],
+    ]);
+    t.assert(load.daysSince === 5 && load.matches14 === 2 && load.minutes7 === 180, JSON.stringify(load));
+  });
+
+  t.test('getPriorEventLoad: a player who lost is out, so that event counts', () => {
+    const load = loadOf([['2026-10-11 12:00:00', 'WTA Wuhan Open', 'Dea', true],
+      ['2026-10-13 12:00:00', 'WTA Wuhan Open', 'Eva', false, '7-6 6-7 2-6']]);
+    t.assert(load.daysSince === 2 && load.matches14 === 2 && load.minutes7 === 240, JSON.stringify(load));
+  });
+
+  t.test('getPriorEventLoad: later results, repeated rows and matches over 60 days old stay out', () => {
+    const none = loadOf([['2026-10-15 15:00:00', 'WTA Wuhan Open', 'Eva', false],
+      ['2026-08-10 10:00:00', 'X', 'Bea', false]]);
+    t.assert(none.daysSince === 120 && none.matches14 === 0 && none.minutes7 === 0, JSON.stringify(none));
+    const twice = loadOf([['2026-10-10 10:05Z', 'X', 'Bea', false], ['2026-10-10 12:00:00', 'X', 'Bea', false]]);
+    t.assert(twice.matches14 === 1, JSON.stringify(twice));
+  });
+
+  t.test('rest and load move the probability but not the weight against the market', () => {
+    const plain = predictTrainedTennis(CTX);
+    const rested = predictTrainedTennis({ ...CTX, matches14d_1: 5, matches14d_2: 0, fatigueMin7d_1: 270,
+      fatigueMin7d_2: 0, daysSinceLast1: 5, daysSinceLast2: 60 });
+    t.assert(Math.abs(rested.p1 - plain.p1) > 0.002, `${rested.p1} vs ${plain.p1}`);
+    t.assert(rested.confidence === plain.confidence, `${rested.confidence} vs ${plain.confidence}`);
   });
 };

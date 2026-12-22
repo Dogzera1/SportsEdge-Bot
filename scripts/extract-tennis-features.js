@@ -21,6 +21,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { estimateMinutesFromScore } = require('../lib/tennis-model-trained');
 
 // ── Args ──────────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -171,25 +172,6 @@ const DAY_MS = 86400000;
 function pruneRecent(arr, now) {
   const cutoff = now - 60 * DAY_MS;
   while (arr.length && arr[0].t < cutoff) arr.shift();
-}
-
-function estimateMinutesFromScore(score, explicitMinutes) {
-  const m = +explicitMinutes;
-  if (Number.isFinite(m) && m > 10 && m < 400) return m;
-  if (!score) return 90;
-  const sets = score.match(/\b\d+-\d+(?:\(\d+\))?\b/g) || [];
-  if (!sets.length) return 90;
-  let total = 0;
-  for (const set of sets) {
-    const nums = set.match(/\d+/g) || [];
-    const a = +nums[0] || 0, b = +nums[1] || 0;
-    const games = a + b;
-    if (set.includes('(')) total += 55;
-    else if (games >= 13) total += 60;
-    else if (games >= 9) total += 45;
-    else total += 30;
-  }
-  return total || 90;
 }
 
 function fatigueLastDays(recent, now, days) {
