@@ -17532,7 +17532,7 @@ async function _pollDotaInner(runOnce = false) {
       // Market scanner Dota (log-only) — handicap + totais além de moneyline.
       if (process.env.DOTA_MARKET_SCAN !== 'false' && mlResult.modelP1 > 0) {
         try {
-          const { mapProbFromSeries } = require('./lib/lol-series-model');
+          const { mapProbForScore } = require('./lib/cs-live-pricing');
           const dotaBoM = String(match.format || 'Bo3').match(/Bo(\d)/i);
           const dotaBo = dotaBoM ? parseInt(dotaBoM[1], 10) : 3;
           // 2026-05-07 (causa-fix): tier-aware momentum env hierarchy. Re-resolve
@@ -17547,10 +17547,8 @@ async function _pollDotaInner(runOnce = false) {
           // cs-live-pricing é sport-agnostic (mesma estrutura Bo3/Bo5).
           const _dotaIsLivePartial = isLive && ((Number(match.score1) || 0) + (Number(match.score2) || 0) > 0);
           // modelP1 is anchored on the live series price, so past 0-0 it already carries the score.
-          const pMapDota = _dotaIsLivePartial
-            ? require('./lib/cs-live-pricing').mapProbFromLiveSeries(mlResult.modelP1, dotaBo,
-              { score1: match.score1, score2: match.score2 })
-            : mapProbFromSeries(mlResult.modelP1, dotaBo, { momentum: _dotaMt });
+          const pMapDota = mapProbForScore(mlResult.modelP1, dotaBo,
+            { isLive, score1: match.score1, score2: match.score2, momentum: _dotaMt });
           const markets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&period=0`).catch(() => null);
           if (markets && ((markets.handicaps?.length || 0) + (markets.totals?.length || 0)) > 0) {
             const { scanMarkets } = require('./lib/odds-markets-scanner');
@@ -24372,7 +24370,7 @@ async function pollValorant(runOnce = false) {
         // Modelo Val é marginal (lift 3.7% vs Elo) → EV min default 5% (era 4% em LoL/CS).
         if (process.env.VAL_MARKET_SCAN !== 'false' && modelP1 > 0) {
           try {
-            const { mapProbFromSeries } = require('./lib/lol-series-model');
+            const { mapProbForScore } = require('./lib/cs-live-pricing');
             // 2026-05-07 (causa-fix UNDER 2.5 leak audit): mesmo fix do LoL/CS/Dota.
             // Antes momentum=0.04 hardcoded em scanMarkets + momentum=0 em mapProbFromSeries
             // → inconsistência matemática + duplo-inflate em P(sweep).
@@ -24384,7 +24382,9 @@ async function pollValorant(runOnce = false) {
             const _valMt = Number.isFinite(_valMtT) ? _valMtT
               : Number.isFinite(_valMtG) ? _valMtG
               : 0.04;
-            const pMapVal = mapProbFromSeries(modelP1, bo, { momentum: _valMt });
+            // Past 0-0 getValorantModel returns P(series) given the score.
+            const pMapVal = mapProbForScore(modelP1, bo,
+              { isLive: isLiveVal, score1: match.score1, score2: match.score2, momentum: _valMt });
             const markets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&period=0`).catch(() => null);
             if (markets && ((markets.handicaps?.length || 0) + (markets.totals?.length || 0)) > 0) {
               const { scanMarkets } = require('./lib/odds-markets-scanner');
@@ -24513,7 +24513,7 @@ async function pollValorant(runOnce = false) {
           try {
             const { scanValorantRoundsMarkets } = require('./lib/valorant-rounds-model');
             const { mapAdjustedPMap } = require('./lib/cs-rounds-model');
-            const { mapProbFromSeries } = require('./lib/lol-series-model');
+            const { mapProbForScore } = require('./lib/cs-live-pricing');
             // Once the Val Lab has the veto (or VLR live names the current map), map N leans on both teams' record there.
             let _valMapCtx = null;
             try {
@@ -24533,7 +24533,8 @@ async function pollValorant(runOnce = false) {
               if (!periodMarkets) continue;
               const hasRoundData = (periodMarkets.handicaps?.length || 0) + (periodMarkets.totals?.length || 0);
               if (!hasRoundData) continue;
-              const _vrPMapSeries = mapProbFromSeries(modelP1, bo, { momentum: _valMtFor });
+              const _vrPMapSeries = mapProbForScore(modelP1, bo,
+                { isLive: isLiveVal, score1: match.score1, score2: match.score2, momentum: _valMtFor });
               const _vrMapName = _valMapCtx?.maps?.[p - 1] || null;
               const _pMapPeriod = _vrMapName
                 ? mapAdjustedPMap(_vrPMapSeries,
