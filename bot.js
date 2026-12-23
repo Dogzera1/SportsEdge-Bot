@@ -11193,7 +11193,7 @@ async function autoAnalyzeMatch(token, match) {
         // próximo ciclo após validação observacional.
         if (process.env.LOL_MARKET_SCAN !== 'false' && lolModel?.mapP1 > 0) {
           try {
-            const markets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&period=0`).catch(() => null);
+            const markets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&sport=lol&start=${encodeURIComponent(match.time || '')}&period=0`).catch(() => null);
             if (markets && ((markets.handicaps?.length || 0) + (markets.totals?.length || 0)) > 0) {
               const { scanMarkets } = require('./lib/odds-markets-scanner');
               const lolMarketsLib = require('./lib/lol-markets');
@@ -11407,7 +11407,7 @@ async function autoAnalyzeMatch(token, match) {
                   : 1;
                 const totalKillsTipsAll = [];
                 for (let mapNum = startMap; mapNum <= bestOf; mapNum++) {
-                  const killsMkt = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&period=${mapNum}&game=lol`).catch(() => null);
+                  const killsMkt = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&start=${encodeURIComponent(match.time || '')}&period=${mapNum}&game=lol`).catch(() => null);
                   if (!killsMkt || !Array.isArray(killsMkt.totals) || !killsMkt.totals.length) continue;
                   // Recompute predict per mapa pra capturar map-specific scaling.
                   // Mapa em curso (gameTime > 0 e mapNum == score atual + 1): usa
@@ -17522,7 +17522,7 @@ async function _pollDotaInner(runOnce = false) {
           // modelP1 is anchored on the live series price, so past 0-0 it already carries the score.
           const pMapDota = mapProbForScore(mlResult.modelP1, dotaBo,
             { isLive, score1: match.score1, score2: match.score2, momentum: _dotaMt });
-          const markets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&period=0`).catch(() => null);
+          const markets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&sport=dota2&start=${encodeURIComponent(match.time || '')}&period=0`).catch(() => null);
           if (markets && ((markets.handicaps?.length || 0) + (markets.totals?.length || 0)) > 0) {
             const { scanMarkets } = require('./lib/odds-markets-scanner');
             const minEv = parseFloat(process.env.DOTA_MARKET_SCAN_MIN_EV ?? '4');
@@ -17563,7 +17563,7 @@ async function _pollDotaInner(runOnce = false) {
             }
             // Extras: total kills / duration per-map (período 1 = mapa 1). Shadow-only.
             try {
-              const mapMarkets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&period=1`).catch(() => null);
+              const mapMarkets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&sport=dota2&start=${encodeURIComponent(match.time || '')}&period=1`).catch(() => null);
               if (mapMarkets && (mapMarkets.totals?.length || 0) > 0) {
                 // Pinnacle's Dota per-map totals are kills only (49.5-58.5); there is no duration market.
                 const { scanKills } = require('./lib/dota-extras-scanner');
@@ -19883,7 +19883,7 @@ async function pollTennis(runOnce = false) {
           // so live totals/handicaps were priced as if the match had not started.
           if (process.env.TENNIS_MARKET_SCAN !== 'false' && !isLiveTennis && tennisModelResult?._markovMarkets) {
             try {
-              const markets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&period=0&separate_aces=1`).catch(() => null);
+              const markets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&sport=tennis&start=${encodeURIComponent(match.time || '')}&period=0&separate_aces=1`).catch(() => null);
               // Diag: aces feed coverage. Tennis aces tips n=0 em audit Apr/28 90d
               // — possíveis causas: (a) Pinnacle não expõe acesTotals nesse matchup,
               // (b) bucket detection (server.js mediana 11-17) não classificou, (c)
@@ -21639,7 +21639,7 @@ async function pollFootball(runOnce = false) {
                 throw new Error('FOOTBALL_MT_LIVE_DISABLED ou lamH/lamA missing');
               }
             }
-            const pinMkt = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&game=football&period=0`).catch(() => null);
+            const pinMkt = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&game=football&start=${encodeURIComponent(match.time || '')}&period=0`).catch(() => null);
             const _pinHasMarkets = pinMkt && ((pinMkt.totals?.length || 0) + (pinMkt.handicaps?.length || 0)) > 0;
             if (!_pinHasMarkets) {
               logRejection('football', `${match.team1} vs ${match.team2}`, 'mt_scan_skip_pin_no_markets', { hasPinMkt: !!pinMkt, totals: pinMkt?.totals?.length || 0, handicaps: pinMkt?.handicaps?.length || 0 });
@@ -21806,7 +21806,7 @@ async function pollFootball(runOnce = false) {
         if (_fb1hEnabled && fbTrained && fbTrained.lamH > 0 && fbTrained.lamA > 0 && !isFbLive) {
           try {
             const pin1H = await serverGet(
-              `/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&game=football&period=1`
+              `/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&game=football&start=${encodeURIComponent(match.time || '')}&period=1`
             ).catch(() => null);
             const _has1HData = pin1H && (
               (pin1H.totals?.length || 0) +
@@ -23261,7 +23261,7 @@ async function pollCs(runOnce = false) {
           try {
             const { mapProbFromSeries } = require('./lib/lol-series-model');
             const pMapCs = mapProbFromSeries(modelP1, csBestOf, { momentum: _csMomentum });
-            const markets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&period=0`).catch(() => null);
+            const markets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&sport=cs&start=${encodeURIComponent(match.time || '')}&period=0`).catch(() => null);
             if (markets && ((markets.handicaps?.length || 0) + (markets.totals?.length || 0)) > 0) {
               const { scanMarkets } = require('./lib/odds-markets-scanner');
               const minEv = parseFloat(process.env.CS_MARKET_SCAN_MIN_EV ?? '4');
@@ -23417,7 +23417,7 @@ async function pollCs(runOnce = false) {
             for (let p = 1; p <= csBestOf; p++) {
               if (p < _csCurrentMap) continue; // mapa anterior já decidido
               const periodMarkets = await serverGet(
-                `/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&game=cs&period=${p}`
+                `/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&game=cs&start=${encodeURIComponent(match.time || '')}&period=${p}`
               ).catch(() => null);
               if (!periodMarkets) continue;
               const hasRoundData = (periodMarkets.handicaps?.length || 0) + (periodMarkets.totals?.length || 0);
@@ -24322,7 +24322,7 @@ async function pollValorant(runOnce = false) {
             // Past 0-0 getValorantModel returns P(series) given the score.
             const pMapVal = mapProbForScore(modelP1, bo,
               { isLive: isLiveVal, score1: match.score1, score2: match.score2, momentum: _valMt });
-            const markets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&period=0`).catch(() => null);
+            const markets = await serverGet(`/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&sport=valorant&start=${encodeURIComponent(match.time || '')}&period=0`).catch(() => null);
             if (markets && ((markets.handicaps?.length || 0) + (markets.totals?.length || 0)) > 0) {
               const { scanMarkets } = require('./lib/odds-markets-scanner');
               const minEv = parseFloat(process.env.VAL_MARKET_SCAN_MIN_EV ?? '5');
@@ -24465,7 +24465,7 @@ async function pollValorant(runOnce = false) {
             for (let p = 1; p <= bo; p++) {
               if (p < _valCurrentMap) continue;
               const periodMarkets = await serverGet(
-                `/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&period=${p}`
+                `/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&sport=valorant&start=${encodeURIComponent(match.time || '')}&period=${p}`
               ).catch(() => null);
               if (!periodMarkets) continue;
               const hasRoundData = (periodMarkets.handicaps?.length || 0) + (periodMarkets.totals?.length || 0);
@@ -25089,7 +25089,7 @@ async function runAutoDarts() {
           if (process.env.DARTS_MT_SCAN !== 'false' && ml.modelP1 > 0) {
             try {
               const _dartsMtMarkets = await serverGet(
-                `/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&period=0&game=darts`
+                `/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&start=${encodeURIComponent(match.time || '')}&period=0&game=darts`
               ).catch(() => null);
               if (_dartsMtMarkets && ((_dartsMtMarkets.handicaps?.length || 0) + (_dartsMtMarkets.totals?.length || 0)) > 0) {
                 const { scanDartsMarkets } = require('./lib/darts-mt-scanner');

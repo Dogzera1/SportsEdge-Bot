@@ -7130,26 +7130,7 @@ const server = http.createServer(async (req, res) => {
     let homeTeam = null, awayTeam = null;
     // Resolve via teams se matchupId não vier
     if (!matchupId && parsed.query.team1 && parsed.query.team2) {
-      const normTeam = s => String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]/g,'');
-      const n1 = normTeam(parsed.query.team1), n2 = normTeam(parsed.query.team2);
-      for (const [k, v] of Object.entries(oddsCache)) {
-        if (!k.startsWith('esports_pin_') && !k.startsWith('pin_')) continue;
-        const vt1 = normTeam(v?.t1Name || ''), vt2 = normTeam(v?.t2Name || '');
-        const direct = (vt1.includes(n1) || n1.includes(vt1)) && (vt2.includes(n2) || n2.includes(vt2));
-        const swapped = !direct && (vt1.includes(n2) || n2.includes(vt1)) && (vt2.includes(n1) || n1.includes(vt2));
-        if (direct || swapped) {
-          if (v?.fixtureId) {
-            matchupId = String(v.fixtureId).replace(/^pin_/, '');
-            swap = swapped;
-            homeTeam = v.t1Name || null;
-            awayTeam = v.t2Name || null;
-            break;
-          }
-        }
-      }
-      // Fallback: caches Pinnacle per-sport NÃO integrados ao oddsCache global.
-      // Cada um usa prefixo distinto: tennis_pin_, pin_cs_, pin_ (dota). Remove
-      // prefixo pra extrair matchupId numérico puro usado pela API Pinnacle.
+      const sport = parsed.query.sport || parsed.query.game;
       // Football lazy warm: PINNACLE_FOOTBALL=true e cache vazio → fetch agora.
       // Adicionado 2026-04-28 pra desbloquear MT football multi-market sem cron.
       if (parsed.query.game === 'football' && !_footballPinnacleCache.data.length) {
@@ -7172,46 +7153,35 @@ const server = http.createServer(async (req, res) => {
       // valorant MT shadow zerado em 60d — fallback Pinnacle valorant
       // não estava na lista de pinFallbacks → /odds-markets retornava 400
       // → scanMarkets nunca chamava → logShadowTip nunca disparava).
-      if (parsed.query.game === 'valorant' && !_valorantPinnacleCache.data.length) {
+      if (sport === 'valorant' && !_valorantPinnacleCache.data.length) {
         try { await getPinnacleValorantMatches(); } catch (_) {}
       }
-      const pinFallbacks = [
-        { cache: _tennisPinnacleCache,   prefix: /^tennis_pin_/ },
-        { cache: _csPinnacleCache,       prefix: /^pin_cs_/ },
-        { cache: _dotaPinnacleCache,     prefix: /^pin_/ },
-        { cache: _footballPinnacleCache, prefix: /^pin_fb_/ },
-        // 2026-05-08: prefixo `pin_valorant_` (ver getPinnacleValorantMatches:
-        // server.js:3683). Sem essa entry, valorant nunca resolve matchupId em
-        // /odds-markets → 400 → MT shadow vazio.
-        { cache: _valorantPinnacleCache, prefix: /^pin_valorant_/ },
-        // 2026-05-12: prefixo `pin_darts_` (ver getPinnacleDartsMatches: server.js:3412).
-        // Sem essa entry, darts MT scanner (bot.js:21438) sempre recebia null de
-        // /odds-markets → DARTS-MT-SCAN nunca disparava. Bug latente desde
-        // commit que adicionou darts MT (2026-05-10).
-        { cache: _dartsPinnacleCache,    prefix: /^pin_darts_/ },
-        // 2026-05-12: prefixo `pin_mma_` (ver getPinnacleMmaMatches: server.js:3340).
-        // MMA não tem MT scanner atualmente, mas fix defensivo pra futuro (caso
-        // venhamos adicionar handicap_rounds ou total_rounds). Consistência com
-        // outros sports que têm cache Pinnacle dedicado.
-        { cache: _mmaPinnacleCache,      prefix: /^pin_mma_/ },
+      // Orgs and clubs play several sports: with sport= (or game=) only that sport's cache is searched, or G2 x Fnatic
+      // in CS would be priced with their LoL series.
+      const lolRows = Object.entries(oddsCache)
+        .filter(([k]) => k.startsWith('esports_pin_') || k.startsWith('pin_'))
+        .map(([, v]) => ({ id: v?.fixtureId, team1: v?.t1Name, team2: v?.t2Name, time: v?.startTime }))
+        .filter((r) => r.id);
+      const pools = [
+        { sport: 'lol', rows: lolRows, prefix: /^pin_/ },
+        { sport: 'tennis', rows: _tennisPinnacleCache.data, prefix: /^tennis_pin_/ },
+        { sport: 'cs', rows: _csPinnacleCache.data, prefix: /^pin_cs_/ },
+        { sport: 'dota2', rows: _dotaPinnacleCache.data, prefix: /^pin_/ },
+        { sport: 'football', rows: _footballPinnacleCache.data, prefix: /^pin_fb_/ },
+        { sport: 'valorant', rows: _valorantPinnacleCache.data, prefix: /^pin_valorant_/ },
+        { sport: 'darts', rows: _dartsPinnacleCache.data, prefix: /^pin_darts_/ },
+        { sport: 'mma', rows: _mmaPinnacleCache.data, prefix: /^pin_mma_/ },
       ];
-      if (!matchupId) {
-        for (const { cache, prefix } of pinFallbacks) {
-          if (!Array.isArray(cache?.data)) continue;
-          for (const m of cache.data) {
-            const vt1 = normTeam(m?.team1 || ''), vt2 = normTeam(m?.team2 || '');
-            const direct = (vt1.includes(n1) || n1.includes(vt1)) && (vt2.includes(n2) || n2.includes(vt2));
-            const swapped = !direct && (vt1.includes(n2) || n2.includes(vt1)) && (vt2.includes(n1) || n1.includes(vt2));
-            if (direct || swapped) {
-              matchupId = String(m.id).replace(prefix, '');
-              swap = swapped;
-              homeTeam = m.team1 || null;
-              awayTeam = m.team2 || null;
-              break;
-            }
-          }
-          if (matchupId) break;
-        }
+      const { findMatchupRow } = require('./lib/matchup-row');
+      for (const pool of pools) {
+        if (matchupId) break;
+        if (sport && pool.sport !== (sport === 'cs2' ? 'cs' : sport)) continue;
+        const hit = findMatchupRow(pool.rows || [], parsed.query.team1, parsed.query.team2, parsed.query.start);
+        if (!hit) continue;
+        matchupId = String(hit.row.id).replace(pool.prefix, '');
+        swap = hit.swapped;
+        homeTeam = hit.row.team1 || null;
+        awayTeam = hit.row.team2 || null;
       }
     }
     if (!matchupId) { sendJson(res, { error: 'matchupId ou team1/team2 obrigatórios' }, 400); return; }
@@ -30008,7 +29978,7 @@ ROI realizado usa <code>profit_reais</code> se presente, senão <code>stake × (
         })();
         const match = { team1, team2, game, format: formatRaw || null, league: leagueRaw || null };
         const odds = { t1: String(o1), t2: String(o2) };
-        const mlResult = esportsPreFilter(match, odds, enrich, false, '', compScore, stmts);
+        const mlResult = esportsPreFilter(match, odds, enrich, false, '', compScore, stmts, { sport: 'lol' });
         const ev1 = (mlResult.modelP1 * o1 - 1) * 100;
         const ev2 = (mlResult.modelP2 * o2 - 1) * 100;
         const kFrac = parseFloat(payload.kellyFrac);
