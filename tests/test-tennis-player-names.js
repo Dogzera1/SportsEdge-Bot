@@ -7,7 +7,8 @@ const { getTennisElo, invalidateEloCache } = require('../lib/tennis-ml');
 const { getTennisRecentMomentum, getPriorEventLoad } = require('../lib/tennis-model-trained');
 const { getPlayerServeProfile, invalidateCache } = require('../lib/tennis-player-stats');
 const { getPlayerTiebreakStats } = require('../lib/tennis-tiebreak-stats');
-const { headToHead } = require('../lib/team-form');
+const { headToHead, teamForm } = require('../lib/team-form');
+const { h2hSubModel } = require('../lib/tennis-model');
 
 const DAY = 864e5;
 const at = (days) => new Date(Date.now() - days * DAY).toISOString().slice(0, 19).replace('T', ' ');
@@ -64,6 +65,22 @@ module.exports = function (t) {
     assert.strictEqual(tb.wr, 1);
     const h2h = headToHead(db, { team1: 'Yue Yuan', team2: 'Ana Lopez', game: 'tennis', days: 365, limit: 20 });
     assert.strictEqual(`${h2h.t1Wins}-${h2h.t2Wins}`, '11-0');
+  });
+
+  t.test('form and head-to-head count a match stored twice once, and copies take no place in the last N', () => {
+    const db = makeDb([]);
+    const ins = db.prepare("INSERT INTO match_results VALUES (?, 'tennis', ?, ?, ?, '6-4 6-4', ?, ?)");
+    // Newest first: Ana loses the last two, wins the two before.
+    [[20, 'Eva Roe'], [21, 'Eva Roe'], [40, 'Ana Lopez'], [60, 'Ana Lopez']].forEach(([days, winner], i) => {
+      for (const tour of ['atp', 'wta'])
+        ins.run(`espn_${tour}_${i}`, 'Ana Lopez', 'Eva Roe', winner, `${tour} Madrid Open`, at(days));
+    });
+    const form = teamForm(db, { team: 'Ana Lopez', game: 'tennis', days: 365, limit: 3 });
+    assert.deepStrictEqual(form.recent, ['L', 'L', 'W']);
+    const h2h = headToHead(db, { team1: 'Ana Lopez', team2: 'Eva Roe', game: 'tennis', days: 365, limit: 3 });
+    assert.strictEqual(`${h2h.t1Wins}-${h2h.t2Wins}`, '1-2');
+    const model = h2hSubModel(db, 'Ana Lopez', 'Eva Roe', 'saibro');
+    assert.strictEqual(`${model.allWins1}-${model.allWins2}`, '2-2');
   });
 
   t.test('serve stats: a hyphen does not lose the history', () => {
