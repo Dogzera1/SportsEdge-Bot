@@ -11190,10 +11190,9 @@ async function autoAnalyzeMatch(token, match) {
               }
               log('INFO', 'LOL-LIVE-SERIES',
                 `${match.team1} vs ${match.team2} [${match.score1}-${match.score2}, Bo${bo}]: pMapCur=${(pred.p*100).toFixed(1)}% base=${(lolModel.mapP1*100).toFixed(1)}% → pSeries ${(preSeries*100).toFixed(1)}% → ${(lolModel.modelP1*100).toFixed(1)}%${shiftPp > _maxLiveShiftPp ? ' [CAPPED]' : ''}`);
-              lolModel.mapP1 = pred.p;
-              lolModel.mapP2 = 1 - pred.p;
+              // Only the map in play: mapP1 stays the base for the maps after it.
+              lolModel.liveMapP1 = pred.p;
               lolModel.factors = [...(lolModel.factors || []), 'live-series'];
-              lolModel._liveMapPred = pred;
             }
           } catch (e) { reportBug('LOL-LIVE-SERIES', e, { team1: match.team1, team2: match.team2, bo: lolModel?.bestOf }); }
         }
@@ -11246,12 +11245,13 @@ async function autoAnalyzeMatch(token, match) {
               // Score 0-0 cai em lol-markets (legacy pre-game behavior).
               const _lolIsLivePartial = (match.status === 'live' || match.status === 'inprogress')
                 && ((Number(match.score1) || 0) + (Number(match.score2) || 0) > 0);
-              const _lolPricingLib = _lolIsLivePartial
+              const _lolPricingLib = _lolIsLivePartial || Number.isFinite(lolModel.liveMapP1)
                 ? require('./lib/cs-live-pricing')
                 : lolMarketsLib;
               const _scanResult = scanMarkets({
                 markets, sport: 'lol',
                 pMap: lolModel.mapP1,
+                pMapCurrent: lolModel.liveMapP1,
                 bestOf: lolModel.bestOf || 3,
                 pricingLib: _lolPricingLib,
                 minEv,
@@ -11572,7 +11572,8 @@ async function autoAnalyzeMatch(token, match) {
         }
 
         const isMapMarket = !!oddsToUse?.mapMarket;
-        const effP1 = isMapMarket ? lolModel.mapP1 : lolModel.modelP1;
+        // A map price is always asked for the map in play.
+        const effP1 = isMapMarket ? (lolModel.liveMapP1 ?? lolModel.mapP1) : lolModel.modelP1;
         const effP2 = 1 - effP1;
         if (isMapMarket) {
           log('DEBUG', 'LOL-MODEL', `map-market detected (map ${oddsToUse.mapRequested ?? '?'}): using mapP1=${(effP1*100).toFixed(1)}% (vs seriesP1=${(lolModel.modelP1*100).toFixed(1)}%)`);
