@@ -47,6 +47,13 @@ module.exports = async function (t) {
     t.assert(_findTeam(teams, 'Real Sociedad')?.key === 'Sociedad');
   });
 
+  await t.test('football poisson: Queens Park Rangers is QPR, not the "Angers" inside its name', () => {
+    const { _findTeam } = require('../lib/football-poisson-trained');
+    const teams = { Angers: {}, QPR: {}, Rangers: {} };
+    t.assert(_findTeam(teams, 'Queens Park Rangers')?.key === 'QPR');
+    t.assert(_findTeam(teams, 'Angers')?.key === 'Angers' && _findTeam(teams, 'Rangers')?.key === 'Rangers');
+  });
+
   await t.test('football poisson: another country, women or a lower division never resolves to a top league', () => {
     const { _findLeague } = require('../lib/football-poisson-trained');
     const leagues = { 'Serie A': {}, 'Premier League': {}, Bundesliga: {}, 'Greece Super League': {},
