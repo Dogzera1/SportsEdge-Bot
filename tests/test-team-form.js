@@ -5,6 +5,7 @@ const Database = require('better-sqlite3');
 const { teamForm, headToHead } = require('../lib/team-form');
 const { knownSpelling } = require('../lib/esports-team-name');
 const lm = require('../lib/lol-model');
+const { getRecentForm, getH2H } = require('../lib/valorant-ml');
 
 // rows: [game, team1, team2, winner, times]
 function makeDb(rows) {
@@ -19,7 +20,47 @@ function makeDb(rows) {
   return db;
 }
 
+// rows: [match_id, team1, team2, winner, days ago]
+function makeSourcesDb(game, rows) {
+  const db = makeDb([]);
+  const ins = db.prepare("INSERT INTO match_results VALUES (?, ?, ?, ?, ?, 'Bo3 2-0', 'L', datetime('now', ?))");
+  for (const [id, a, b, w, days] of rows) ins.run(id, game, a, b, w, `-${days} days`);
+  return db;
+}
+
 module.exports = function (t) {
+  t.test('esports: a series stored by two sources counts once, and copies take no place in the last N', () => {
+    const second = { lol: 'golgg', cs2: 'hltv', valorant: 'vlr', dota2: 'dota2_ps' };
+    for (const [game, source] of Object.entries(second)) {
+      const db = makeSourcesDb(game, [['B', 2], ['B', 4], ['A', 9], ['A', 15]].flatMap(([w, days], i) => [
+        [`ps_${i}`, 'A', 'B', w, days], [`${source}_${i}`, 'B', 'A', w, days + 0.1]]));
+      const f = teamForm(db, { team: 'A', game, limit: 3 });
+      t.assert(f.recent.join('') === 'LLW', `${game} form ${f.recent.join('')}`);
+      const h = headToHead(db, { team1: 'A', team2: 'B', game });
+      t.assert(h.t1Wins === 2 && h.t2Wins === 2, `${game} h2h ${h.t1Wins}-${h.t2Wins}`);
+    }
+  });
+
+  t.test('dota: the maps of a series are not extra matches in the form', () => {
+    const db = makeSourcesDb('dota2', [['ps_1', 'A', 'B', 'A', 3], ['od_1', 'A', 'B', 'B', 3.1], ['od_2', 'A', 'B', 'A', 3.05],
+      ['ps_2', 'A', 'B', 'A', 6]]);
+    const f = teamForm(db, { team: 'A', game: 'dota2' });
+    t.assert(f.recent.join('') === 'WW', f.recent.join(''));
+  });
+
+  t.test('LoL and Valorant models: a series stored by two sources is one match of the form', () => {
+    const twice = (source, winners) => winners.flatMap((w, i) => [
+      [`ps_${i}`, 'A', 'B', w, 2 + 5 * i], [`${source}_${i}`, 'A', 'B', w, 2.1 + 5 * i]]);
+    const val = makeSourcesDb('valorant', twice('vlr', ['A', 'B', 'B']));
+    t.assert(getRecentForm(val, 'A').games === 3, 'valorant form');
+    t.assert(getH2H(val, 'A', 'B').total === 3, 'valorant h2h');
+    lm.invalidateLolEloCache();
+    const lol = makeSourcesDb('lol', twice('golgg', ['A', 'A', 'B']));
+    const f = lm._formSubModel(lol, 'A', 'B');
+    t.assert(f.streak1 === 2 && f.streak2 === -2, JSON.stringify(f));
+    lm.invalidateLolEloCache();
+  });
+
   t.test('teamForm: a team found under another spelling keeps its wins', () => {
     const db = makeDb([['cs2', 'FUT Esports', 'B8', 'FUT Esports', 3], ['cs2', 'B8', 'FUT Esports', 'B8', 1]]);
     const f = teamForm(db, { team: 'FUT', game: 'cs2' });

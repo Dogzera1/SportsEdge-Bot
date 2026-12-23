@@ -79,6 +79,7 @@ module.exports = function (t) {
     assert.deepStrictEqual(form.recent, ['L', 'L', 'W']);
     const h2h = headToHead(db, { team1: 'Ana Lopez', team2: 'Eva Roe', game: 'tennis', days: 365, limit: 3 });
     assert.strictEqual(`${h2h.t1Wins}-${h2h.t2Wins}`, '1-2');
+    assert.strictEqual(getTennisRecentMomentum(db, 'Ana Lopez').streak, -2);
     const model = h2hSubModel(db, 'Ana Lopez', 'Eva Roe', 'saibro');
     assert.strictEqual(`${model.allWins1}-${model.allWins2}`, '2-2');
   });
