@@ -33,6 +33,16 @@ module.exports = function runTests(t) {
     t.assert(out.length === 1, `got ${ids(out)}`);
   });
 
+  t.test('an ESPN tennis match listed under ATP and WTA is one match; another ESPN id is another match', () => {
+    const out = dedupMatchResults([
+      row('espn_wta_176785', 'Katarzyna Kawa', 'Nikola Bartunkova', 'Nikola Bartunkova', '2026-04-20 10:05:00'),
+      row('espn_atp_176785', 'Katarzyna Kawa', 'Nikola Bartunkova', 'Nikola Bartunkova', '2026-04-20 10:05:00'),
+      row('espn_atp_176750', 'Daniel Merida', 'Marco Trungelliti', 'Daniel Merida', '2026-04-21 13:30:00'),
+      row('espn_wta_174071', 'Daniel Merida', 'Marco Trungelliti', 'Daniel Merida', '2026-04-22 13:10:00'),
+    ], 'tennis');
+    t.assert(ids(out) === 'espn_atp_176750,espn_wta_174071,espn_wta_176785', `got ${ids(out)}`);
+  });
+
   t.test('two real series between the same teams on the same day stay two rows', () => {
     const out = dedupMatchResults([
       row('ps_1', 'A', 'B', 'A', '2026-05-03 12:00:00'),
