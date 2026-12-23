@@ -296,23 +296,6 @@ function _modelEv(modelPPick, odds) {
   return +((p * o - 1) * 100).toFixed(1);
 }
 
-function _validateTipEvP(text, pickOdd, reportedEvPct, tolerancePp = 3) {
-  const pMatch = String(text || '').match(/\|P:\s*([0-9.]+)\s*%?/i);
-  if (!pMatch) return { valid: true, reason: 'no_p_field' };
-  const p = parseFloat(pMatch[1]);
-  const odd = parseFloat(pickOdd);
-  const evR = parseFloat(String(reportedEvPct).replace(/[+%\s]/g, ''));
-  if (!Number.isFinite(p) || !Number.isFinite(odd) || !Number.isFinite(evR) || odd <= 1 || p <= 0 || p > 100) {
-    return { valid: true, reason: 'invalid_numbers' };
-  }
-  const evC = (p / 100 * odd - 1) * 100;
-  const diff = Math.abs(evC - evR);
-  if (diff > tolerancePp) {
-    return { valid: false, reason: `EV inconsistente: reportado=${evR.toFixed(1)}% vs calculado=${evC.toFixed(1)}% (P=${p}% @ ${odd}) diff=${diff.toFixed(1)}pp`, reportedEv: evR, computedEv: evC, p, odd };
-  }
-  return { valid: true, reportedEv: evR, computedEv: evC, p, odd };
-}
-
 /**
  * Parseia resposta IA TIP_ML num layout compatível com o antigo (6 grupos).
  * Aceita ambos formatos:
@@ -726,12 +709,6 @@ function loadPatchMetaFromFile() {
   } catch(e) { log('WARN', 'PATCH', `Erro ao carregar patch meta: ${e.message}`); }
 }
 
-function savePatchMetaToFile(meta, date) {
-  try {
-    fs.writeFileSync(PATCH_META_FILE, JSON.stringify({ meta, date }), 'utf8');
-  } catch(e) { log('WARN', 'PATCH', `Erro ao salvar patch meta: ${e.message}`); }
-}
-
 // Carrega meta persistido imediatamente
 loadPatchMetaFromFile();
 
@@ -789,17 +766,6 @@ function _recordStageFailure(stage, errMsg = '') {
       }
     }
   }
-}
-function _getFailureBudgetSnapshot() {
-  const out = {};
-  for (const [stage, arr] of _failureCounts.entries()) {
-    out[stage] = {
-      count_1h: arr.length,
-      last_err: _failureLastErr.get(stage) || null,
-      last_alert_at: _failureAlertSent.get(stage) || null,
-    };
-  }
-  return out;
 }
 
 // R6 audit 2026-05-20: dispatch unificado ML + MT. Antes: per-subscriber loop
@@ -1750,8 +1716,6 @@ function forceOddsRefreshQueued(team1, team2, game = '') {
 
 
 // Patch meta alert
-let lastPatchAlert = 0;
-const PATCH_ALERT_INTERVAL = 24 * 60 * 60 * 1000;
 
 // ── Constantes de confiança ──
 const CONF = { ALTA: 'ALTA', MEDIA: 'MÉDIA', BAIXA: 'BAIXA' };
@@ -2420,17 +2384,6 @@ function _serverPostOnce(path, body, sport, extraHeaders) {
     req.write(s);
     req.end();
   });
-}
-
-// ── Global Risk Manager snapshot cache ──
-let _riskSnapCache = null;
-let _riskSnapTs = 0;
-async function getRiskSnapshotCached() {
-  const now = Date.now();
-  if (_riskSnapCache && (now - _riskSnapTs) < 30 * 1000) return _riskSnapCache;
-  const snap = await serverGet('/risk-snapshot').catch(() => null);
-  if (snap) { _riskSnapCache = snap; _riskSnapTs = now; }
-  return snap;
 }
 
 // Ligas bloqueadas — controlado por LOL_BLOCK_MAIN_LEAGUES (default: false = sem bloqueio)
@@ -3219,10 +3172,6 @@ async function sendAdminDMs(token, text, extra, context) {
     }
   }
   return { sent, failed };
-}
-
-function kb(buttons) {
-  return { reply_markup: { keyboard: buttons, resize_keyboard: true } };
 }
 
 // ── Sport-specific Menus (Inline Keyboard — callback_data) ──
@@ -5344,13 +5293,6 @@ const _SETTLE_NOTIFY_EMOJI = {
   mma: '🥊', darts: '🎯', snooker: '🎱',
   tt: '🏓', tabletennis: '🏓',
 };
-function _settleNotifyResultLabel(result) {
-  if (result === 'win')  return '✅ *VITÓRIA*';
-  if (result === 'loss') return '❌ *DERROTA*';
-  if (result === 'void') return '⚪ *VOID*';
-  if (result === 'push') return '🟦 *PUSH*';
-  return `▫️ *${String(result || '').toUpperCase()}*`;
-}
 async function notifySettledTips() {
   if (String(process.env.TIP_SETTLE_NOTIFY_DISABLED || '').toLowerCase() === 'true') return;
   if (subscribedUsers.size === 0) return;
@@ -5534,30 +5476,6 @@ async function checkLineMovement() {
 }
 
 // ── Helpers ──
-function normalizeEsportsMatch(m) {
-  return {
-    id: m.id,
-    sport: 'esports',
-    participant1_name: m.team1 || m.participant1_name,
-    participant2_name: m.team2 || m.participant2_name,
-    event_name: m.league || m.event_name || 'Esports',
-    event_date: m.time || m.event_date || '',
-    category: `${(m.game || 'esports').toUpperCase()}${m.format ? ' ' + m.format : ''}`,
-    is_title: false,
-    is_main: m.status === 'live',
-    status: m.status || 'upcoming',
-    odds: m.odds || null,
-    // preserve raw fields for display
-    game: m.game,
-    league: m.league,
-    score1: m.score1,
-    score2: m.score2,
-    duration: m.duration,
-    winner: m.winner,
-    format: m.format
-  };
-}
-
 
 
 function fmtMatchTime(iso) {
@@ -7062,10 +6980,6 @@ function perMarketEvGate(sport, market, defaultEv) {
 const _mtPermDisable = require('./lib/mt-permanent-disable');
 const { MT_REAL_MATCH_SQL } = require('./lib/mt-result-propagator');
 const { isLivePriceFresh, stampPricedAt, priceAgeLabel } = require('./lib/market-price-age');
-function _getMtPermanentDisable() {
-  return _mtPermDisable.loadSet(db);
-}
-
 // 2026-05-05: helper diagnóstico — quando isMarketTipsEnabled retorna false,
 // retorna string explicativa pra log MT-GATE-SKIP. Permite usuário ver direto
 // no log o env exato que precisa setar (em vez de "mt_disabled" genérico).
@@ -10038,25 +9952,6 @@ async function checkLiveScoutGaps() {
     return `${g.sport}/${teamsStr}|${primaryFlag}|${g.ageMin.toFixed(1)}m`;
   }).join(' · ');
   log('WARN', 'LIVE-SCOUT-ALERT', `${grouped.length} gap(s) persistentes [${botSport}] — ${detailLines}${grouped.length > 6 ? ` (+${grouped.length - 6})` : ''}`);
-}
-
-async function checkPatchMetaStale(token) {
-  if (_isCycleMuted('patch-meta-stale')) { return; }
-  if (!ADMIN_IDS.size) return;
-  if (Date.now() - lastPatchAlert < PATCH_ALERT_INTERVAL) return;
-  const age = getPatchMetaAgeDays();
-  if (age !== null && age >= 14) {
-    lastPatchAlert = Date.now();
-    const msg = `⚠️ *PATCH META DESATUALIZADO*\n\n` +
-      `O patch meta tem *${age} dias* sem atualização.\n\n` +
-      `Atualize no \`.env\`:\n` +
-      `• \`LOL_PATCH_META=Patch X.XX — ...\`\n` +
-      `• \`PATCH_META_DATE=YYYY-MM-DD\`\n\n` +
-      `_Análises de LoL estão usando meta desatualizado!_`;
-    for (const adminId of ADMIN_IDS) {
-      await sendDM(token, adminId, msg).catch(e => log('WARN', 'ALERT-FAIL', `adminId=${adminId}: ${e.message}`));
-    }
-  }
 }
 
 // ── Patch Meta: lido do env (LOL_PATCH_META no Railway) — sem auto-detect ──
@@ -17395,20 +17290,6 @@ async function _pollDotaInner(runOnce = false) {
             const metaLine = dotaHeroMetaLine(blue, red);
             if (metaLine) dotaLiveContext += metaLine;
           } catch (e) { reportBug('DOTA-META', e); }
-          // Roster observation + stand-in detection (ambos times)
-          try {
-            const { recordRosterObservation, detectStandIn } = require('./lib/dota-roster-detect');
-            const blueIds = (blue.players || []).map(p => p.account_id).filter(Boolean);
-            const redIds  = (red.players  || []).map(p => p.account_id).filter(Boolean);
-            if (blueIds.length === 5) recordRosterObservation(db, match.team1, blueIds);
-            if (redIds.length  === 5) recordRosterObservation(db, match.team2, redIds);
-            const subBlue = detectStandIn(db, match.team1, blueIds);
-            const subRed  = detectStandIn(db, match.team2, redIds);
-            if (subBlue.isStandIn || subRed.isStandIn) {
-              match._dotaStandIn = { team1: subBlue, team2: subRed };
-              log('INFO', 'DOTA-ROSTER', `Stand-in detectado: ${match.team1}=${subBlue.standInCount}/5 ${match.team2}=${subRed.standInCount}/5`);
-            }
-          } catch (e) { reportBug('DOTA-ROSTER', e); }
         } else if (ps?.hasLiveStats) {
           dotaHasLiveStats = true;
           const blue = ps.blueTeam, red = ps.redTeam;
@@ -17453,19 +17334,6 @@ async function _pollDotaInner(runOnce = false) {
       }
       if ((mlResult.rawEdge || 0) > 15) {
         log('DEBUG', 'AUTO-DOTA', `ML edge bruto=${mlResult.rawEdge.toFixed(1)}pp (clamped→${mlResult.score.toFixed(1)}pp) | modelP1Raw=${(mlResult.modelP1Raw*100).toFixed(1)}% impliedP1=${(mlResult.impliedP1*100).toFixed(1)}% scorePts=${(mlResult.scorePoints||0).toFixed(1)} factors=[${(mlResult.factorActive||[]).join(',')}] ${match.team1} vs ${match.team2}`);
-      }
-
-      // Stand-in downweight: roster mudou, modelo baseado em forma/H2H fica estranho.
-      // Escala conservadora: ×0.75 se 1 time com sub, ×0.55 se ambos.
-      if (match._dotaStandIn) {
-        const s1 = match._dotaStandIn.team1?.isStandIn ? match._dotaStandIn.team1.standInCount : 0;
-        const s2 = match._dotaStandIn.team2?.isStandIn ? match._dotaStandIn.team2.standInCount : 0;
-        if (s1 || s2) {
-          const prev = mlResult.confidence ?? 1;
-          const mult = (s1 && s2) ? 0.55 : 0.75;
-          mlResult.confidence = prev * mult;
-          log('INFO', 'DOTA-ROSTER', `Stand-in downweight conf ${prev.toFixed(2)}→${mlResult.confidence.toFixed(2)} (×${mult}) | team1 subs=${s1} team2 subs=${s2}`);
-        }
       }
 
       // ── Modelo treinado Dota (logistic+isotônico) ──
@@ -26908,27 +26776,18 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   setInterval(_wrapCron('threshold_auto_apply', runThresholdAutoApply), 15 * 60 * 1000);
   setTimeout(_wrapCron('threshold_auto_apply', runThresholdAutoApply), 50 * 60 * 1000);
 
-  // Football Poisson retrain: segunda 5h UTC (1h após threshold optimizer).
-  // Absorve matches novos settled na última semana. Gated FOOTBALL_POISSON_AUTO_RETRAIN.
+  // Football Poisson retrain: after each weekly football_data sync (dataSyncs), when there are new matches.
   // Bootstrap: se o arquivo de params não existe, treina imediatamente (uma vez) sem
   // esperar segunda-feira nem flag — caso contrário fbTrained=null em 100% dos jogos
   // e o override path skipa todo football (descoberto 2026-04-25).
-  let _lastFbRetrainDay = null;
   let _fbBootstrapDone = false;
-  async function runFootballPoissonRetrain() {
-    const now = new Date();
-    const today = now.toISOString().slice(0, 10);
+  async function runFootballPoissonRetrain({ force = false } = {}) {
     let isBootstrap = false;
     try {
       const { hasTrainedFootballModel } = require('./lib/football-poisson-trained');
       if (!hasTrainedFootballModel() && !_fbBootstrapDone) isBootstrap = true;
     } catch (_) {}
-    if (!isBootstrap) {
-      if (!/^true$/i.test(String(process.env.FOOTBALL_POISSON_AUTO_RETRAIN || ''))) return;
-      if (_lastFbRetrainDay === today) return;
-      if (now.getUTCDay() !== 1 || now.getUTCHours() !== 5) return;
-    }
-    _lastFbRetrainDay = today;
+    if (!isBootstrap && !force) return;
     if (isBootstrap) _fbBootstrapDone = true;
     try {
       const adminKey = process.env.ADMIN_KEY || '';
@@ -28239,6 +28098,10 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         const n = require('./lib/lol-champ-stats').refreshChampStats(db);
         log('INFO', 'HIST-OE', `champion win rates: ${n} champion-role rows`);
       },
+    }],
+    [80, { // the football Poisson trains on these rows
+      name: 'football_data', tag: 'HIST-FOOTBALL', everyDays: 7, script: 'scripts/sync-football-data.js',
+      onDone: () => { runFootballPoissonRetrain({ force: true }); },
     }],
     [110, {
       name: 'dota_heroes', tag: 'HIST-DOTA-HEROES', everyDays: 7, script: 'scripts/sync-opendota-heroes.js',

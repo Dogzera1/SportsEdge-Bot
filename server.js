@@ -324,11 +324,6 @@ function sqlTipsDedupeIdIn(alias, sportParam = '?') {
   ) FROM tips tdx WHERE tdx.sport = ${sportParam} AND (tdx.archived IS NULL OR tdx.archived = 0) GROUP BY COALESCE(NULLIF(TRIM(tdx.match_id), ''), 'id:' || CAST(tdx.id AS TEXT)))`;
 }
 
-/** Filtro simples pra queries que não usam dedupe mas precisam excluir tips arquivadas. */
-function sqlNotArchived(alias) {
-  return `(${alias}.archived IS NULL OR ${alias}.archived = 0)`;
-}
-
 const { rollupLeague } = require('./lib/league-rollup');
 
 /**
@@ -3309,74 +3304,6 @@ async function getPandaScoreLolMatches() {
   }
   })();
   try { return await _pandaInflight; } finally { _pandaInflight = null; }
-}
-
-// ── The Odds API — Dota 2 ──
-let _dotaOddsCache = { data: [], ts: 0 };
-const DOTA_ODDS_CACHE_TTL = parseInt(process.env.DOTA_ODDS_CACHE_TTL_MS || String(15 * 60 * 1000), 10);
-
-async function getTheOddsDotaMatches() {
-  if (!THE_ODDS_API_KEY) return [];
-  if (_dotaOddsCache.data.length && (Date.now() - _dotaOddsCache.ts) < DOTA_ODDS_CACHE_TTL) {
-    return _dotaOddsCache.data;
-  }
-
-  // Descobrir chaves Dota 2 disponíveis (inclui inativos para não perder torneios)
-  const sportsR = await theOddsGet(`https://api.the-odds-api.com/v4/sports/?apiKey=${THE_ODDS_API_KEY}&all=true`);
-  const allSports = safeParse(sportsR.body, []);
-  const dotaKeys = allSports
-    .filter(s => s && typeof s.key === 'string' && s.key.toLowerCase().includes('dota'))
-    .map(s => s.key);
-
-  if (!dotaKeys.length) {
-    log('INFO', 'DOTA2', 'The Odds API: nenhuma chave Dota 2 encontrada');
-    return [];
-  }
-
-  log('INFO', 'DOTA2', `The Odds API: chaves encontradas: ${dotaKeys.join(', ')}`);
-
-  const now = Date.now();
-  const matches = [];
-
-  for (const key of dotaKeys) {
-    if (!oddsApiAllowed('ODDS')) break;
-    const url = `https://api.the-odds-api.com/v4/sports/${key}/odds/?apiKey=${THE_ODDS_API_KEY}&regions=eu&markets=h2h&oddsFormat=decimal`;
-    const r = await theOddsGet(url);
-    if (r.status !== 200) continue;
-    const events = safeParse(r.body, []);
-    for (const e of events) {
-      const commenceTs = new Date(e.commence_time).getTime();
-      if (commenceTs < now) continue; // skip partidas passadas
-      const bm = e.bookmakers?.[0];
-      const market = bm?.markets?.find(m => m.key === 'h2h');
-      const out = market?.outcomes || [];
-      const o1 = out.find(o => o.name === e.home_team);
-      const o2 = out.find(o => o.name === e.away_team);
-      if (!o1 || !o2) continue;
-      matches.push({
-        id: `dota2_odds_${e.id}`,
-        game: 'dota2',
-        status: 'upcoming',
-        team1: e.home_team,
-        team2: e.away_team,
-        league: e.sport_title || 'Dota 2',
-        time: e.commence_time,
-        sport_key: key,
-        odds: { t1: String(o1.price), t2: String(o2.price), bookmaker: bm.title },
-        score1: 0, score2: 0,
-        format: 'Bo?',
-        _source: 'theodds',
-        _oddsId: e.id,
-      });
-    }
-  }
-
-  matches.sort((a, b) => new Date(a.time) - new Date(b.time));
-  if (matches.length) {
-    log('INFO', 'DOTA2', `The Odds API: ${matches.length} partidas Dota 2 com odds`);
-    _dotaOddsCache = { data: matches, ts: Date.now() };
-  }
-  return matches;
 }
 
 // ── Pinnacle — Basketball (sportId=4) ──
@@ -7307,12 +7234,6 @@ const server = http.createServer(async (req, res) => {
       if (sxResult?.t1) candidates.push(sxResult);
       if (pinResult?.t1) candidates.push(pinResult);
 
-      // TheOddsAPI cache (fallback, não precisa de await)
-      if (THE_ODDS_API_KEY && !liveOnly && !dotaMapNumber) {
-        const cached = _dotaOddsCache.data.find(m => matchesTeams(m.team1, m.team2));
-        if (cached?.odds?.t1) candidates.push({ ...cached.odds, bookmaker: cached.odds.bookmaker || 'TheOddsAPI' });
-      }
-
       if (!candidates.length) {
         sendJson(res, { error: `odds Dota 2 não encontradas${dotaMapNumber ? ` (mapa ${dotaMapNumber})` : ''}` });
         return;
@@ -10228,7 +10149,7 @@ setInterval(load, 10000);
         low_confidence_review: lowConf,
         config: {
           MATCH_ID_ALIAS_MIN_SCORE: process.env.MATCH_ID_ALIAS_MIN_SCORE || '0.80 (default)',
-          MATCH_ID_ALIAS_DATE_WINDOW: process.env.MATCH_ID_ALIAS_DATE_WINDOW || '2 (default)',
+          MATCH_ID_ALIAS_DATE_WINDOW: process.env.MATCH_ID_ALIAS_DATE_WINDOW || '4 (default)',
         },
         hint: 'Alias com confidence ~0.80-0.85 vale double-check. Delete falso match: DELETE FROM match_id_aliases WHERE alias = ? AND game = ?.',
       });
