@@ -28,11 +28,12 @@ module.exports = function (t) {
     t.assert(findTeamEntry(teams, 'Heroic').name === 'Heroic', 'exact name');
   });
 
-  t.test('findTeamEntry: aliases come after the own name', () => {
-    const teams = table([['1win', 45], ['NAVI', 60]]);
-    const aliasesOf = (n) => ({ '1W': ['1win'], NAVI: ['1win'] }[n] || []);
+  t.test('findTeamEntry: of the own name and the aliases, the one with more games', () => {
+    const teams = table([['1win', 45], ['NAVI', 60], ['PCIFIC', 22], ['WRAITH PCIFIC', 94]]);
+    const aliasesOf = (n) => ({ '1W': ['1win'], NAVI: ['1win'], PCIFIC: ['wraithpcific'] }[n] || []);
     t.assert(findTeamEntry(teams, '1W', aliasesOf).name === '1win', 'alias');
-    t.assert(findTeamEntry(teams, 'NAVI', aliasesOf).name === 'NAVI', 'own name first');
+    t.assert(findTeamEntry(teams, 'NAVI', aliasesOf).name === 'NAVI', 'own name has more games');
+    t.assert(findTeamEntry(teams, 'PCIFIC', aliasesOf).name === 'WRAITH PCIFIC', 'renamed team');
   });
 
   for (const [game, lib, fn, short, full] of [

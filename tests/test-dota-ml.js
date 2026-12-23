@@ -54,6 +54,13 @@ module.exports = function (t) {
     t.assert(run(0.53).pass === false && run(0.57).pass === true, '3pp is below the 4pp minimum');
   });
 
+  t.test('esportsPreFilter: head-to-head does not count in LoL', () => {
+    const only = { h2h: { t1Wins: 5, t2Wins: 0 } };
+    const run = (sport) => esportsPreFilter({}, EVEN, only, false, '', null, null, { sport });
+    t.assert(near(run('lol').modelP1, 0.5), 'lol follows the price');
+    t.assert(run('dota2').modelP1 > 0.5, 'dota2 keeps it');
+  });
+
   t.test('esportsPreFilter: without opts.elo the form and h2h nudge still works (Dota live)', () => {
     const r = esportsPreFilter({}, EVEN, FORM, true, '', null, null, { elo: null });
     t.assert(r.modelP1 > 0.6 && r.factorActive.includes('forma'), JSON.stringify(r));
