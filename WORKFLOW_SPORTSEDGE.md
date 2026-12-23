@@ -423,7 +423,6 @@ UPDATE market_tips_shadow SET clv_pct = ?  (mig 026)
 | `scraper_smoke` | 24h | Daily scraper health check | ON |
 | `weekly_digest` | 7d (Mon 14h UTC) | Weekly summary | `WEEKLY_DIGEST_AUTO=true` |
 | `nightly_retrain` | 24h (3h UTC) | refresh-all-isotonics.js | `NIGHTLY_RETRAIN_AUTO=true` |
-| `tennis_calib_refit` | 24h (4h local) | /admin/mt-refit-calib?sport=tennis (commit fe16e55) | `TENNIS_CALIB_REFIT_DISABLED=false` |
 | `path_guard` | 6h | Pipeline path regression detect | ON |
 | `league_bleed` | 6h | Detect liga sangrando | `LEAGUE_BLEED_AUTO=true` |
 | `pipeline_digest` | 6h | Pipeline summary | ON |
@@ -475,13 +474,10 @@ Refit nightly via `scripts/refresh-all-isotonics.js` (cron `NIGHTLY_RETRAIN_AUTO
 
 ### 3.2 Markov calib (tennis only)
 
-`lib/tennis-markov-calib.js` + `tennis-markov-calib.json` — PAV + Beta smoothing per market sobre P do Markov pre-jogo.
+`lib/tennis-markov-calib.js` — constantes por mercado sobre a P do Markov pré-jogo, sem refit automático.
 
 **Mecanismo:**
 - Resolve overconfidence sistemática (P_med 0.78 em handicapGames com hit real <70%)
-- Cache TTL 30min (pega nightly retrain sem restart)
-- mtime check evita re-parse desnecessário
-- Refit nightly cron 04h local (`tennis_calib_refit`, commit `fe16e55`)
 
 **Resultado refit 2026-05-06 (n=537 vs antigo n=115):**
 - PRE_raw: ROI -2.2% / Brier 0.253 / ECE 0.165
@@ -493,7 +489,7 @@ Desde 2026-12-23 o tênis usa dois números por mercado, os mesmos para os dois 
 ```
 logit(p) = a + b * logit(pMarkov)
 ```
-- Valores e origem em `lib/tennis-markov-calib.js` (não lê mais `tennis-markov-calib.json`)
+- Valores e origem em `lib/tennis-markov-calib.js`
 - Kill switch: `TENNIS_MARKOV_CALIB_DISABLED=true`
 
 ### 3.4 EV → ROI calibration
@@ -1140,7 +1136,6 @@ T+8h BRT  Daily Health Report → DM admin:
 
 T+24h    settle_quality_check: tip 842 settled OK, audit clean
 T+24h+   nightly_retrain (3h UTC): refresh-all-isotonics.js
-T+25h    tennis_calib_refit (4h local): /admin/mt-refit-calib?sport=tennis
 T+26h    leaks_digest (13h UTC): nenhum leak novo flagged
 ```
 
@@ -1187,7 +1182,7 @@ lib/
   ev-calibration.js               — data-driven EV→ROI per bucket
   learned-corrections.js          — per (sport,regime,tier,market)
   readiness-learner.js            — incremental readiness corrections
-  tennis-markov-calib.js + .json  — refit nightly cron 04h
+  tennis-markov-calib.js          — constantes por mercado
   <sport>-isotonic.json           — PAV+Beta arrays
   <sport>-weights.json            — trained logistic+GBDT
 

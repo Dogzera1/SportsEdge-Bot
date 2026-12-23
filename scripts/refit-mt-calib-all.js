@@ -33,7 +33,7 @@ function arg(name, def) {
 
 const SRC = arg('src', null);
 const REMOTE = arg('remote', null);
-const SPORTS = String(arg('sports', 'tennis,football,lol,cs2,dota2,valorant')).split(',').map(s => s.trim()).filter(Boolean);
+const SPORTS = String(arg('sports', 'football,lol,cs2,dota2,valorant')).split(',').map(s => s.trim()).filter(Boolean);
 const DRY = argv.includes('--dry-run');
 const VIG = parseFloat(arg('vig', '0.025'));
 const ALPHA = parseFloat(arg('alpha', '8'));
@@ -42,7 +42,6 @@ const MIN_N = parseInt(arg('min-n', '20'), 10);
 
 // Markets default por sport
 const SPORT_MARKETS = {
-  tennis:   ['handicapGames', 'totalGames'],
   football: ['totals', 'btts'],
   lol:      ['handicap', 'total'],
   cs2:      ['handicap', 'total'],
@@ -50,9 +49,7 @@ const SPORT_MARKETS = {
   valorant: ['handicap', 'total'],
 };
 
-// Output paths (tennis usa nome legacy)
 function outPath(sport) {
-  if (sport === 'tennis') return path.join(__dirname, '..', 'lib', 'tennis-markov-calib.json');
   return path.join(__dirname, '..', 'lib', `${sport}-mt-calib.json`);
 }
 

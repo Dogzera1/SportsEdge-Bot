@@ -1222,7 +1222,7 @@ setTimeout(_bridgeBotMetricsToServer, 30 * 1000).unref?.(); // primeiro flush 30
 // Trata sync e async fns; nunca propaga exception (cron loop não morre).
 // 2026-05-06: re-entry guard. Se anterior ainda rodando (cron pesado >intervalo),
 // próximo tick pula com heartbeat skipped_overlap em vez de duplicar trabalho.
-// Sem isto, runWeeklyRecalc / mt_calib_refit / nightly retrain podiam executar
+// Sem isto, runWeeklyRecalc / nightly retrain podiam executar
 // 2x paralelo causando race em DB writes e CPU spike.
 const _cronRunning = new Set();
 // Atribuição de memory spikes per cron — quando RSS/heap delta > threshold
@@ -26986,94 +26986,6 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     } catch (e) { log('WARN', 'FB-TRAINED', `self-check err: ${e.message}`); }
   }, 30 * 1000);
 
-  // Auto-refit MT calibrações (tennis Markov + outros sports quando n>=20).
-  // Roda dom 4h UTC (low-traffic). Default ON; opt-out CALIB_AUTO_REFIT_DISABLED=true.
-  // Lê market_tips_shadow direto via /market-tips-recent — não depende de DB local.
-  let _lastCalibRefitDay = null;
-  async function runMtCalibRefit() {
-    if (/^(1|true|yes)$/i.test(String(process.env.CALIB_AUTO_REFIT_DISABLED || ''))) return;
-    if (isMemCritical()) { log('WARN', 'MT-CALIB-REFIT', 'mem_critical — defer cycle'); return; }
-    const now = new Date();
-    const today = now.toISOString().slice(0, 10);
-    const isBootstrap = !_lastCalibRefitDay;
-    // 2026-05-18: skip bootstrap se calib JSON já tem fittedAt recente (default <6h).
-    // Causa: bot reinicia ~33×/24h em restart loop e bootstrap path overwriteava
-    // refit manual + daily cron output. Bootstrap usa /market-tips-recent (limit
-    // 2000 dedup=0) — dataset menor/diferente do POST /admin/mt-refit-calib que o
-    // tennis_calib_refit daily cron + /admin/fit-tennis-markov manual usam. Sem
-    // este skip, refits de qualidade duravam <10min até próximo boot.
-    // Override: CALIB_BOOTSTRAP_FRESH_HOURS=0 = sempre rodar (legacy behavior).
-    if (isBootstrap) {
-      try {
-        const fs = require('fs');
-        const path = require('path');
-        const calibFile = path.join(__dirname, 'lib', 'tennis-markov-calib.json');
-        const freshH = parseFloat(process.env.CALIB_BOOTSTRAP_FRESH_HOURS ?? '6');
-        if (freshH > 0 && fs.existsSync(calibFile)) {
-          const data = JSON.parse(fs.readFileSync(calibFile, 'utf8'));
-          const fittedMs = data?.fittedAt ? Date.parse(data.fittedAt) : 0;
-          const ageH = (Date.now() - fittedMs) / 3600000;
-          if (ageH < freshH) {
-            log('INFO', 'CALIB-REFIT', `bootstrap skip — calib fittedAt ${data.fittedAt} (age=${ageH.toFixed(2)}h < ${freshH}h)`);
-            _lastCalibRefitDay = today;
-            return;
-          }
-        }
-      } catch (e) { log('WARN', 'CALIB-REFIT', `bootstrap freshness check failed: ${e.message}`); }
-    }
-    if (!isBootstrap) {
-      // Weekly: domingo (UTC), hora 4
-      if (_lastCalibRefitDay === today) return;
-      if (now.getUTCDay() !== 0 || now.getUTCHours() !== 4) return;
-    }
-    _lastCalibRefitDay = today;
-    try {
-      const path = require('path');
-      const { spawn } = require('child_process');
-      // 2026-05-17: switch para fit-tennis-markov-calibration.js (script principal
-      // tour-aware com sides/tiers). O inline anterior era MONOLITHIC — só default
-      // bins. Bootstrap pos-deploy re-rodando inline a cada restart overwrite
-      // JSON tour-aware gerado por /admin/fit-tennis-markov OR nightly retrain.
-      // Memory project_session_2026_05_17 documenta investigação completa.
-      const script = path.join(__dirname, 'scripts', 'fit-tennis-markov-calibration.js');
-      const fs = require('fs');
-      if (!fs.existsSync(script)) {
-        log('WARN', 'CALIB-REFIT', `Script não encontrado: ${script}`);
-        return;
-      }
-      // Pull dados via HTTP do próprio server (fallback pra DB local em prod)
-      const baseUrl = `http://${process.env.SERVER || '127.0.0.1'}:${process.env.PORT || process.env.SERVER_PORT || 3000}`;
-      const url = `${baseUrl}/market-tips-recent?sport=tennis&days=90&limit=2000&dedup=0&status=all&includeVoid=0`;
-      const tmp = path.join(path.dirname(process.env.DB_PATH || './data/tipsbot.db'), '.tmp_calib_refit_tennis.json');
-      const data = await serverGet(`/market-tips-recent?sport=tennis&days=90&limit=2000&dedup=0&status=all&includeVoid=0`).catch(() => null);
-      if (!data?.tips?.length) {
-        log('INFO', 'CALIB-REFIT', `tennis sem dados (skip ${isBootstrap ? 'bootstrap' : 'weekly'})`);
-        return;
-      }
-      fs.writeFileSync(tmp, JSON.stringify(data));
-      // Spawn refit script. STDOUT capturado via Promise pra log.
-      await new Promise((resolve) => {
-        const child = spawn(process.execPath, [script, `--src=${tmp}`], { cwd: __dirname });
-        let out = '';
-        child.stdout.on('data', d => out += d);
-        child.stderr.on('data', d => out += d);
-        child.on('close', (code) => {
-          // Extrai linha de backtest POST (calib) pra log resumido
-          const postLine = out.split('\n').find(l => l.includes('POST (calib)')) || '';
-          log('INFO', 'CALIB-REFIT', `tennis ${isBootstrap ? 'bootstrap' : 'weekly'}: exit=${code} ${postLine.trim()}`);
-          try { fs.unlinkSync(tmp); } catch (_) {}
-          resolve();
-        });
-        // Safety timeout 60s
-        setTimeout(() => { try { child.kill(); } catch (_) {} resolve(); }, 60_000);
-      });
-    } catch (e) {
-      log('ERROR', 'CALIB-REFIT', e.message);
-    }
-  }
-  setInterval(_wrapCron('mt_calib_refit', runMtCalibRefit), 60 * 60 * 1000); // check 1h
-  setTimeout(_wrapCron('mt_calib_refit', runMtCalibRefit), 5 * 60 * 1000);  // bootstrap 5min após boot
-
   // Persistent calib gap tracker — buckets com gap >=15pp por N runs consecutivos
   // viram disabled via market_tips_runtime_state (mesma tabela do ROI guard).
   // Roda junto do daily validation alert.
@@ -28931,76 +28843,6 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   setInterval(() => runKellyAutoTuneDaily().catch(e => log('ERROR', 'KELLY-TUNE', e.message)), 60 * 60 * 1000);
   setTimeout(() => runKellyAutoTuneDaily().catch(() => {}), 30 * 60 * 1000);
 
-  // Tennis Markov calib refit nightly (04h local). Self-call em
-  // /admin/mt-refit-calib?sport=tennis&days=90&write=true. Único sport com
-  // loader em prod (lib/tennis-markov-calib.js TTL 30min lê o JSON novo sem
-  // restart). Opt-out: TENNIS_CALIB_REFIT_DISABLED=true. DM admin se ROI ou
-  // ECE moverem >5pp/0.05 entre runs.
-  let _lastTennisCalibRefitDay = null;
-  async function runTennisCalibRefitDaily() {
-    if (/^(1|true|yes)$/i.test(String(process.env.TENNIS_CALIB_REFIT_DISABLED || ''))) return;
-    if (isMemCritical()) { log('WARN', 'TENNIS-CALIB-REFIT', 'mem_critical — defer'); return; }
-    const now = new Date();
-    if (now.getHours() !== 4) return;
-    const today = now.toISOString().slice(0, 10);
-    if (_lastTennisCalibRefitDay === today) return;
-    const adminKey = (process.env.ADMIN_KEY || '').trim();
-    if (!adminKey) { log('WARN', 'TENNIS-CALIB-REFIT', 'ADMIN_KEY ausente — pulando'); _lastTennisCalibRefitDay = today; return; }
-    _lastTennisCalibRefitDay = today;
-    try {
-      const http = require('http');
-      const port = PORT;
-      // 2026-05-21 audit: train=90 eval=30 → window [-120,-30] vazio pós
-      // retention shadow ~90d (memory project_audit_logs_2026_05_19). Endpoint
-      // defaults JÁ foram 45/14 desde 2026-05-11 fix mas cron URL hardcoded
-      // ficou legacy 90/30 → cron retornava n_train=0 silently há ~10 dias.
-      // Calib última atualização 2026-05-18 (manual). Override via env.
-      const evalDays = parseInt(process.env.TENNIS_CALIB_EVAL_DAYS ?? '14', 10);
-      const trainDays = parseInt(process.env.TENNIS_CALIB_TRAIN_DAYS ?? '45', 10);
-      // 2026-05-12: regime=all fallback. Audit revelou calib stuck em fittedAt
-      // 2026-05-10 porque endpoint default regime=new filter exige
-      // regime_tag IS NOT NULL. Tips antigas (pré 14d) NULL regime_tag → train
-      // window retorna n=0. Override: TENNIS_CALIB_REGIME=new pra reverter.
-      const regime = String(process.env.TENNIS_CALIB_REGIME || 'all').toLowerCase();
-      // 2026-05-21 audit: stratify=tier ativa per-tier bins (v2 schema).
-      // tiers_only=true preserva flat bins (v1 fallback) — sobrescreve só tiers.
-      // Sem stratify, endpoint escrevia full rewrite sem tiers → apagava
-      // tier-aware fit do JSON existente.
-      const path = `/admin/mt-refit-calib?sport=tennis&days=${trainDays}&eval_days=${evalDays}&regime=${regime}&stratify=tier&tiers_only=true&write=true&key=${encodeURIComponent(adminKey)}`;
-      const r = await new Promise((resolve, reject) => {
-        const req = http.get('http://localhost:' + port + path, (res) => {
-          let body = '';
-          res.on('data', c => body += c);
-          res.on('end', () => { try { resolve(JSON.parse(body)); } catch (e) { reject(e); } });
-        });
-        req.on('error', reject);
-        req.setTimeout(120000, () => { req.destroy(new Error('timeout')); });
-      });
-      if (!r.ok) {
-        log('WARN', 'TENNIS-CALIB-REFIT', `falhou: ${r.error || '?'}`);
-        return;
-      }
-      const pre = r.backtest?.pre || {}; const post = r.backtest?.post || {};
-      log('INFO', 'TENNIS-CALIB-REFIT', `n=${r.nSamples} | PRE roi=${pre.roi}% ece=${pre.ece} | POST roi=${post.roi}% ece=${post.ece} | written=${r.written}`);
-      // Alerta admin se calib piora vs raw OU se ECE alta (>0.10) — sinal de regime change
-      const calibHurts = Number.isFinite(post.roi) && Number.isFinite(pre.roi) && (post.roi - pre.roi) < -3;
-      const eceHigh = Number.isFinite(post.ece) && post.ece > 0.10;
-      if ((calibHurts || eceHigh) && ADMIN_IDS.size) {
-        const tag = calibHurts ? '⚠️ CALIB PIORA' : '⚠️ ECE ALTA';
-        const msg = `🎾 *Tennis calib refit — ${tag}*\n\n` +
-          `n=${r.nSamples}\n` +
-          `PRE: roi=${pre.roi}% hit=${pre.hit}% ece=${pre.ece}\n` +
-          `POST: roi=${post.roi}% hit=${post.hit}% ece=${post.ece}\n\n` +
-          `_Considerar TENNIS_MARKOV_CALIB_DISABLED=true ou refit manual com filtro ajustado._`;
-        const token = resolveAlertsToken();
-        if (token) for (const adminId of ADMIN_IDS) sendDM(token, adminId, msg).catch(e => log('WARN', 'ALERT-FAIL', `adminId=${adminId}: ${e.message}`));
-      }
-    } catch (e) { log('ERROR', 'TENNIS-CALIB-REFIT', e.message); }
-  }
-  setInterval(_wrapCron('tennis_calib_refit', runTennisCalibRefitDaily), 60 * 60 * 1000);
-  setTimeout(_wrapCron('tennis_calib_refit', runTennisCalibRefitDaily), 8 * 60 * 1000); // boot-fire 8min — fix audit 2026-05-24
-  setTimeout(() => runTennisCalibRefitDaily().catch(() => {}), 95 * 60 * 1000);
-
   // 2026-05-14: rotation policy — archive (NÃO delete) tips/market_tips_shadow
   // antigos. Anti-OOM Railway 512MB (memory project_oom_crash_loop_2026_05_07).
   // tips archived >180d; market_tips_shadow >90d (turnover maior — research).
@@ -29360,6 +29202,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     const cooldownMs = Math.max(3600000, parseInt(process.env.DRIFT_TRIGGERED_REFIT_COOLDOWN_MS || String(6 * 3600 * 1000), 10) || (6 * 3600 * 1000));
     const adminKey = process.env.ADMIN_KEY || '';
     const adminHeaders = adminKey ? { 'x-admin-key': adminKey } : {};
+    _driftTriggeredCalibRefit.delete('tennis'); // calibrated by the constants of lib/tennis-markov-calib
     for (const [sport, triggeredAt] of _driftTriggeredCalibRefit) {
       const last = _lastDriftRefitBySport.get(sport) || 0;
       if (Date.now() - last < cooldownMs) {
@@ -29367,7 +29210,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         continue;
       }
       // Sport-specific stratify (mirror manual /admin/mt-refit-calib usage)
-      const useStratify = (sport === 'tennis' || sport === 'lol') ? 'tier_side' : '';
+      const useStratify = sport === 'lol' ? 'tier_side' : '';
       const qs = `sport=${sport}&days=30&eval_days=14&write=1${useStratify ? `&stratify=${useStratify}` : ''}`;
       try {
         log('INFO', 'DRIFT-REFIT', `auto-trigger refit ${sport} (drift detected ${new Date(triggeredAt).toISOString()}, stratify=${useStratify||'none'})`);

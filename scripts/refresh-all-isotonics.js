@@ -108,7 +108,6 @@ const BEFORE = {
   tennis_iso: readIsotonic('lib/tennis-model-isotonic.json'),
   dota_iso: readIsotonic('lib/dota2-isotonic.json'),
   cs_iso: readIsotonic('lib/cs2-isotonic.json'),
-  tennis_markov_calib: readIsotonic('lib/tennis-markov-calib.json'),
   basket_trained: readBasketTrained(BASKET_PARAMS_REL),
   // CLV calibration (layer pós-isotonic, treinada em closing line)
   lol_clv: readIsotonic('lib/lol-clv-calibration.json'),
@@ -190,15 +189,6 @@ run('Fit CS2 isotonic', 'node scripts/fit-esports-isotonic.js --game=cs2');
 // (último refit 2026-04-18). Symptom: 18 ev_sanity rejections com avg_ev 85%
 // (modelo overconfident sem recalibração).
 run('Fit Valorant isotonic', 'node scripts/fit-esports-isotonic.js --game=valorant');
-// Tennis Markov MT calib (handicapGames + totalGames). Pula se sample
-// não cresceu ≥30 settled desde o fit anterior — evita re-fits sobre
-// ruído incremental. ECE regression guard interno aborta se calib piora.
-// 2026-05-17 (audit granularidade P1): fit pre + live separados pra cascade
-// `live > tier+side > tier > side > default` funcionar com bins live populados.
-// Pre fitta markets.X (default flow), live fitta markets.live.X (preserva pre).
-// Live precisa >=30 samples per market — script auto-skip se insuficiente.
-run('Fit tennis Markov MT calib (pre)', 'node scripts/fit-tennis-markov-calibration.js --filter=pre --min-new-samples=30');
-run('Fit tennis Markov MT calib (live)', 'node scripts/fit-tennis-markov-calibration.js --filter=live --min-new-samples=15');
 // 2026-05-01: CLV calibration layer (camada pós-isotonic). Treina pra puxar
 // model_p_pick em direção a closing line — signal de menor variância.
 // Skip safe quando n<50 settled tips com clv_odds. Lit: arxiv 2410.21484.
@@ -212,7 +202,6 @@ const AFTER = {
   tennis_iso: readIsotonic('lib/tennis-model-isotonic.json'),
   dota_iso: readIsotonic('lib/dota2-isotonic.json'),
   cs_iso: readIsotonic('lib/cs2-isotonic.json'),
-  tennis_markov_calib: readIsotonic('lib/tennis-markov-calib.json'),
   basket_trained: readBasketTrained(BASKET_PARAMS_REL),
   lol_clv: readIsotonic('lib/lol-clv-calibration.json'),
   tennis_clv: readIsotonic('lib/tennis-clv-calibration.json'),
@@ -309,7 +298,6 @@ const ISOTONIC_TARGETS = [
   { key: 'tennis_iso', label: 'Tennis iso', file: 'lib/tennis-model-isotonic.json' },
   { key: 'dota_iso', label: 'Dota iso', file: 'lib/dota2-isotonic.json' },
   { key: 'cs_iso', label: 'CS2 iso', file: 'lib/cs2-isotonic.json' },
-  { key: 'tennis_markov_calib', label: 'Tennis Markov calib', file: 'lib/tennis-markov-calib.json' },
 ];
 if (autoRollback) {
   for (const t of ISOTONIC_TARGETS) {

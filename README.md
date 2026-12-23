@@ -441,7 +441,7 @@ Auto-tune diário (cron 8h local) ajusta `kelly_mult` per-sport baseado em ROI+C
 - **Sackmann Elo** (per-surface) → P_elo
 - **Trained logistic** (`lib/tennis-model-trained.js`, weights.json) → P_trained, **active default**
 - **Markov motor** (`lib/tennis-markov-model.js`) — Barnett-Clarke ML + sets + totals + tiebreak
-- **Markov calib** (`lib/tennis-markov-calib.js` + `tennis-markov-calib.json`) — PAV + Beta smoothing per market (handicapGames, totalGames). **Refit nightly cron 04h** via `/admin/mt-refit-calib?sport=tennis&days=90&write=true`
+- **Markov calib** (`lib/tennis-markov-calib.js`) — constantes por mercado (handicapGames, totalGames), sem refit automático
 - **Markov shrink universal pós-calib** — `0.5 + k * (pCalib - 0.5)` p/ corrigir overconfidence residual (k=0.75 handicap, 0.65 total)
 - **Edge tiered:** Slam/Masters 2.5pp; demais 4.0pp
 - **Injury risk:** RET/W/O/bagels → downgrade conf + shrink P
@@ -482,7 +482,7 @@ Em ordem de aplicação:
 
 ### 2. Markov calib (tennis only)
 
-`lib/tennis-markov-calib.js` — PAV + Beta smoothing per market sobre P do Markov pre-jogo. Resolve overconfidence sistemática (P_med 0.78 em handicapGames com hit real <70%).
+`lib/tennis-markov-calib.js` — constantes por mercado sobre a P do Markov pré-jogo. Resolve overconfidence sistemática (P_med 0.78 em handicapGames com hit real <70%).
 
 - **Refit nightly** cron 04h local (commit `fe16e55` 2026-05-06)
 - **Cache TTL 30min** sem restart
@@ -830,7 +830,6 @@ Tips que falharam match lookup repetidamente vão pra quarantine (counter `settl
 | `scraper_smoke` | 24h | Daily scraper health check |
 | `weekly_digest` | 7d (Mon 14h UTC) | Weekly summary |
 | `nightly_retrain` | 24h (3h UTC) | refresh-all-isotonics.js |
-| `tennis_calib_refit` | 24h (4h local) | /admin/mt-refit-calib?sport=tennis (commit fe16e55) |
 | `path_guard` | 6h | Pipeline path regression detect |
 | `league_bleed` | 6h | Detect liga sangrando |
 | `pipeline_digest` | 6h | Pipeline summary |
@@ -1259,7 +1258,7 @@ GET /migrations-status   # check applied vs available
 │   ├── backtest-tennis-per-surface.js
 │   ├── backtest-esports-per-segment.js
 │   ├── audit-{all,leaks,leaks-deep,mma,recent-7d,stakes-granular,gates,pending,match-results,market-tips-by-tier,mt-settled-suspects}.js
-│   ├── refit-{mt-calib-all,tennis-markov-calib-inline}.js
+│   ├── refit-mt-calib-all.js
 │   ├── refresh-all-isotonics.js
 │   ├── fit-{lol,tennis,esports}-{model,markov}-{isotonic,calibration}.js
 │   ├── extract-{1v1,esports,mma,tennis}-features.js
@@ -1512,7 +1511,6 @@ TENNIS_NON_SLAM_DISABLED=true
 TENNIS_HANDICAP_GAMES_ENABLED=true
 TENNIS_HANDICAP_SETS_LEGACY=false
 TENNIS_MARKOV_CALIB_DISABLED=false
-TENNIS_CALIB_REFIT_DISABLED=false  # cron nightly 04h
 TENNIS_CORRELATION_ADJ=true
 TENNIS_MT_TIER2_PROMOTE=true
 TENNIS_MIN_ODDS=1.40
@@ -1581,9 +1579,7 @@ MT_AUTO_PROMOTE_LEAGUE_RESTORE=-3
 ### Walk-forward Markov refit
 
 ```env
-TENNIS_CALIB_REFIT_DISABLED=false   # cron nightly 04h
-TENNIS_CALIB_EVAL_DAYS=30           # NOVO: split temporal (0=in-sample legacy)
-# Endpoint: /admin/mt-refit-calib?sport=tennis&days=90&eval_days=30&write=true&key=<K>
+# Endpoint: /admin/mt-refit-calib?sport=lol&days=90&eval_days=30&write=true&key=<K>
 # Train em [-(days+eval_days), -eval_days]; eval em últimos eval_days (out-of-sample).
 ```
 
@@ -1735,7 +1731,6 @@ node scripts/train-basket-model.js
 # Refit calibrations
 node scripts/refresh-all-isotonics.js
 node scripts/refit-mt-calib-all.js
-node scripts/refit-tennis-markov-calib-inline.js
 
 # Audits
 node scripts/audit-leaks-deep.js
