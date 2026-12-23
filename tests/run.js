@@ -1,11 +1,17 @@
 #!/usr/bin/env node
 /**
  * Test runner mínimo (sem dependência de framework).
- * Uso: npm test   (ou: node tests/run.js)
+ * Uso: npm test                       toda a suíte, em 4 processos
+ *      node tests/run.js test-x.js …  só esses arquivos, neste processo
  */
 
 const fs = require('fs');
 const path = require('path');
+const { spawn } = require('child_process');
+
+const WORKERS = 4;
+// These two take most of the time (one boots a real server): each gets a process from the start.
+const SLOW_FIRST = ['test-record-tip-integration.js', 'test-auto-bet.js'];
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -50,18 +56,39 @@ function makeT(suite, pending) {
   };
 }
 
-async function main() {
-  const testDir = __dirname;
-  // 2026-05-06: ordering determinístico — readdir order varia entre OS,
-  // importante quando algum test depende de ordem (DB state etc).
-  const files = fs.readdirSync(testDir)
-    .filter(f => f.startsWith('test-') && f.endsWith('.js'))
-    .sort();
+/** Every file, split over WORKERS processes. A worker that dies without its summary line counts as a failure. */
+async function runAll() {
+  const all = fs.readdirSync(__dirname).filter(f => f.startsWith('test-') && f.endsWith('.js')).sort();
+  const files = [...SLOW_FIRST, ...all.filter(f => !SLOW_FIRST.includes(f))];
+  const shards = Array.from({ length: WORKERS }, (_, w) => files.filter((_, i) => i % WORKERS === w));
+  await Promise.all(shards.map((shard) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [__filename, ...shard], { cwd: process.cwd() });
+    let out = '';
+    child.stdout.on('data', d => { out += d; });
+    child.stderr.on('data', d => { out += d; });
+    child.on('close', (code) => {
+      // The last one: a test file can print a summary of its own.
+      const sum = [...out.matchAll(/\n(\d+) passed, (\d+) failed\n/g)].pop();
+      const [body, list] = out.split('\nFalhas:\n');
+      console.log(body.replace(/\n\d+ passed, \d+ failed\n/g, ''));
+      pass += Number(sum?.[1] || 0);
+      fail += Number(sum?.[2] || 0);
+      if (list) failures.push(...list.trimEnd().split('\n').map(l => l.replace(/^ *- /, '')));
+      if (!sum) {
+        fail++;
+        failures.push(`processo de testes morreu (code ${code}): ${out.trimEnd().split('\n').slice(-3).join(' | ')}`);
+      }
+      resolve();
+    });
+  })));
+}
+
+async function runFiles(files) {
 
   for (const file of files) {
     const suite = file.replace(/^test-|\.js$/g, '');
     console.log(`\n[${suite}]`);
-    const mod = require(path.join(testDir, file));
+    const mod = require(path.join(__dirname, file));
     if (typeof mod !== 'function') {
       console.log(`  (skipped — uses node:test runner, run directly via 'node --test ${file}')`);
       continue;
@@ -74,6 +101,12 @@ async function main() {
     await mod(makeT(suite, pending));
     await Promise.all(pending);
   }
+}
+
+async function main() {
+  const files = process.argv.slice(2).map(f => path.basename(f));
+  if (files.length) await runFiles(files);
+  else await runAll();
 
   console.log(`\n${pass} passed, ${fail} failed`);
   if (fail > 0) {
