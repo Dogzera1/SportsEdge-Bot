@@ -11002,12 +11002,7 @@ setInterval(load, 10000);
           const updRes = db.prepare(`UPDATE tips SET result = ?, settled_at = datetime('now') WHERE id = ? AND sport = ? AND result IS NULL`).run(result, id, sport);
           if (updRes.changes === 0) return { ok: false, error: 'tip já liquidada (concorrente)' };
 
-          const { getSportUnitValue } = require('./lib/sport-unit');
-          const bk = stmts.getBankroll.get(sport);
-          const uv = getSportUnitValue(bk?.current_banca || 0, bk?.initial_banca || 100);
-          const su = parseFloat(String(tip.stake || '1').replace('u', '').replace(',','.')) || 1;
-          // SEMPRE recalcula via tier (ignora stake_reais stored pre-computado com unit errada)
-          const stakeR = parseFloat((su * uv).toFixed(2));
+          const stakeR = require('./lib/sport-unit').settledStakeReais(tip, stmts.getBankroll.get(sport));
           const odds = parseFloat(tip.odds) || 1;
           const profitR = result === 'win'
             ? parseFloat((stakeR * (odds - 1)).toFixed(2))
@@ -15853,7 +15848,8 @@ load();
       ];
       const _settlePh = _SETTLE_MARKETS.map(() => '?').join(',');
       const pending = db.prepare(`
-        SELECT id, sport, match_id, participant1, participant2, tip_participant, odds, sent_at, market_type, stake, is_shadow
+        SELECT id, sport, match_id, participant1, participant2, tip_participant, odds, sent_at, market_type, stake,
+          stake_reais, is_shadow
         FROM tips
         WHERE result IS NULL
           AND (archived IS NULL OR archived = 0)
@@ -16162,16 +16158,7 @@ load();
           const tipMs = Date.parse(String(t.sent_at).includes('T') ? t.sent_at : t.sent_at.replace(' ', 'T'));
           if (!Number.isFinite(tipMs)) { summary.skipped++; continue; }
           const odds = parseFloat(t.odds) || 1;
-          const stakeR = (() => {
-            const sport = t.sport;
-            try {
-              const { getSportUnitValue } = require('./lib/sport-unit');
-              const bk = stmts.getBankroll.get(sport);
-              const uv = getSportUnitValue(bk?.current_banca || 0, bk?.initial_banca || 100);
-              const su = parseFloat(String(t.stake || '1').replace('u','').replace(',','.')) || 1;
-              return parseFloat((su * uv).toFixed(2));
-            } catch (_) { return 1; }
-          })();
+          const stakeR = require('./lib/sport-unit').settledStakeReais(t, stmts.getBankroll.get(t.sport));
           // 2026-04-28: detecção de market type pra resolução específica.
           // ML/1X2: name match contra winner. HG/TG: parse score tennis.
           // 2026-04-29: total_kills_map<N> (LoL) → PandaScore games API.
@@ -22738,15 +22725,12 @@ load();
           AND sent_at >= datetime('now', '-' || ? || ' days')
           AND (archived IS NULL OR archived = 0)
       `).all(days);
-      const { getSportUnitValue } = require('./lib/sport-unit');
+      const { settledStakeReais } = require('./lib/sport-unit');
       const updates = [];
       const deltaBySport = {};
       for (const t of tips) {
-        const stakeU = parseFloat(String(t.stake || '1').replace(/u/i, '')) || 1;
         const odds = Number(t.odds) || 1;
-        const bk = db.prepare(`SELECT current_banca, initial_banca FROM bankroll WHERE sport = ?`).get(t.sport);
-        const uv = getSportUnitValue(bk?.current_banca || 0, bk?.initial_banca || 100);
-        const stakeR = parseFloat((stakeU * uv).toFixed(2));
+        const stakeR = settledStakeReais(t, stmts.getBankroll.get(t.sport));
         const profitR = t.result === 'win'
           ? parseFloat((stakeR * (odds - 1)).toFixed(2))
           : parseFloat((-stakeR).toFixed(2));
