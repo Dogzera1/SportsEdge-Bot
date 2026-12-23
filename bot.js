@@ -3031,38 +3031,22 @@ async function _unsubscribeUserAll(userId, reason) {
 }
 
 // ── Send Helpers ──
-// 2026-05-19 audit: DM-MARKDOWN parse errors recorrentes (2× em 26min log
-// 17:32-17:58Z, byte offset 181/414). Causa: event_name/team com `*` `_` `[` `]`
-// `` ` `` unbalanced quebra Markdown parser. Telegram retorna 400 → bot retry
-// plaintext (perde formatação). Fix: pre-sanitize text antes do send — conta
-// delimitadores e strip se ímpar.
-function _sanitizeMarkdownForTelegram(text) {
-  if (text == null) return text;
-  let s = String(text);
-  // Bold/italic delimiters — strip ALL se contagem ímpar (unbalanced).
-  for (const ch of ['*', '_', '`']) {
-    const re = new RegExp('\\' + ch, 'g');
-    const count = (s.match(re) || []).length;
-    if (count % 2 !== 0) s = s.replace(re, '');
-  }
-  // Square brackets — usados em [text](url). Strip se desbalanceado.
-  const opens = (s.match(/\[/g) || []).length;
-  const closes = (s.match(/\]/g) || []).length;
-  if (opens !== closes) s = s.replace(/[\[\]]/g, '');
-  return s;
-}
+const { safeMarkdown, plainText } = require('./lib/telegram-markdown');
+// Callers may ask for HTML or plain text: escapes would show up there.
+const _tgText = (text, extra) => (extra && 'parse_mode' in extra && extra.parse_mode !== 'Markdown'
+  ? String(text ?? '') : safeMarkdown(text ?? ''));
 
 function send(token, chatId, text, extra) {
   return tgRequest(token, 'sendMessage', {
     chat_id: chatId,
-    text: _sanitizeMarkdownForTelegram(text),
+    text: _tgText(text, extra),
     parse_mode: 'Markdown',
     ...extra
   });
 }
 
 async function sendDM(token, userId, text, extra) {
-  text = _sanitizeMarkdownForTelegram(text);
+  text = _tgText(text, extra);
 
   // 2026-05-14: early skip pra users 403-blocked nesta sessão. Antes
   // _unsubscribeUserAll DB-persist falhava silent → próximo cycle re-tentava
@@ -3102,7 +3086,7 @@ async function sendDM(token, userId, text, extra) {
     const _level = (Date.now() - _last) > 5 * 60 * 1000 ? 'WARN' : 'DEBUG';
     if (_level === 'WARN') global.__dmMarkdownWarnTs.set(_key, Date.now());
     log(_level, 'DM-MARKDOWN', `userId=${userId} desc="${desc.slice(0, 160)}" — retry plaintext`);
-    const plain = String(text).replace(/[*_`[\]]/g, '');
+    const plain = plainText(text);
     const retryExtra = { ...(extra || {}) };
     delete retryExtra.parse_mode;
     const res2 = await tgRequest(token, 'sendMessage', {
@@ -3124,7 +3108,7 @@ async function sendDM(token, userId, text, extra) {
 // Markdown igual sendDM. Em failure (URL inacessível, 403, etc.) fallback
 // pra sendDM text-only não acontece — caller deve catch e tentar sendDM.
 async function sendPhotoFromUrl(token, userId, photoUrl, caption, extra) {
-  caption = _sanitizeMarkdownForTelegram(String(caption || ''));
+  caption = _tgText(caption, extra);
   if (_tg403BlockedThisSession.has(String(userId))) {
     throw Object.assign(new Error('Telegram 403: skipped (cached this session)'), { code: 403 });
   }
@@ -3149,7 +3133,7 @@ async function sendPhotoFromUrl(token, userId, photoUrl, caption, extra) {
   }
   // 400 com parse/entities: retry plaintext caption
   if (code === 400 && /parse|entities|markdown|reserved|unsupported/i.test(desc)) {
-    const plain = String(caption).replace(/[*_`[\]]/g, '');
+    const plain = plainText(caption);
     const retryExtra = { ...(extra || {}) };
     delete retryExtra.parse_mode;
     const res2 = await tgRequest(token, 'sendPhoto', {
@@ -27542,19 +27526,14 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       log('INFO', 'NIGHTLY-RETRAIN', `concluído code=${code} jobs=${jobsOk}/${jobsTotal} changes=${changes.length} rollbacks=${rollbacks.length}`);
       if (changes.length || rollbacks.length) {
         try {
-          const adminIds = (process.env.ADMIN_CHAT_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
-          if (adminIds.length && typeof bot?.telegram?.sendMessage === 'function') {
-            const msg = [
-              `🌙 *Nightly Retrain*  (${summary.ranAt || today})`,
-              `Jobs: ${jobsOk}/${jobsTotal} ok`,
-              changes.length ? `\n*Changes:*\n${changes.map(c => '• ' + c).join('\n')}` : '',
-              rollbacks.length ? `\n*Rollbacks:*\n${rollbacks.map(r => r.error ? '✗ ' + r.file + ': ' + r.error : '↺ ' + r.file + ' (+ ' + r.reasonPct + '%)').join('\n')}` : '',
-            ].filter(Boolean).join('\n');
-            for (const id of adminIds) {
-              await bot.telegram.sendMessage(id, msg, { parse_mode: 'Markdown' }).catch(() => {});
-            }
-          }
-        } catch (_) {}
+          const msg = [
+            `🌙 *Nightly Retrain*  (${summary.ranAt || today})`,
+            `Jobs: ${jobsOk}/${jobsTotal} ok`,
+            changes.length ? `\n*Changes:*\n${changes.map(c => '• ' + c).join('\n')}` : '',
+            rollbacks.length ? `\n*Rollbacks:*\n${rollbacks.map(r => r.error ? '✗ ' + r.file + ': ' + r.error : '↺ ' + r.file + ' (+ ' + r.reasonPct + '%)').join('\n')}` : '',
+          ].filter(Boolean).join('\n');
+          await sendAdminDMs(resolveAlertsToken(), msg, {}, 'nightly-retrain');
+        } catch (e) { log('WARN', 'NIGHTLY-RETRAIN', `DM: ${e.message}`); }
       }
     });
   }
