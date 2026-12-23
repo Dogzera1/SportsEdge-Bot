@@ -5106,30 +5106,10 @@ function runSettleSweep({ sportFilter = '', days = 14 } = {}) {
       }
       const result = _pick.result;
 
-      // 2026-05-06 FIX: usar stake_reais stored se disponível (tip foi gravada
-      // em escala correta no momento). Antes sempre recomputava via tier
-      // atual — banca caiu 70%? profit_R em escala errada. Espelha pattern
-      // de /settle (server.js:24669).
-      // 2026-05-23 (P1-6 audit): fallback ANTERIOR usava current_banca pra
-      // unit_value tier — se banca caiu entre emit/settle (ex: 100→60), tier
-      // virava R$0.80 (was R$1.00) → losses subcharged, wins underpaid. Now
-      // fallback usa INITIAL_BANCA (ratio=1.0 sempre = tier base R$1.00) —
-      // estimativa baseline conservadora quando stake_reais não persistido.
-      // Tips legacy pre-mig 026 sem stored stake_reais settle com magnitude
-      // consistente independente de bankroll fluctuation.
-      const _storedStake = parseFloat(tip.stake_reais);
-      const stakeR = (Number.isFinite(_storedStake) && _storedStake > 0)
-        ? _storedStake
-        : (() => {
-            const { getSportUnitValue } = require('./lib/sport-unit');
-            const bk = stmts.getBankroll.get(sport);
-            const initial = bk?.initial_banca || 100;
-            // ratio=1.0 → base tier (R$1.00 default). Não usa current_banca
-            // pra evitar subcharge/overcharge se bankroll fluctuated.
-            const uv = getSportUnitValue(initial, initial);
-            const su = parseFloat(String(tip.stake || '1').replace('u','').replace(',','.')) || 1;
-            return parseFloat((su * uv).toFixed(2));
-          })();
+      // A legacy tip without a stored stake uses the initial bankroll: today's one may be in another tier.
+      const _initialBank = stmts.getBankroll.get(sport)?.initial_banca || 100;
+      const stakeR = require('./lib/sport-unit')
+        .settledStakeReais(tip, { current_banca: _initialBank, initial_banca: _initialBank });
       const odds = parseFloat(tip.odds) || 1;
       const profitR = result === 'win'
         ? parseFloat((stakeR * (odds - 1)).toFixed(2))
@@ -10507,14 +10487,8 @@ setInterval(load, 10000);
       const settleResult = db.transaction(() => {
         const upd = stmts.settleTipById.run(result, tip.id);
         if (upd.changes === 0) return { settled: 0, reason: 'race condition or already settled' };
-        // Compute stake_reais if missing
-        const { getSportUnitValue } = require('./lib/sport-unit');
         const bk = stmts.getBankroll.get('tennis');
-        const uv = getSportUnitValue(bk?.current_banca || 0, bk?.initial_banca || 100);
-        const su = parseFloat(String(tip.stake || '1').replace('u','').replace(',','.')) || 1;
-        const stakeR = (Number.isFinite(Number(tip.stake_reais)) && Number(tip.stake_reais) > 0)
-          ? Number(tip.stake_reais)
-          : parseFloat((su * uv).toFixed(2));
+        const stakeR = require('./lib/sport-unit').settledStakeReais(tip, bk);
         const odds = parseFloat(tip.odds) || 1;
         const profitR = result === 'win' ? +(stakeR * (odds - 1)).toFixed(2)
                       : result === 'void' ? 0
@@ -10610,13 +10584,8 @@ setInterval(load, 10000);
         const settleR = db.transaction(() => {
           const upd = stmts.settleTipById.run(result, tip.id);
           if (upd.changes === 0) return { settled: 0, reason: 'race condition' };
-          const { getSportUnitValue } = require('./lib/sport-unit');
           const bk = stmts.getBankroll.get('tennis');
-          const uv = getSportUnitValue(bk?.current_banca || 0, bk?.initial_banca || 100);
-          const su = parseFloat(String(tip.stake || '1').replace('u','').replace(',','.')) || 1;
-          const stakeR = (Number.isFinite(Number(tip.stake_reais)) && Number(tip.stake_reais) > 0)
-            ? Number(tip.stake_reais)
-            : parseFloat((su * uv).toFixed(2));
+          const stakeR = require('./lib/sport-unit').settledStakeReais(tip, bk);
           const odds = parseFloat(tip.odds) || 1;
           const profitR = result === 'win' ? +(stakeR * (odds - 1)).toFixed(2)
                         : result === 'void' ? 0
@@ -28357,19 +28326,7 @@ ROI realizado usa <code>profit_reais</code> se presente, senão <code>stake × (
             // result inconsistente. Usar id-based settle elimina essa drift.
             stmts.settleTipById.run(result, tip.id);
             // Atualiza profit_reais com tier per-sport unit; acumula delta da banca.
-            // 2026-04-28: usa stake_reais stored quando settled_at original (tier
-            // já gravado em record-tip). Recompute só quando stake_reais NULL ou
-            // settled antes de migration 035 (rebuild reais). Reduz drift entre
-            // alocação real (no momento da tip) e tier atual (que pode ter caído).
-            const stakeR = (() => {
-              const stored = Number(tip.stake_reais);
-              if (Number.isFinite(stored) && stored > 0) return stored;
-              const { getSportUnitValue } = require('./lib/sport-unit');
-              const bk = stmts.getBankroll.get(sport);
-              const uv = getSportUnitValue(bk?.current_banca || 0, bk?.initial_banca || 100);
-              const su = parseFloat(String(tip.stake || '1').replace('u','').replace(',','.')) || 1;
-              return parseFloat((su * uv).toFixed(2));
-            })();
+            const stakeR = require('./lib/sport-unit').settledStakeReais(tip, stmts.getBankroll.get(sport));
             const odds = parseFloat(tip.odds) || 1;
             const profitR = result === 'win'
               ? parseFloat((stakeR * (odds - 1)).toFixed(2))
