@@ -24,7 +24,7 @@ try { require('./lib/model-persistence').syncFromPersistentToLib(); }
 catch (e) { console.error('[MODEL-PERSIST] boot sync err:', e.message); }
 const initDatabase = require('./lib/database');
 const { SPORTS, getSportById, getSportByToken, getTokenToSportMap, isLeagueRealOverride } = require('./lib/sports');
-const { log, sportEnvAlias, tipsSportKey, calcKelly, calcKellyFraction, calcKellyWithP, isBelowMinStake, snapBelowMinStake, canonicalSportKey, getMaxStakeUnits, norm, fmtDate, fmtDateTime, fmtDuration, safeParse, cachedHttpGet, markPollHeartbeat, getPollHeartbeats, logSourceSilent, markCronHeartbeat, getCronHeartbeats, dumpCronHeartbeats, loadCronHeartbeats, checkLiveOddsDrift } = require('./lib/utils');
+const { log, hasStarted, sportEnvAlias, tipsSportKey, calcKelly, calcKellyFraction, calcKellyWithP, isBelowMinStake, snapBelowMinStake, canonicalSportKey, getMaxStakeUnits, norm, fmtDate, fmtDateTime, fmtDuration, safeParse, cachedHttpGet, markPollHeartbeat, getPollHeartbeats, logSourceSilent, markCronHeartbeat, getCronHeartbeats, dumpCronHeartbeats, loadCronHeartbeats, checkLiveOddsDrift } = require('./lib/utils');
 const { adjustStakeUnits } = require('./lib/risk-manager');
 const { esportsPreFilter } = require('./lib/ml');
 const { formatLineShopDM, computeLineShop, checkBookmakerSpread } = require('./lib/line-shopping');
@@ -2287,7 +2287,7 @@ function oddsAgeStr(odds) {
 //
 // Opt-out por sport: <SPORT>_MATCH_ENDED_GATE_DISABLED=true
 const _MATCH_MAX_DURATION_H = {
-  lol: 5, dota2: 5, dota: 5, cs: 5, cs2: 5, valorant: 5,
+  lol: 5, dota2: 5, dota: 5,
   tennis: 5, football: 3, basket: 3, mma: 2,
   darts: 4, snooker: 8, tabletennis: 2,
 };
@@ -23171,9 +23171,10 @@ async function pollCs(runOnce = false) {
           _csNoOddsTotal++;
           continue;
         }
-        if (!isLiveCs && isMatchAlreadyEnded(match, 'cs')) {
-          log('INFO', 'AUTO-CS', `Match já terminou (start ${match.time}, +5h+): ${match.team1} vs ${match.team2} — pulando`);
-          logRejection('cs', `${match.team1} vs ${match.team2}`, 'match_ended', { start: match.time });
+        // The feed often never flags the match live: past its start, a pre-match price at 0-0 is fiction.
+        if (!isLiveCs && hasStarted(match.time)) {
+          log('INFO', 'AUTO-CS', `Match já começou (start ${match.time}) sem status live: ${match.team1} vs ${match.team2} — pulando`);
+          logRejection('cs', `${match.team1} vs ${match.team2}`, 'match_started', { start: match.time });
           continue;
         }
         if (!isOddsFresh(match.odds, isLiveCs, 'cs')) {
@@ -23462,7 +23463,7 @@ async function pollCs(runOnce = false) {
 
         // 2026-05-14: CS2 rounds-level scanner (handicap_rounds + total_rounds
         // per-map). Pinnacle expõe spread+total em period=1..csBestOf — não
-        // capturávamos antes. Modelo Normal(μ, σ) round-diff em cs-rounds-model.
+        // capturávamos antes. Modelo rodada a rodada em cs-rounds-model.
         // Shadow-only por default (CS_ROUNDS_SHADOW=true). Live conditional via
         // HLTV scorebot (current map score) pra mapa em curso.
         const _csRoundsEnabled = !/^(0|false|no)$/i.test(String(process.env.CS_ROUNDS_SCAN ?? '1'));
@@ -24242,9 +24243,10 @@ async function pollValorant(runOnce = false) {
           _valNoOddsTotal++;
           continue;
         }
-        if (!isLiveVal && isMatchAlreadyEnded(match, 'valorant')) {
-          log('INFO', 'AUTO-VAL', `Match já terminou (start ${match.time}, +5h+): ${match.team1} vs ${match.team2} — pulando`);
-          logRejection('valorant', `${match.team1} vs ${match.team2}`, 'match_ended', { start: match.time });
+        // The feed often never flags the match live: past its start, a pre-match price at 0-0 is fiction.
+        if (!isLiveVal && hasStarted(match.time)) {
+          log('INFO', 'AUTO-VAL', `Match já começou (start ${match.time}) sem status live: ${match.team1} vs ${match.team2} — pulando`);
+          logRejection('valorant', `${match.team1} vs ${match.team2}`, 'match_started', { start: match.time });
           continue;
         }
         if (!isOddsFresh(match.odds, isLiveVal, 'valorant')) {
@@ -24512,7 +24514,7 @@ async function pollValorant(runOnce = false) {
         }
 
         // 2026-05-14 Wave 2A: Valorant rounds-level scanner per-map (handicap_rounds + total_rounds).
-        // Modelo Normal(μ, σ) delegate ao cs-rounds-model via lib/valorant-rounds-model.
+        // Delegate ao cs-rounds-model via lib/valorant-rounds-model.
         // Shadow-only por default (VAL_ROUNDS_SHADOW=true). Replica Wave 1 CS (commit 197fef4).
         const _valRoundsEnabled = !/^(0|false|no)$/i.test(String(process.env.VAL_ROUNDS_SCAN ?? '1'));
         if (_valRoundsEnabled && modelP1 > 0) {

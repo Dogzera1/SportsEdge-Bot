@@ -17,9 +17,15 @@ module.exports = function (t) {
   t.test('findTeamEntry: org words do not matter, academy rosters do, more games wins a tie', () => {
     const teams = table([['Team Spectre', 2], ['Spectre Esports', 14], ['Fnatic', 50]]);
     t.assert(findTeamEntry(teams, 'Spectre')?.name === 'Spectre Esports', 'org word');
-    t.assert(findTeamEntry(teams, 'Team Spectre').name === 'Team Spectre', 'exact name first');
+    t.assert(findTeamEntry(teams, 'Team Spectre').name === 'Spectre Esports', 'an abandoned spelling does not win');
     t.assert(findTeamEntry(teams, 'Fnatic Academy') === null, 'academy is another team');
     t.assert(findTeamEntry(teams, 'Fnatic GC') === null, 'game changers is another team');
+  });
+
+  t.test('findTeamEntry: on equal games the exact name wins', () => {
+    const teams = table([['Heroic', 40], ['HEROIC', 40]]);
+    t.assert(findTeamEntry(teams, 'HEROIC').name === 'HEROIC', 'exact name');
+    t.assert(findTeamEntry(teams, 'Heroic').name === 'Heroic', 'exact name');
   });
 
   t.test('findTeamEntry: aliases come after the own name', () => {
@@ -31,6 +37,7 @@ module.exports = function (t) {
 
   for (const [game, lib, fn, short, full] of [
     ['cs2', 'cs-ml', 'getCsElo', '1W', '1win'],
+    ['cs2', 'cs-ml', 'getCsElo', 'DENDELE', 'DENDELE CS'],
     ['valorant', 'valorant-ml', 'getValorantElo', 'NAVI', 'Natus Vincere'],
   ]) {
     t.test(`${lib}: "${short}" finds ${full}; an unknown team leaves the model at the price`, () => {
@@ -43,7 +50,7 @@ module.exports = function (t) {
       for (let i = 0; i < 25; i++) ins.run(`ps_${i}`, game, full, '???', full, day(i));
       ml.invalidateEloCache();
       t.assert(ml[fn](db, short, '???', 0.5, 0.5).modelP1 > 0.7, 'alias found');
-      const unknown = ml[fn](db, full, 'DENDELE', 0.6, 0.4);
+      const unknown = ml[fn](db, full, 'No Such Team', 0.6, 0.4);
       t.assert(unknown.found2 === false && Math.abs(unknown.modelP1 - 0.6) < 1e-9, JSON.stringify(unknown));
       ml.invalidateEloCache();
       db.close();

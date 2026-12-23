@@ -66,6 +66,36 @@ module.exports = function (t) {
     t.assert(!tips.some(x => x.side === 'over'), JSON.stringify(tips.map(x => [x.side, x.pModel, x.ev])));
   });
 
+  const cover = (pMap, line, opts) => require('../lib/cs-rounds-model').coverProb(
+    require('../lib/cs-rounds-model').roundDiffParams(pMap, opts).margins, line);
+
+  t.test('no map ends level or by one round, so +1.5 is worth exactly the map win', () => {
+    for (const sport of ['cs', 'valorant']) {
+      for (const p of [0.3, 0.5, 0.72]) {
+        const { margins } = require('../lib/cs-rounds-model').roundDiffParams(p, { sport });
+        t.assert(![-1, 0, 1].some(d => margins.has(d)), `${sport} ${[...margins.keys()]}`);
+        t.assert(Math.abs(cover(p, 1.5, { sport }) - p) < 1e-4 && Math.abs(cover(p, -1.5, { sport }) - p) < 1e-4,
+          `${sport} ${p}: ${cover(p, 1.5, { sport })}`);
+      }
+    }
+  });
+
+  t.test('even map: +2.5 rounds stays well under the 67% of a bell curve; Valorant overtime ends by 2 more often', () => {
+    for (const [sport, low, high] of [['cs', 0.56, 0.61], ['valorant', 0.59, 0.64]]) {
+      const p = cover(0.5, 2.5, { sport });
+      t.assert(p > low && p < high, `${sport} ${p}`);
+      t.assert(Math.abs(p + cover(0.5, -2.5, { sport }) - 1) < 1e-9, 'both teams mirror');
+    }
+  });
+
+  t.test('live rounds handicap follows the score', () => {
+    const lead = { sport: 'cs', score1: 12, score2: 3 };
+    t.assert(cover(0.5, -1.5, lead) > 0.98, `12-3 ${cover(0.5, -1.5, lead)}`);
+    t.assert(cover(0.5, -9.5, lead) > 0.4 && cover(0.5, -9.5, lead) < 0.8, `13-3 ${cover(0.5, -9.5, lead)}`);
+    t.assert(Math.abs(cover(0.5, 1.5, { sport: 'cs', score1: 14, score2: 14 }) - 0.5) < 1e-6, 'level in overtime');
+    t.assert(cover(0.5, -2.5, { sport: 'cs', score1: 13, score2: 7 }) === 1, 'finished map');
+  });
+
   t.test('equal map and overall records leave pMap unchanged', () => {
     const p = mapAdjustedPMap(0.6, { map: rec(6, 10), overall: rec(12, 20) }, { map: rec(5, 10), overall: rec(10, 20) });
     t.assert(Math.abs(p - 0.6) < 1e-9, `got ${p}`);
