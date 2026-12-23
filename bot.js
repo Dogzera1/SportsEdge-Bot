@@ -4760,6 +4760,9 @@ async function _settleCompletedTipsInner() {
     alertFailClosed('AUTO-BET-QUEUE',
       `auto_bets#${r.id} (tip#${r.tip_id}) ficou na fila sem o apostador pegar: sem aposta, a tip foi para shadow`);
   }
+  for (const id of require('./lib/auto-bet').rejectOrphanTips(db)) {
+    alertFailClosed('AUTO-BET-ORPHAN', `tip#${id} foi gravada como real e nunca chegou à fila: sem aposta, foi para shadow`);
+  }
 
   // 'lol' e 'dota2' são buckets separados pós-Abr/2026 — não existem como chaves em
   // SPORTS, mas precisam ser settle INCONDICIONALMENTE (mesmo se SPORTS.esports=false)
@@ -4904,7 +4907,7 @@ async function _settleCompletedTipsInner() {
           if (String(tip.match_id).includes('::mt::')) {
             const _isMtOrphanCandidate = tip.is_shadow !== 1
               && String(tip.market_type || 'ML').toUpperCase() !== 'ML'
-              && _mtSettleLib && ADMIN_KEY;
+              && _mtSettleLib;
             if (_isMtOrphanCandidate) {
               _mtOrphanAttempt++;
               try {
@@ -5305,19 +5308,13 @@ async function _settleCompletedTipsInner() {
       // LoL por enquanto; opt-out via MT_AUTO_RUN_SETTLE_LOL=false.
       if (sport === 'lol' && process.env.MT_AUTO_RUN_SETTLE_LOL !== 'false') {
         try {
-          const adminKey = (process.env.ADMIN_KEY || '').trim();
-          if (adminKey) {
-            const days = parseInt(process.env.MT_AUTO_RUN_SETTLE_DAYS || '7', 10) || 7;
-            const r = await serverGet(
-              `/admin/run-settle?sport=lol&days=${days}`,
-              null,
-              { 'x-admin-key': adminKey }
-            ).catch(e => ({ error: e.message }));
-            if (r?.ok && (r.settled || r.voided)) {
-              log('INFO', 'SETTLE', `lol MT auto-run-settle: ${r.settled||0} settled, ${r.voided||0} voided, ${r.skipped||0} skipped`);
-            } else if (r?.error) {
-              log('DEBUG', 'SETTLE', `lol MT auto-run-settle: ${r.error}`);
-            }
+          const days = parseInt(process.env.MT_AUTO_RUN_SETTLE_DAYS || '7', 10) || 7;
+          const r = await serverGet(`/admin/run-settle?sport=lol&days=${days}`, null, { 'x-admin-key': ADMIN_KEY })
+            .catch(e => ({ error: e.message }));
+          if (r?.ok && (r.settled || r.voided)) {
+            log('INFO', 'SETTLE', `lol MT auto-run-settle: ${r.settled||0} settled, ${r.voided||0} voided, ${r.skipped||0} skipped`);
+          } else if (r?.error) {
+            log('WARN', 'SETTLE', `lol MT auto-run-settle: ${r.error}`);
           }
         } catch (e) { log('DEBUG', 'SETTLE', `lol MT auto-run-settle err: ${e.message}`); }
       }
@@ -7063,6 +7060,7 @@ function perMarketEvGate(sport, market, defaultEv) {
 // env explícita, suas entries fazem UNION com DB (helper loadSet).
 // Aplica-se ANTES do runtime guard. Lowercase em ambos store e probe.
 const _mtPermDisable = require('./lib/mt-permanent-disable');
+const { MT_REAL_MATCH_SQL } = require('./lib/mt-result-propagator');
 const { isLivePriceFresh, stampPricedAt, priceAgeLabel } = require('./lib/market-price-age');
 function _getMtPermanentDisable() {
   return _mtPermDisable.loadSet(db);
@@ -7773,10 +7771,8 @@ async function runKillsCalibrationCheck() {
   if (runKillsCalibrationCheck._lastRunDay === today) return;
   runKillsCalibrationCheck._lastRunDay = today;
   try {
-    const adminKey = (process.env.ADMIN_KEY || '').trim();
-    if (!adminKey) { log('DEBUG', 'KILLS-CALIB', 'sem ADMIN_KEY — skip'); return; }
     const days = parseInt(process.env.KILLS_CALIB_DAYS || '14', 10) || 14;
-    const r = await serverGet(`/admin/kills-calibration?days=${days}`, null, { 'x-admin-key': adminKey })
+    const r = await serverGet(`/admin/kills-calibration?days=${days}`, null, { 'x-admin-key': ADMIN_KEY })
       .catch(e => ({ error: e.message }));
     if (r?.error) { log('WARN', 'KILLS-CALIB', `endpoint err: ${r.error}`); return; }
     if (!r?.calib?.overall) { log('INFO', 'KILLS-CALIB', `n=${r?.calib?.n || 0} insufficient sample`); return; }
@@ -7802,9 +7798,7 @@ async function runLolCrossCheckDaily() {
   if (runLolCrossCheckDaily._lastRunDay === today) return;
   runLolCrossCheckDaily._lastRunDay = today;
   try {
-    const adminKey = (process.env.ADMIN_KEY || '').trim();
-    if (!adminKey) return;
-    const r = await serverGet(`/admin/lol-xcheck?days=14&run=1`, null, { 'x-admin-key': adminKey })
+    const r = await serverGet(`/admin/lol-xcheck?days=14&run=1`, null, { 'x-admin-key': ADMIN_KEY })
       .catch(e => ({ error: e.message }));
     if (r?.error) { log('WARN', 'LOL-XCHECK', `endpoint err: ${r.error}`); return; }
     const rr = r?.runResult;
@@ -7855,7 +7849,7 @@ async function runMarketTipsRoiGuardSided() {
   const _joinReal = `
     INNER JOIN tips t ON
       t.sport = mts.sport
-      AND UPPER(t.market_type) = UPPER(mts.market)
+      AND ${MT_REAL_MATCH_SQL}
       AND COALESCE(t.is_shadow, 0) = 0
       AND (t.archived IS NULL OR t.archived = 0)
       AND t.result IN ('win','loss','void','push')
@@ -8192,17 +8186,15 @@ async function runMarketTipsLeakGuard() {
     const STREAK_N = parseInt(process.env.MT_LEAK_STREAK_N || '4', 10) || 4;
     if (!STREAK_DISABLED && !wasDisabled && STREAK_N >= 3 && STREAK_N <= 10) {
       try {
-        const params = [s.sport, s.market.toUpperCase()];
-        let sideClause = '';
-        if (sideKey) { sideClause = ' AND t.pick_side = ?'; params.push(sideKey); }
+        // The promoted tip keeps market and side only in its match_id.
+        const params = [s.sport, `::mt::${s.market}::${sideKey ? `${sideKey}::` : ''}`];
         let leagueClause = '';
         if (leagueKey) { leagueClause = ' AND t.event_name LIKE ?'; params.push(`%${leagueKey}%`); }
         const streakRows = db.prepare(`
           SELECT t.result
           FROM tips t
           WHERE t.sport = ?
-            AND UPPER(COALESCE(t.market_type, '')) = ?
-            ${sideClause}
+            AND instr(t.match_id || '::', ?) > 0
             ${leagueClause}
             AND COALESCE(t.is_shadow, 0) = 0
             AND (t.archived IS NULL OR t.archived = 0)
@@ -8302,14 +8294,13 @@ async function runMarketTipsLeakGuard() {
         const hoursSinceDisable = (Date.now() - new Date(meta.since).getTime()) / 3600000;
         if (hoursSinceDisable >= 24) {
           try {
-            const params = [s.sport, s.market.toUpperCase()];
-            let sideC = '', leagueC = '';
-            if (sideKey) { sideC = ' AND t.pick_side = ?'; params.push(sideKey); }
+            const params = [s.sport, `::mt::${s.market}::${sideKey ? `${sideKey}::` : ''}`];
+            let leagueC = '';
             if (leagueKey) { leagueC = ' AND t.event_name LIKE ?'; params.push(`%${leagueKey}%`); }
             const recentRows = db.prepare(`
               SELECT t.result FROM tips t
-              WHERE t.sport = ? AND UPPER(COALESCE(t.market_type, '')) = ?
-                ${sideC} ${leagueC}
+              WHERE t.sport = ? AND instr(t.match_id || '::', ?) > 0
+                ${leagueC}
                 AND COALESCE(t.is_shadow, 0) = 0
                 AND (t.archived IS NULL OR t.archived = 0)
                 AND t.result IN ('win','loss')
@@ -9394,7 +9385,7 @@ async function runMtBucketGuardCycle() {
     const _bgRealJoin = REAL_ONLY ? `
       INNER JOIN tips t ON
         t.sport = mts.sport
-        AND UPPER(t.market_type) = UPPER(mts.market)
+        AND ${MT_REAL_MATCH_SQL}
         AND COALESCE(t.is_shadow, 0) = 0
         AND (t.archived IS NULL OR t.archived = 0)
         AND t.result IN ('win','loss','void','push')
@@ -27921,7 +27912,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       const _restoreRealJoin = REAL_ONLY ? `
         INNER JOIN tips t ON
           t.sport = mts.sport
-          AND UPPER(t.market_type) = UPPER(mts.market)
+          AND ${MT_REAL_MATCH_SQL}
           AND COALESCE(t.is_shadow, 0) = 0
           AND (t.archived IS NULL OR t.archived = 0)
           AND t.result IN ('win','loss','void','push')

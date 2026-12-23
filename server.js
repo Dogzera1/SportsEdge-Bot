@@ -27,6 +27,7 @@ const dashboard = require('./lib/dashboard');
 const footballData  = require('./lib/football-data');
 const apiFootball   = require('./lib/api-football');
 const { tennisSinglePlayerNameMatch, tennisPairMatchesPlayers } = require('./lib/tennis-match');
+const { setTipArchived } = require('./lib/bankroll-reconciliation');
 const { nameMatches } = require('./lib/name-match');
 const { LOL_ALIASES, CS_ALIASES } = require('./lib/esports-aliases');
 const { teamForm, headToHead } = require('./lib/team-form');
@@ -10331,7 +10332,7 @@ setInterval(load, 10000);
       if (tip.result !== null) { sendJson(res, { ok: false, error: 'tip já settled', result: tip.result }); return; }
       if (tip.archived === 1) { sendJson(res, { ok: false, error: 'tip arquivada' }); return; }
       const sentRaw = String(tip.sent_at || '').trim();
-      const tipMs = sentRaw ? Date.parse(sentRaw.includes('T') ? sentRaw : sentRaw.replace(' ', 'T')) : NaN;
+      const tipMs = Date.parse(toIsoTimestamp(sentRaw));
       const lookbackDays = Math.min(800, Math.max(14, parseInt(process.env.TENNIS_SETTLE_LOOKBACK_DAYS || '600', 10) || 600));
       const rows = getTennisSettleRowsCached(lookbackDays);
       const best = pickBestTennisSettleRow(rows, tip.participant1, tip.participant2, tipMs, tip.event_name);
@@ -10345,6 +10346,11 @@ setInterval(load, 10000);
       const score = best.final_score || '';
       const isWalkover = !!score && require('./lib/market-tips-shadow').tennisMatchNotCompleted(score);
       const nameMatched = tennisSinglePlayerNameMatch(tip.tip_participant, winner);
+      const other = tennisSinglePlayerNameMatch(tip.tip_participant, tip.participant1) ? tip.participant2 : tip.participant1;
+      if (!isWalkover && nameMatched === !!tennisSinglePlayerNameMatch(other, winner)) {
+        sendJson(res, { ok: false, error: `winner '${winner}' does not name one of the two players` });
+        return;
+      }
       const result = isWalkover ? 'void' : (nameMatched ? 'win' : 'loss');
       const settleResult = db.transaction(() => {
         const upd = stmts.settleTipById.run(result, tip.id);
@@ -10821,7 +10827,7 @@ setInterval(load, 10000);
           // Gate temporal: tip nova (<30min) pode ser clique acidental — exige force=1.
           const minAgeMin = Math.max(0, parseInt(process.env.SETTLE_MANUAL_MIN_AGE_MIN || '30', 10) || 30);
           if (minAgeMin > 0 && !force) {
-            const sentMs = tip.sent_at ? Date.parse(String(tip.sent_at).replace(' ', 'T')) : 0;
+            const sentMs = Date.parse(toIsoTimestamp(tip.sent_at));
             if (sentMs > 0) {
               const ageMin = (Date.now() - sentMs) / 60000;
               if (ageMin < minAgeMin) {
@@ -17721,7 +17727,7 @@ load();
       const realJoin = realOnly ? `
         INNER JOIN tips t ON
           t.sport = mts.sport
-          AND UPPER(t.market_type) = UPPER(mts.market)
+          AND ${require('./lib/mt-result-propagator').MT_REAL_MATCH_SQL}
           AND COALESCE(t.is_shadow, 0) = 0
           AND (t.archived IS NULL OR t.archived = 0)
           AND t.result IN ('win','loss','void','push')
@@ -18576,9 +18582,8 @@ load();
         });
         return;
       }
-      const stmt = db.prepare(`UPDATE tips SET archived = 1 WHERE id = ?`);
       let archived = 0;
-      const tx = db.transaction(list => { for (const x of list) { const r = stmt.run(x.id); archived += r.changes; } });
+      const tx = db.transaction(list => { for (const x of list) if (setTipArchived(db, x.id, true)) archived++; });
       tx(toArchive);
       sendJson(res, {
         ok: true, archived,
@@ -18612,17 +18617,13 @@ load();
           sendJson(res, { ok: true, dry_run: true, mode: unarchive ? 'unarchive' : 'archive', candidates: rows });
           return;
         }
-        const targetArchived = unarchive ? 0 : 1;
-        const stmt = db.prepare(`UPDATE tips SET archived = ? WHERE id = ?`);
         const auditStmt = db.prepare(`
           INSERT INTO tip_settlement_audit (tip_id, sport, prev_result, new_result, prev_profit_reais, new_profit_reais, actor, reason, source)
           VALUES (?, ?, NULL, NULL, NULL, NULL, 'admin', ?, '/admin/tip-archive')
         `);
         let changed = 0;
         for (const r of rows) {
-          const before = r.archived || 0;
-          if (before === targetArchived) continue;
-          stmt.run(targetArchived, r.id);
+          if (!setTipArchived(db, r.id, !unarchive)) continue;
           // ?reason= says why in the audit trail (e.g. match_not_played); the action label always leads.
           const action = unarchive ? 'manual_unarchive' : 'manual_archive';
           const why = q.reason ? `${action}: ${String(q.reason).slice(0, 200)}` : action;
@@ -18700,14 +18701,11 @@ load();
         sendJson(res, { ok: true, dry_run: true, matched: candidates.length, summary, sample: candidates.slice(0, 20) });
         return;
       }
-      const stmt = db.prepare(`UPDATE tips SET archived = 1 WHERE id = ?`);
       let archived = 0;
       const archivedIds = [];
       const tx = db.transaction(rows => {
         for (const c of rows) {
-          if (c.archived === 1) continue;
-          const r = stmt.run(c.id);
-          if (r.changes > 0) { archived += 1; archivedIds.push(c.id); }
+          if (setTipArchived(db, c.id, true)) { archived += 1; archivedIds.push(c.id); }
         }
       });
       tx(candidates);
@@ -18747,8 +18745,7 @@ load();
         return;
       }
       let archived = 0;
-      const stmt = db.prepare(`UPDATE tips SET archived = 1 WHERE id = ?`);
-      const tx = db.transaction(list => { for (const x of list) { const r = stmt.run(x.id); archived += r.changes; } });
+      const tx = db.transaction(list => { for (const x of list) if (setTipArchived(db, x.id, true)) archived++; });
       tx(toArchive);
       sendJson(res, { ok: true, duplicate_groups: dupes.length, archived });
     } catch (e) { sendJson(res, { error: e.message }, 500); }
