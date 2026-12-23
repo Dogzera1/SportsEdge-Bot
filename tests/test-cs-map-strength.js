@@ -50,10 +50,11 @@ module.exports = function (t) {
   });
 
   t.test('live at 12-10 the map is not treated as over: Under 23.5 is far from certain', () => {
-    const { roundTotalParams, _normalCdf } = require('../lib/cs-rounds-model');
+    const { roundTotalParams, overProb } = require('../lib/cs-rounds-model');
     const p = roundTotalParams(0.5, { score1: 12, score2: 10, sport: 'cs' });
-    const pUnder = _normalCdf((23.5 - p.mu) / p.sigma);
-    t.assert(p.mu >= 23 && pUnder < 0.9, `mu ${p.mu} sigma ${p.sigma} pUnder ${pUnder}`);
+    const pUnder = 1 - overProb(p.totals, 23.5);
+    t.assert(p.mu >= 23 && pUnder > 0.45 && pUnder < 0.6, `mu ${p.mu} pUnder ${pUnder}`);
+    t.assert(overProb(p.totals, 22.5) === 1, 'at 12-10 at least 23 rounds are played');
   });
 
   t.test('an even CS map does not make Over 21.5 rounds look +EV', () => {
@@ -94,6 +95,23 @@ module.exports = function (t) {
     t.assert(cover(0.5, -9.5, lead) > 0.4 && cover(0.5, -9.5, lead) < 0.8, `13-3 ${cover(0.5, -9.5, lead)}`);
     t.assert(Math.abs(cover(0.5, 1.5, { sport: 'cs', score1: 14, score2: 14 }) - 0.5) < 1e-6, 'level in overtime');
     t.assert(cover(0.5, -2.5, { sport: 'cs', score1: 13, score2: 7 }) === 1, 'finished map');
+  });
+
+  t.test('round totals follow real maps: no 25-round map, and over 21.5 is near a coin flip when teams are even', () => {
+    const { roundTotalParams, overProb } = require('../lib/cs-rounds-model');
+    for (const sport of ['cs', 'valorant']) {
+      const { totals } = roundTotalParams(0.5, { sport });
+      t.assert(!totals.has(25) && Math.min(...totals.keys()) === 13, `${sport} ${[...totals.keys()]}`);
+      const over = overProb(totals, 21.5);
+      t.assert(over > 0.47 && over < 0.53, `${sport} over 21.5 ${over}`);
+    }
+  });
+
+  t.test('a mismatch shortens the map, but a 75% favourite still goes over 21.5 more than 4 times in 10', () => {
+    const { roundTotalParams, overProb } = require('../lib/cs-rounds-model');
+    const over = (p) => overProb(roundTotalParams(p, { sport: 'cs' }).totals, 21.5);
+    t.assert(over(0.75) < over(0.5) && over(0.75) > 0.4, `${over(0.75)} vs ${over(0.5)}`);
+    t.assert(Math.abs(over(0.75) - over(0.25)) < 1e-4, 'same total whoever is the favourite');
   });
 
   t.test('equal map and overall records leave pMap unchanged', () => {
