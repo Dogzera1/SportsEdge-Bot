@@ -4,6 +4,7 @@
 const Database = require('better-sqlite3');
 const { predictTrainedTennis, getPriorEventLoad } = require('../lib/tennis-model-trained');
 const { getTennisProbability, parseRankLabel } = require('../lib/tennis-model');
+const { invalidateEloCache } = require('../lib/tennis-ml');
 
 const CTX = {
   eloOverall1: 1720, eloOverall2: 1610, eloSurface1: 1650, eloSurface2: 1640, gamesSurface1: 30, gamesSurface2: 12,
@@ -99,5 +100,22 @@ module.exports = function (t) {
       fatigueMin7d_2: 0, daysSinceLast1: 5, daysSinceLast2: 60 });
     t.assert(Math.abs(rested.p1 - plain.p1) > 0.002, `${rested.p1} vs ${plain.p1}`);
     t.assert(rested.confidence === plain.confidence, `${rested.confidence} vs ${plain.confidence}`);
+  });
+
+  t.test('getTennisProbability: the trained model gets the overall and the surface Elo apart', () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE match_results (match_id TEXT, game TEXT, team1 TEXT, team2 TEXT, winner TEXT,
+      final_score TEXT, league TEXT, resolved_at TEXT)`);
+    const ins = db.prepare(`INSERT INTO match_results
+      VALUES (?, 'tennis', 'Ana One', ?, ?, '6-4 6-4', ?, datetime('now', ?))`);
+    for (let i = 1; i <= 12; i++) {
+      ins.run(`h${i}`, 'Bea Two', 'Ana One', 'ATP Doha', `-${i * 9} days`);
+      ins.run(`c${i}`, 'Bea Two', 'Bea Two', 'Roland Garros', `-${i * 9 + 4} days`);
+    }
+    invalidateEloCache();
+    const elo = getTennisProbability(db, { team1: 'Ana One', team2: 'Bea Two', league: 'Roland Garros' }, null, {})._elo;
+    invalidateEloCache();
+    t.assert(elo.eloSurface1 < elo.eloSurface2, `clay ${elo.eloSurface1} vs ${elo.eloSurface2}`);
+    t.assert(elo.eloOverall1 - elo.eloOverall2 > elo.eloSurface1 - elo.eloSurface2, JSON.stringify(elo));
   });
 };
