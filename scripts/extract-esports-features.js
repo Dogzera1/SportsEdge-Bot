@@ -300,7 +300,7 @@ function dotaTeamLookup(name) {
 
 function seasonSplit(dateIso) {
   const [y, m] = dateIso.split('-').map(Number);
-  const season = `S${y - 2010 - 2}`; // 2023→S13, 2024→S14, 2025→S15, 2026→S16
+  const season = `S${y - 2010}`; // 2024→S14, 2025→S15, 2026→S16
   let split = 'ALL';
   if (y >= 2025 && m <= 2) split = 'Winter';
   else if (m >= 1 && m <= 5) split = 'Spring';
