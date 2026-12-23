@@ -3,7 +3,7 @@
 
 const assert = require('assert');
 const Database = require('better-sqlite3');
-const { replayBasket, scoreBasket, mainSpreadFromLog } = require('../lib/model-replay');
+const { replayBasket, replayBasketWinner, scoreBasket, mainSpreadFromLog } = require('../lib/model-replay');
 
 const TEAMS = ['aa', 'bb', 'cc', 'dd', 'ee', 'ff'];
 const PARAMS = { rolling_window: 5, home_adv_pts: 2.5 };
@@ -103,5 +103,31 @@ module.exports = function (t) {
     t.assert(mk.n === 1, JSON.stringify(mk));
     t.assert(Math.abs(mk.llMkt - Math.log(2)) < 1e-9, `even price on a cover: ${mk.llMkt}`);
     t.assert(mk.rows[0].line === line, JSON.stringify(mk.rows[0]));
+  });
+
+  const winner = (db, opts = {}) => replayBasketWinner(db, { fromIso: '2026-01-01', toIso: '2026-02-01',
+    params: PARAMS, minFit: 20, ...opts });
+
+  t.test('winner replay: features, Elo and weights of a game come from earlier dates only', () => {
+    const base = winner(makeDb()).predictions;
+    const wild = winner(makeDb((day, i) => (day >= 16 ? [40, 200 + i] : [100 + ((day * 7 + i * 3) % 17),
+      98 + ((day * 5 + i * 11) % 19)]))).predictions;
+    // y is the game's own result, not a prediction
+    const upTo16 = (ps) => ps.filter((p) => p.date <= '2026-01-17').map(({ y, ...p }) => p);
+    t.assert(upTo16(base).length > 0, 'scored games on or before day 16');
+    assert.deepStrictEqual(upTo16(wild), upTo16(base));
+    t.assert(JSON.stringify(wild) !== JSON.stringify(base), 'later days do see the change');
+  });
+
+  t.test('winner replay: production mixes 65% logistic + 35% Elo; the candidate home edge is apart', () => {
+    const near = (a, b) => Math.abs(a - b) < 1e-9;
+    const plain = winner(makeDb()), cand = winner(makeDb(), { eloHomeAdv: 0 });
+    for (const p of plain.predictions) {
+      t.assert(near(p.production, 0.65 * p.logistic + 0.35 * p.elo), JSON.stringify(p));
+    }
+    t.assert(plain.models.candidate === undefined, 'no candidate without --elo-home');
+    cand.predictions.forEach((p, k) => t.assert(near(p.production, plain.predictions[k].production), 'same baseline'));
+    const mean = (k) => cand.predictions.reduce((x, p) => x + p[k], 0) / cand.predictions.length;
+    t.assert(mean('candidate') < mean('production'), 'a smaller home edge lowers P(home win)');
   });
 };

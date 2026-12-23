@@ -6,6 +6,7 @@
  *   football: [--fold-days 7] [--years-back N] [--min-games N]
  *   cs/valorant/dota2: [--k-base N] [--k-min N] [--k-scale N] [--min-games N]
  *   basket: [--model current|ratings|both] [--tune-to YYYY-MM-DD] [--half-life N --lambda N] [--min-games N]
+ *     [--elo-home N: winner model with the Elo rebuilt at that home edge, next to production's]
  *     NBA margin/total market model (lib/basket-trained) vs the opponent-adjusted candidate (lib/basket-ratings),
  *     and vs Pinnacle's main spread where logged
  *
@@ -16,7 +17,7 @@
 const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
-const { replayFootball, replayEsportsElo, replayBasket } = require('../lib/model-replay');
+const { replayFootball, replayEsportsElo, replayBasket, replayBasketWinner } = require('../lib/model-replay');
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : dflt; };
@@ -112,8 +113,11 @@ function runBasket() {
   const params = JSON.parse(fs.readFileSync(paramsFile, 'utf8'));
   const ratings = { halfLifeDays: num('half-life'), lambda: num('lambda'), minGames: num('min-games') };
   // The candidate's half-life/λ are tuned on games before --tune-to; the evaluation window starts after it.
-  return replayBasket(db, { fromIso: opt('from', '2025-08-01'), toIso: opt('to', new Date().toISOString()), params,
-    model: opt('model', 'both'), ratings, tuneToIso: opt('tune-to', '2025-08-01') });
+  const window = { fromIso: opt('from', '2025-08-01'), toIso: opt('to', new Date().toISOString()), params };
+  return {
+    ...replayBasket(db, { ...window, model: opt('model', 'both'), ratings, tuneToIso: opt('tune-to', '2025-08-01') }),
+    winner: replayBasketWinner(db, { ...window, eloHomeAdv: num('elo-home') }),
+  };
 }
 
 function printBasket(r) {
@@ -185,6 +189,25 @@ function printBasket(r) {
       + ` MAE vs result model ${f(m.maeModel, 2)}  Pinnacle ${f(m.maeMkt, 2)}`);
     printBlend(m.blend);
   }
+  printBasketWinner(r.winner);
+}
+
+function printBasketWinner({ eloHomeAdv, models }) {
+  const seasons = Object.keys(models.production.bySeason);
+  const own = eloHomeAdv.candidate == null ? '' : `, candidate ${eloHomeAdv.candidate}`;
+  console.log(`\nwinner model (n=${models.production.n}, home won ${f(models.production.homeWon, 3)};`
+    + ` Elo home edge ${eloHomeAdv.production}${own})`);
+  console.log(`  ${'model'.padEnd(12)}log-loss  gain vs production ± se   mean p   ECE`
+    + `   log-loss ${seasons.join(' / ')}`);
+  for (const [k, m] of Object.entries(models)) {
+    console.log(`  ${k.padEnd(12)}${f(m.ll)}    ${f(m.gain).padStart(7)} ± ${f(m.gainSe)}`
+      + `          ${f(m.meanP, 3)}   ${f(m.ece, 3)}`
+      + `   ${seasons.map((s) => f(m.bySeason[s].ll)).join(' / ')}`);
+  }
+  const mk = models.production.market;
+  console.log(`  vs Pinnacle moneyline at start (n=${mk.n}): market ${f(mk.llMkt)}  `
+    + Object.entries(models).map(([k, m]) => `${k} ${f(m.market.ll)}`).join('  '));
+  printBlend(mk.blend);
 }
 
 const RUN = { football: runFootball, cs: runEsports, valorant: runEsports, dota2: runEsports, basket: runBasket };
