@@ -117,6 +117,21 @@ module.exports = async function (t) {
     t.assert(c1.includes('/0.1/matchups/9') && !c2.includes('/0.1/matchups/9') && count(db) === 0,
       `${c1.join(',')} | ${c2.join(',')} | ${count(db)}`);
   });
+  const soccerFetch = (status) => async (path) => {
+    if (path.startsWith('/0.1/sports/29/markets')) return [market({ matchupId: 6 }), market({ matchupId: 7 })];
+    if (path === '/0.1/matchups/6') throw Object.assign(new Error(`pinnacle HTTP ${status}`), { status });
+    return path === '/0.1/matchups/7' ? matchup(7) : [];
+  };
+  await t.test('pinnacle-store: a soccer matchup gone (404) does not cost the others their odds', async () => {
+    const db = freshDb();
+    const r = await freshStore().collectPinnacleSnapshot(db, { fetchJson: soccerFetch(404), nowMs: NOW });
+    const ids = db.prepare('SELECT DISTINCT matchup_id id FROM pinnacle_odds').all().map((x) => x.id);
+    t.assert(!r.failed.length && JSON.stringify(ids) === '[7]', JSON.stringify({ r, ids }));
+  });
+  await t.test('pinnacle-store: any other metadata error still fails the sport for the run', async () => {
+    const r = await freshStore().collectPinnacleSnapshot(freshDb(), { fetchJson: soccerFetch(503), nowMs: NOW });
+    t.assert(r.failed.length === 1 && /football.*503/.test(r.failed[0]), JSON.stringify(r));
+  });
   await t.test('pinnacle-store: soccer metadata fetched per new matchup only once', async () => {
     const db = freshDb();
     const s = freshStore();
