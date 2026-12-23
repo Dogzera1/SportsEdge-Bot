@@ -47,6 +47,13 @@ module.exports = async function (t) {
     t.assert(_findTeam(teams, 'Real Sociedad')?.key === 'Sociedad');
   });
 
+  await t.test('football poisson: a bare "Athletic Club" (also a Brazilian side) never gets Bilbao ratings', () => {
+    const { _findTeam } = require('../lib/football-poisson-trained');
+    const teams = { 'Ath Bilbao': {} };
+    t.assert(_findTeam(teams, 'Athletic Club') === null);
+    t.assert(_findTeam(teams, 'Athletic Bilbao')?.key === 'Ath Bilbao');
+  });
+
   await t.test('football poisson: Queens Park Rangers is QPR, not the "Angers" inside its name', () => {
     const { _findTeam } = require('../lib/football-poisson-trained');
     const teams = { Angers: {}, QPR: {}, Rangers: {} };

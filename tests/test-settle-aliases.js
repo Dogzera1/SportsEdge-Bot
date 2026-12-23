@@ -7,7 +7,7 @@
 
 const { nameMatches } = require('../lib/name-match');
 const { LOL_ALIASES } = require('../lib/esports-aliases');
-const { _norm, _TEAM_ALIASES, footballNameMatch } = require('../lib/football-poisson-trained');
+const { _norm, _TEAM_ALIASES, footballNameMatch, findFootballFixtureRow } = require('../lib/football-poisson-trained');
 
 // Espelha o row-find inline do settle (server.js, Tentativa 3 football).
 function rowFindMatches(tipT1, tipT2, rowT1, rowT2) {
@@ -22,7 +22,36 @@ function rowFindMatches(tipT1, tipT2, rowT1, rowT2) {
   return (hit(t1v, c1) && hit(t2v, c2)) || (hit(t1v, c2) && hit(t2v, c1));
 }
 
+// Pinnacle name -> ESPN name of the same club, both seen in the 2026-27 season.
+const ESPN_NAMES = [
+  ['Avellino', 'US Avellino'], ['PSV', 'PSV Eindhoven'], ['Ajax', 'Ajax Amsterdam'],
+  ['Cambuur Leeuwaarden', 'SC Cambuur'], ['Olympiakos', 'Olympiacos'], ['Hearts', 'Heart of Midlothian'],
+  ['Salzburg', 'RB Salzburg'], ['Sturm Graz', 'SK Sturm Graz'], ['SCR Altach', 'SC Rheindorf Altach'],
+  ['Rennes', 'Stade Rennais'], ['Reims', 'Stade de Reims'], ['Nancy', 'AS Nancy Lorraine'],
+  ['FC Koln', 'FC Cologne'], ['Paderborn', 'SC Paderborn 07'], ['Wolfsburg', 'VfL Wolfsburg'],
+  ['Hertha BSC', 'Hertha Berlin'], ['Greuther Furth', 'SpVgg Greuther Fürth'], ['Darmstadt', 'SV Darmstadt 98'],
+  ['Gent', 'KAA Gent'], ['Genk', 'Racing Genk'], ['Mechelen', 'KV Mechelen'], ['Charleroi', 'Royal Charleroi SC'],
+  ['Royal Antwerp', 'Antwerp'], ['Oud-Heverlee Leuven', 'OH Leuven'], ['Corum Belediyespor', 'Çorum FK'],
+  ['Ham-Kam', 'Hamarkameratene'], ['Sarpsborg 08', 'Sarpsborg FK'], ['MK Dons', 'Milton Keynes Dons'],
+  ['Crvena Zvezda', 'Red Star Belgrade'], ['FC Copenhagen', 'F.C. København'], ['Al-Qadisiyah', 'Al Qadsiah'],
+  ['Athletic Bilbao', 'Athletic Club'], ['Estrela da Amadora', 'Estrela'], ['Roda JC', 'Roda JC Kerkrade'],
+];
+
 module.exports = function runTests(t) {
+  t.test('football: a Pinnacle club finds its ESPN result and its win', () => {
+    const db = new (require('better-sqlite3'))(':memory:');
+    db.exec('CREATE TABLE match_results (game TEXT, team1 TEXT, team2 TEXT, winner TEXT, resolved_at TEXT)');
+    const ins = db.prepare("INSERT INTO match_results VALUES ('football', ?, 'Rival United', ?, '2026-12-20 15:00')");
+    for (const [, espn] of ESPN_NAMES) ins.run(espn, espn);
+    for (const [pin, espn] of ESPN_NAMES) {
+      const row = findFootballFixtureRow(db, pin, 'Rival United', '2026-12-20 15:00');
+      t.assert(row?.team1 === espn, `${pin} found ${row?.team1}, not ${espn}`);
+      const win = footballNameMatch(pin, espn);
+      t.assert(win.match && win.method !== 'substring_weak', `${pin} vs ${espn}: ${win.method}`);
+    }
+    db.close();
+  });
+
   t.test('football win/loss: "Inter" sozinho nunca vira win (quarantine)', () => {
     for (const winner of ['Internacional', 'Internazionale', 'FC Internazionale Milano']) {
       const r = footballNameMatch('Inter', winner);
