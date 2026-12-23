@@ -9741,126 +9741,18 @@ setInterval(load, 10000);
     const adminOk = isAdminRequest(req) || _isAdminQueryKeyDeprecated(req, parsed, p);
     if (!adminOk) { sendJson(res, { ok: false, error: 'unauthorized' }, 401); return; }
     try {
-      const total = db.prepare(`SELECT COUNT(*) AS n FROM basket_match_history WHERE home_score IS NOT NULL`).get().n;
-      if (total < 200) {
-        sendJson(res, { ok: false, error: 'insufficient_data', n: total, hint: 'POST /admin/basket-seed?days=730 first' });
+      const { trainBasketModel, saveBasketParams } = require('./lib/basket-train');
+      const r = trainBasketModel(db);
+      if (!r.ok) {
+        sendJson(res, { ...r, hint: 'POST /admin/basket-seed?days=730 first' });
         return;
       }
-      const FEATURE_NAMES = ['elo_diff_home','recent_winrate_diff','recent_margin_diff','rest_days_diff','season_winrate_diff','is_playoffs','h2h_winrate_home'];
-      const ELO_INIT = 1500, ELO_K = 20, HOME_ADV = 85, ROLLING = 10;
-      const _norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
-      const _expected = (rA, rB) => 1 / (1 + Math.pow(10, (rB - rA) / 400));
-      const sigmoid = (z) => 1 / (1 + Math.exp(-z));
-      // Build features
-      const games = db.prepare(`SELECT * FROM basket_match_history WHERE home_score IS NOT NULL ORDER BY game_date ASC, espn_id ASC`).all();
-      const eloMap = new Map(), formMap = new Map(), seasonMap = new Map(), lastDate = new Map(), h2hMap = new Map();
-      const samples = [];
-      for (const g of games) {
-        const h = g.home_team_norm, a = g.away_team_norm;
-        if (!h || !a) continue;
-        const eloH = eloMap.get(h) ?? ELO_INIT, eloA = eloMap.get(a) ?? ELO_INIT;
-        const fH = formMap.get(h) || [], fA = formMap.get(a) || [];
-        const wrH = fH.length ? fH.filter(x => x.won).length / fH.length : 0.5;
-        const wrA = fA.length ? fA.filter(x => x.won).length / fA.length : 0.5;
-        const mgH = fH.length ? fH.reduce((s, x) => s + x.margin, 0) / fH.length : 0;
-        const mgA = fA.length ? fA.reduce((s, x) => s + x.margin, 0) / fA.length : 0;
-        const restH = lastDate.has(h) ? Math.max(0, Math.min(7, (new Date(g.game_date) - new Date(lastDate.get(h))) / 86400000)) : 3;
-        const restA = lastDate.has(a) ? Math.max(0, Math.min(7, (new Date(g.game_date) - new Date(lastDate.get(a))) / 86400000)) : 3;
-        const sObjH = seasonMap.get(`${h}__${g.season}`); const sObjA = seasonMap.get(`${a}__${g.season}`);
-        const sWrH = (sObjH && (sObjH.wins + sObjH.losses) >= 3) ? sObjH.wins / (sObjH.wins + sObjH.losses) : 0.5;
-        const sWrA = (sObjA && (sObjA.wins + sObjA.losses) >= 3) ? sObjA.wins / (sObjA.wins + sObjA.losses) : 0.5;
-        const isPo = (g.season_type === 'post-season' || g.season_type === 'postseason') ? 1 : 0;
-        const kH2h = h < a ? `${h}__${a}` : `${a}__${h}`;
-        const h2hObj = h2hMap.get(kH2h);
-        const h2hWr = (h2hObj && (h2hObj.home_wins + h2hObj.away_wins) >= 2) ? h2hObj.home_wins / (h2hObj.home_wins + h2hObj.away_wins) : 0.5;
-        samples.push({
-          features: [((eloH + HOME_ADV) - eloA) / 400, wrH - wrA, (mgH - mgA) / 10, (Math.min(restH, 4) - Math.min(restA, 4)) / 4, sWrH - sWrA, isPo, (h2hWr - 0.5) * 2],
-          label: g.home_won, gameDate: g.game_date,
-        });
-        // Update state
-        const sH = g.home_score, sA = g.away_score, hw = sH > sA ? 1 : 0;
-        const expH = _expected(eloH + HOME_ADV, eloA);
-        eloMap.set(h, eloH + ELO_K * (hw - expH));
-        eloMap.set(a, eloA + ELO_K * ((1 - hw) - (1 - expH)));
-        fH.push({ won: !!hw, margin: sH - sA }); if (fH.length > ROLLING) fH.shift(); formMap.set(h, fH);
-        fA.push({ won: !hw, margin: sA - sH }); if (fA.length > ROLLING) fA.shift(); formMap.set(a, fA);
-        const sObjH2 = seasonMap.get(`${h}__${g.season}`) || { wins: 0, losses: 0 };
-        hw ? sObjH2.wins++ : sObjH2.losses++; seasonMap.set(`${h}__${g.season}`, sObjH2);
-        const sObjA2 = seasonMap.get(`${a}__${g.season}`) || { wins: 0, losses: 0 };
-        hw ? sObjA2.losses++ : sObjA2.wins++; seasonMap.set(`${a}__${g.season}`, sObjA2);
-        lastDate.set(h, g.game_date); lastDate.set(a, g.game_date);
-        const h2hObj2 = h2hMap.get(kH2h) || { home_wins: 0, away_wins: 0 };
-        hw ? h2hObj2.home_wins++ : h2hObj2.away_wins++; h2hMap.set(kH2h, h2hObj2);
-      }
-      // Train logistic SGD
-      const sorted = samples.sort((a, b) => (a.gameDate || '').localeCompare(b.gameDate || ''));
-      const splitIdx = Math.floor(sorted.length * 0.8);
-      const train = sorted.slice(0, splitIdx);
-      const val = sorted.slice(splitIdx);
-      const D = FEATURE_NAMES.length;
-      let weights = new Array(D).fill(0), intercept = 0;
-      const lr = 0.05, l2 = 0.001, epochs = 200, bs = 64;
-      for (let ep = 0; ep < epochs; ep++) {
-        for (let i = train.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [train[i], train[j]] = [train[j], train[i]]; }
-        for (let i = 0; i < train.length; i += bs) {
-          const batch = train.slice(i, i + bs);
-          const grad = new Array(D).fill(0); let gradB = 0;
-          for (const s of batch) {
-            let z = intercept;
-            for (let k = 0; k < D; k++) z += weights[k] * s.features[k];
-            const p = sigmoid(z), err = p - s.label;
-            gradB += err;
-            for (let k = 0; k < D; k++) grad[k] += err * s.features[k];
-          }
-          intercept -= lr * (gradB / batch.length);
-          for (let k = 0; k < D; k++) weights[k] -= lr * (grad[k] / batch.length + l2 * weights[k]);
-        }
-      }
-      // Eval
-      const evalFn = (set) => {
-        let brier = 0, ll = 0, correct = 0;
-        for (const s of set) {
-          let z = intercept;
-          for (let k = 0; k < D; k++) z += weights[k] * s.features[k];
-          const p = sigmoid(z);
-          brier += (p - s.label) ** 2;
-          ll += s.label === 1 ? -Math.log(Math.max(1e-9, p)) : -Math.log(Math.max(1e-9, 1 - p));
-          if ((p >= 0.5 ? 1 : 0) === s.label) correct++;
-        }
-        return { brier: brier / set.length, ll: ll / set.length, acc: correct / set.length };
-      };
-      const trainM = evalFn(train), valM = evalFn(val);
-      // ECE val
-      const buckets = Array.from({ length: 10 }, () => ({ n: 0, sumP: 0, sumLabel: 0 }));
-      for (const s of val) {
-        let z = intercept;
-        for (let k = 0; k < D; k++) z += weights[k] * s.features[k];
-        const p = sigmoid(z);
-        const idx = Math.min(9, Math.floor(p * 10));
-        buckets[idx].n++; buckets[idx].sumP += p; buckets[idx].sumLabel += s.label;
-      }
-      let ece = 0;
-      for (const b of buckets) {
-        if (!b.n) continue;
-        ece += (b.n / val.length) * Math.abs(b.sumP / b.n - b.sumLabel / b.n);
-      }
-      const baselineBrier = val.reduce((s, smp) => s + (0.6 - smp.label) ** 2, 0) / val.length;
-      const lift = ((baselineBrier - valM.brier) / baselineBrier) * 100;
-      const params = {
-        version: '1', trained_at: new Date().toISOString(),
-        n_train: train.length, n_val: val.length,
-        val_period: { from: val[0]?.gameDate, to: val[val.length - 1]?.gameDate },
-        metrics: { train_brier: trainM.brier, train_acc: trainM.acc, val_brier: valM.brier, val_ll: valM.ll, val_acc: valM.acc, val_ece: ece, baseline_brier: baselineBrier, lift_pct: lift },
-        features: FEATURE_NAMES, weights, intercept,
-        rolling_window: ROLLING, elo_init: ELO_INIT, elo_k: ELO_K, home_adv: HOME_ADV,
-      };
-      const dbDir = path.dirname(path.resolve(process.env.DB_PATH || 'sportsedge.db'));
-      const outPath = path.join(dbDir, 'basket-trained-params.json');
-      fs.writeFileSync(outPath, JSON.stringify(params, null, 2));
-      // Invalida cache lib
-      try { require('./lib/basket-trained').invalidateCache(); } catch (_) {}
-      log('INFO', 'BASKET-TRAIN', `done: brier_val=${valM.brier.toFixed(4)} acc=${(valM.acc*100).toFixed(1)}% ece=${ece.toFixed(4)} lift=${lift.toFixed(1)}% n=${samples.length}`);
-      sendJson(res, { ok: true, n_total: samples.length, ...params.metrics, weights_summary: FEATURE_NAMES.map((n, i) => ({ feature: n, weight: weights[i] })), saved: outPath });
+      const { metrics: m, features, weights } = r.params;
+      const saved = saveBasketParams(r.params);
+      log('INFO', 'BASKET-TRAIN', `done: brier_val=${m.val_brier.toFixed(4)} acc=${(m.val_acc * 100).toFixed(1)}%`
+        + ` ece=${m.val_ece.toFixed(4)} lift=${m.lift_pct.toFixed(1)}% n=${r.nTotal}`);
+      sendJson(res, { ok: true, n_total: r.nTotal, ...m,
+        weights_summary: features.map((f, i) => ({ feature: f, weight: weights[i] })), saved });
     } catch (e) {
       log('ERROR', 'BASKET-TRAIN', e.message);
       sendJson(res, { ok: false, error: e.message }, 500);
