@@ -519,116 +519,6 @@ async function importFootballMatchesCsvOnce() {
   }
 }
 
-async function importTennisSackmannCsvForYear(year, tour) {
-  const isWta = tour === 'wta';
-  let urlCsv = isWta
-    ? `https://raw.githubusercontent.com/JeffSackmann/tennis_wta/master/wta_matches_${year}.csv`
-    : `https://raw.githubusercontent.com/JeffSackmann/tennis_atp/master/atp_matches_${year}.csv`;
-  if (!isWta && process.env.TENNIS_MATCHES_CSV_URL) {
-    const yOverride = parseInt(process.env.TENNIS_DATASET_YEAR || String(year), 10);
-    if (year === yOverride) urlCsv = process.env.TENNIS_MATCHES_CSV_URL;
-  }
-  const key = `tennis_csv:${tour}:${year}:${urlCsv}`;
-  if (stmts.getDatasetImport.get(key)) return;
-
-  try {
-    const r = await cachedHttpGet(urlCsv, { provider: 'tennis_dataset', ttlMs: 24 * 60 * 60 * 1000 }).catch(() => null);
-    if (!r || r.status !== 200) {
-      if (r?.status === 404) {
-        log('INFO', 'IMPORT', `CSV tennis ${tour} ${year}: ainda não disponível no GitHub (404) — use ESPN sync`);
-      } else {
-        log('WARN', 'IMPORT', `CSV tennis ${tour} ${year}: HTTP ${r?.status || 'fail'}`);
-      }
-      return;
-    }
-    const rows = parseCsvRows(String(r.body || ''));
-    if (!rows.length || rows.length < 2) { log('WARN', 'IMPORT', `CSV tennis ${tour} ${year}: vazio`); return; }
-
-    const headers = rows[0];
-    const c = {
-      tourney_id: idxOf(headers, 'tourney_id'),
-      tourney_name: idxOf(headers, 'tourney_name'),
-      surface: idxOf(headers, 'surface'),
-      tourney_level: idxOf(headers, 'tourney_level'),
-      tourney_date: idxOf(headers, 'tourney_date'),
-      match_num: idxOf(headers, 'match_num'),
-      winner_name: idxOf(headers, 'winner_name'),
-      loser_name: idxOf(headers, 'loser_name'),
-      score: idxOf(headers, 'score'),
-    };
-    if (c.winner_name < 0 || c.loser_name < 0 || c.tourney_date < 0) {
-      log('WARN', 'IMPORT', `CSV tennis ${tour} ${year}: colunas ausentes (headers=${headers.slice(0, 30).join(',')})`);
-      return;
-    }
-
-    const tourLabel = isWta ? 'WTA' : 'ATP';
-    const idPrefix = isWta ? 'tw_' : 'ta_';
-    let imported = 0;
-    const tx = db.transaction(() => {
-      for (let i = 1; i < rows.length; i++) {
-        const row = rows[i];
-        const w = row[c.winner_name];
-        const l = row[c.loser_name];
-        const d = row[c.tourney_date];
-        if (!w || !l || !d) continue;
-        const score = (c.score >= 0 ? String(row[c.score] || '').trim() : '');
-        const tourneyName = (c.tourney_name >= 0 ? String(row[c.tourney_name] || '').trim() : '') || tourLabel;
-        const surface = (c.surface >= 0 ? String(row[c.surface] || '').trim() : '') || '';
-        const level = (c.tourney_level >= 0 ? String(row[c.tourney_level] || '').trim() : '') || '';
-        const league = `${tourLabel} ${tourneyName}${surface ? ` (${surface})` : ''}${level ? ` [${level}]` : ''}`;
-
-        const tid = (c.tourney_id >= 0 ? String(row[c.tourney_id] || '').trim() : '');
-        const mnum = (c.match_num >= 0 ? String(row[c.match_num] || '').trim() : '');
-        const matchIdRaw = [tid || `Y${year}`, d, mnum || String(i)].filter(Boolean).join('_');
-        const matchId = `${idPrefix}${matchIdRaw}`.slice(0, 128);
-
-        const resolvedAt = (String(d).length === 8)
-          ? `${String(d).slice(0, 4)}-${String(d).slice(4, 6)}-${String(d).slice(6, 8)} 00:00:00`
-          : `${String(d).slice(0, 10)} 00:00:00`;
-
-        // 2026-05-07 (audit #50): canonical alphabetic pair pra Sackmann tennis.
-        // Antes gravava team1=winner team2=loser ("winner-first") — ESPN tennis
-        // grava positional (t1=comps[0]) → 2 convenções na mesma tabela. Downstream
-        // já é convention-agnostic (usa coluna winner pra identificar vencedor),
-        // mas alfabético deterministic remove inconsistência pra novos rows
-        // Sackmann. OLD rows ficam winner-first (sem migração — drift mínimo
-        // pq Sackmann é fonte histórica, settlement usa ESPN/SofaScore).
-        const wStr = String(w), lStr = String(l);
-        const [p1, p2] = wStr.toLowerCase() < lStr.toLowerCase() ? [wStr, lStr] : [lStr, wStr];
-        stmts.upsertMatchResultWithDate.run(matchId, 'tennis', p1, p2, wStr, score, league, resolvedAt);
-        // Mig 109 (FASE 1 dual-source): log source pra reconcile cron detectar mismatches
-        try { stmts.insertMatchResultSource.run(matchId, 'tennis', 'sackmann', p1, p2, wStr, score); } catch (_) {}
-        imported++;
-      }
-    });
-    tx();
-
-    stmts.upsertDatasetImport.run(key, `JeffSackmann/tennis_${tour}`, imported);
-    log('INFO', 'IMPORT', `CSV tennis ${tour} ${year}: ${imported} jogos`);
-  } catch (e) {
-    log('WARN', 'IMPORT', `CSV tennis ${tour} ${year} falhou: ${e.message}`);
-  }
-}
-
-async function importTennisMatchesCsvOnce() {
-  const enabled = (process.env.TENNIS_DATASET_IMPORT ?? 'true') !== 'false';
-  if (!enabled) return;
-  const importWta = (process.env.TENNIS_IMPORT_WTA ?? 'true') !== 'false';
-  const y0 = new Date().getFullYear();
-  let years;
-  const rawYears = (process.env.TENNIS_DATASET_YEARS || '').trim();
-  if (rawYears) {
-    years = [...new Set(rawYears.split(',').map(s => parseInt(s.trim(), 10)).filter(n => Number.isFinite(n) && n >= 1990 && n <= y0 + 1))];
-  } else {
-    // Sackmann publica ~ano anterior; 2025/2026 costumam 404 até existir no GitHub
-    years = [y0 - 2, y0 - 1, y0].filter(y => y >= 1990);
-  }
-  for (const year of years) {
-    await importTennisSackmannCsvForYear(year, 'atp');
-    if (importWta) await importTennisSackmannCsvForYear(year, 'wta');
-  }
-}
-
 // ── Import opcional: dados gol.gg (CSV) ──
 // Usa CSV gerado por scrapers externos (ex: PandaTobi/League-of-Legends-ESports-Data)
 // Objetivo: seed/merge em pro_champ_stats quando sync PandaScore estiver vazio
@@ -32288,8 +32178,6 @@ server.listen(PORT, BIND_HOST, () => {
 
   // Import automático de dataset futebol (CSV 2024/2025) para alimentar match_results (form/H2H)
   importFootballMatchesCsvOnce().catch(() => {});
-  // Import automático de dataset tênis (ATP) para alimentar match_results (form/H2H)
-  importTennisMatchesCsvOnce().catch(() => {});
   maybeSyncTennisEspnMatchResults(true).catch(() => {});
 
   // Inicialização e Loop de Cache de Odds (OddsPapi 1xBet)

@@ -28394,129 +28394,44 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   setInterval(() => runLolFreshnessCycle().catch(e => log('ERROR', 'FRESHNESS', e.message)), 24 * 60 * 60 * 1000);
   setTimeout(() => runLolFreshnessCycle().catch(() => {}), 30 * 60 * 1000); // 30min pós-boot
 
-  // Auto-sync histórico esports semanal (PandaScore). Refresca Elo de times
-  // novos/inativos em Valorant/CS/Dota (muita rotação em tier2/3).
-  const runHistorySync = (game, maxRows = 3000) => {
-    try {
-      const { spawn } = require('child_process');
-      const tag = `HIST-${game.toUpperCase()}`;
-      const proc = spawn(process.execPath, ['scripts/sync-pandascore-history.js', '--game', game, '--from', '2024-01-01', '--max', String(maxRows)], {
-        cwd: __dirname, env: process.env, detached: false,
-      });
-      proc.on('close', (code) => {
-        log(code === 0 ? 'INFO' : 'WARN', tag, `Auto-sync history exit=${code}`);
-      });
-      log('INFO', tag, 'Auto-sync history started (background)');
-    } catch (e) { log('WARN', `HIST-${game.toUpperCase()}`, `err: ${e.message}`); }
-  };
-  // Weekly rotation: cada sport roda 1x/semana, distribuídos em horários diferentes
-  // pra não sobrecarregar PandaScore nem o CPU. Boot-time: só valorant (mais urgente).
-  // LoL tem gol.gg como fonte primária (já cobrido via scripts/sync-golgg-matches.js
-  // run manual); PS supplement pra cobertura de LCP/CBLOL/LJL adicional.
-  setInterval(() => runHistorySync('valorant', 3000), 7 * 24 * 60 * 60 * 1000);
-  setInterval(() => { setTimeout(() => runHistorySync('cs-go', 3000), 6 * 60 * 60 * 1000); }, 7 * 24 * 60 * 60 * 1000);
-  setInterval(() => { setTimeout(() => runHistorySync('dota2', 3000), 12 * 60 * 60 * 1000); }, 7 * 24 * 60 * 60 * 1000);
-  setInterval(() => { setTimeout(() => runHistorySync('lol', 2000), 18 * 60 * 60 * 1000); }, 7 * 24 * 60 * 60 * 1000);
-  setTimeout(() => runHistorySync('valorant', 3000), 20 * 60 * 1000); // primeira run
-
-  // Tennis stats (Sackmann) — weekly, pega 2026+ quando Sackmann publicar.
-  const runTennisStatsSync = () => {
-    try {
-      const { spawn } = require('child_process');
-      // tiers=main,chall cobre ATP main + Challengers + WTA main + WTA 125/ITF
-      // (Markov antes falhava p/ ~80% dos lower-tier matches sem stats).
-      const _tiers = process.env.TENNIS_STATS_TIERS || 'main,chall';
-      const proc = spawn(process.execPath, ['scripts/sync-tennis-stats.js', '--years=2024,2025,2026', '--tours=atp,wta', `--tiers=${_tiers}`], {
-        cwd: __dirname, env: process.env, detached: false,
-      });
-      proc.on('close', (code) => {
-        log(code === 0 ? 'INFO' : 'WARN', 'HIST-TENNIS', `Auto-sync tennis stats exit=${code}`);
-      });
-      log('INFO', 'HIST-TENNIS', 'Auto-sync tennis stats started (background)');
-    } catch (e) { log('WARN', 'HIST-TENNIS', `err: ${e.message}`); }
-  };
-  setInterval(runTennisStatsSync, 7 * 24 * 60 * 60 * 1000); // weekly
-  setTimeout(runTennisStatsSync, 90 * 60 * 1000); // 90min pós-boot (após os esports)
-
-  // Oracle's Elixir players + games (LoL pro stats) — weekly refresh.
-  // CRITICAL: LoL kills scanner depende de oracleselixir_players (rosters per team).
-  // Sem isso, predictMapKills retorna null → 0 tips. Boot-time = 60min pós-start.
-  const runOeSync = () => {
-    try {
-      const { spawn } = require('child_process');
-      const proc = spawn(process.execPath, ['scripts/sync-oracleselixir.js', '--year=2025', '--year=2026'], {
-        cwd: __dirname, env: process.env, detached: false,
-      });
-      // Keep the tail of the child's output: the exit code alone hid a 7-month 403 (OE left S3).
-      let _oeTail = '';
-      const _keepTail = (c) => { _oeTail = (_oeTail + c).slice(-300); };
-      proc.stdout.on('data', _keepTail);
-      proc.stderr.on('data', _keepTail);
-      proc.on('close', (code) => {
-        log(code === 0 ? 'INFO' : 'WARN', 'HIST-OE', `Auto-sync OE exit=${code}${code === 0 ? '' : ` | ${_oeTail.replace(/\s+/g, ' ').trim().slice(-200)}`}`);
-        // Invalida cache de roster — sync pode ter populado team que estava em "null cache".
-        try {
-          const { invalidateCache } = require('./lib/oracleselixir-player-features');
-          invalidateCache();
-          log('INFO', 'HIST-OE', 'Cache de roster invalidado — próximas queries vão recarregar do DB.');
-        } catch (_) {}
-      });
-      log('INFO', 'HIST-OE', 'Auto-sync Oracle\'s Elixir started (background)');
-    } catch (e) { log('WARN', 'HIST-OE', `err: ${e.message}`); }
-  };
-  setInterval(runOeSync, 7 * 24 * 60 * 60 * 1000); // weekly
-  setTimeout(runOeSync, 60 * 60 * 1000); // 60min pós-boot
-
-  // Dota hero stats (OpenDota heroStats) — weekly refresh pra pegar meta shifts
-  // de patches novos. Afeta dota_hero_features.getDraftMatchupFactor.
-  const runDotaHeroSync = () => {
-    try {
-      const { spawn } = require('child_process');
-      const proc = spawn(process.execPath, ['scripts/sync-opendota-heroes.js'], {
-        cwd: __dirname, env: process.env, detached: false,
-      });
-      proc.on('close', (code) => {
-        log(code === 0 ? 'INFO' : 'WARN', 'HIST-DOTA-HEROES', `Auto-sync hero stats exit=${code}`);
-        try {
-          const { invalidateMetaCache } = require('./lib/dota-hero-features');
-          invalidateMetaCache();
-        } catch (_) {}
-      });
-      log('INFO', 'HIST-DOTA-HEROES', 'Auto-sync hero stats started (background)');
-    } catch (e) { log('WARN', 'HIST-DOTA-HEROES', `err: ${e.message}`); }
-  };
-  setInterval(runDotaHeroSync, 7 * 24 * 60 * 60 * 1000); // weekly
-  setTimeout(runDotaHeroSync, 110 * 60 * 1000); // 110min pós-boot
-
-  // Dota pro-players map (OpenDota /proPlayers) — daily. Mapa nick->account_id pro Dota Lab.
-  const runDotaProPlayersSync = () => {
-    try {
-      const { spawn } = require('child_process');
-      const proc = spawn(process.execPath, ['scripts/sync-opendota-pro-players.js'], { cwd: __dirname, env: process.env, detached: false });
-      proc.on('close', (code) => {
-        log(code === 0 ? 'INFO' : 'WARN', 'HIST-DOTA-PROS', `Auto-sync pro players exit=${code}`);
-        try { require('./lib/dota-player-heroes')._invalidateProCache(); } catch (_) {}
-      });
-      log('INFO', 'HIST-DOTA-PROS', 'Auto-sync pro players started (background)');
-    } catch (e) { log('WARN', 'HIST-DOTA-PROS', `err: ${e.message}`); }
-  };
-  setInterval(runDotaProPlayersSync, 24 * 60 * 60 * 1000); // daily
-  setTimeout(runDotaProPlayersSync, 112 * 60 * 1000); // 112min pós-boot
-
-  // Dota hero matchups (OpenDota /heroes/{id}/matchups) — weekly. Counters pro Dota Lab.
-  const runDotaMatchupsSync = () => {
-    try {
-      const { spawn } = require('child_process');
-      const proc = spawn(process.execPath, ['scripts/sync-opendota-hero-matchups.js'], { cwd: __dirname, env: process.env, detached: false });
-      proc.on('close', (code) => {
-        log(code === 0 ? 'INFO' : 'WARN', 'HIST-DOTA-MATCHUPS', `Auto-sync hero matchups exit=${code}`);
-        try { require('./lib/dota-hero-matchups')._invalidateMatchupCache(); } catch (_) {}
-      });
-      log('INFO', 'HIST-DOTA-MATCHUPS', 'Auto-sync hero matchups started (background)');
-    } catch (e) { log('WARN', 'HIST-DOTA-MATCHUPS', `err: ${e.message}`); }
-  };
-  setInterval(runDotaMatchupsSync, 7 * 24 * 60 * 60 * 1000); // weekly
-  setTimeout(runDotaMatchupsSync, 120 * 60 * 1000); // 120min pós-boot
+  // Background data syncs, each by the date of its last success (lib/due-sync). The boot delays spread the load.
+  // CS history is not here: /sync-pandascore-results already brings every CS match.
+  const { runSyncWhenDue } = require('./lib/due-sync');
+  const HISTORY_OVERLAP_MS = 7 * 24 * 60 * 60 * 1000; // results PandaScore closes or corrects late
+  const historySync = (game) => ({
+    name: `history_${game}`, tag: `HIST-${game.toUpperCase()}`, everyDays: 1,
+    script: 'scripts/sync-pandascore-history.js',
+    args: (lastMs) => ['--game', game, '--max', '3000',
+      '--from', lastMs ? new Date(lastMs - HISTORY_OVERLAP_MS).toISOString().slice(0, 10) : '2024-01-01'],
+  });
+  const dataSyncs = [
+    // Tier 2/3 leagues that VLR and OpenDota do not cover.
+    [20, historySync('valorant')],
+    [30, historySync('dota2')],
+    [40, historySync('lol')],
+    [60, { // the LoL kills scanner has no roster, so no tip, without it
+      name: 'oracleselixir', tag: 'HIST-OE', everyDays: 1, script: 'scripts/sync-oracleselixir.js',
+      args: () => ['--year=2025', '--year=2026'],
+      onDone: () => require('./lib/oracleselixir-player-features').invalidateCache(),
+    }],
+    [110, {
+      name: 'dota_heroes', tag: 'HIST-DOTA-HEROES', everyDays: 7, script: 'scripts/sync-opendota-heroes.js',
+      onDone: () => require('./lib/dota-hero-features').invalidateMetaCache(),
+    }],
+    [112, { // nick -> account_id, for the Dota Lab
+      name: 'dota_pro_players', tag: 'HIST-DOTA-PROS', everyDays: 1, script: 'scripts/sync-opendota-pro-players.js',
+      onDone: () => require('./lib/dota-player-heroes')._invalidateProCache(),
+    }],
+    [120, { // counters, for the Dota Lab
+      name: 'dota_matchups', tag: 'HIST-DOTA-MATCHUPS', everyDays: 7,
+      script: 'scripts/sync-opendota-hero-matchups.js',
+      onDone: () => require('./lib/dota-hero-matchups')._invalidateMatchupCache(),
+    }],
+  ];
+  for (const [bootDelayMin, job] of dataSyncs) {
+    setTimeout(() => runSyncWhenDue(db, job), bootDelayMin * 60 * 1000);
+    setInterval(() => runSyncWhenDue(db, job), 6 * 60 * 60 * 1000);
+  }
 
   // Pipeline stuck detection: 1x/hora, alerta se sport tem rejeições sem tips
   setInterval(() => { try { runPipelineStuckCheck(); } catch (_) {} }, 60 * 60 * 1000);
