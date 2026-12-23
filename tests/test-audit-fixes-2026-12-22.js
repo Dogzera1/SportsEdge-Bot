@@ -44,7 +44,7 @@ module.exports = async function (t) {
   t.test('clv-capture: quarter and map-rounds markets ask their period and read its line', () => {
     const C = require('../lib/clv-capture');
     const q1 = { sport: 'basket', market: 'handicap_q1', side: 'team2', line: 5.5 };
-    assert.deepStrictEqual(C.marketsQuery(q1), { game: 'basket', period: 1 });
+    assert.deepStrictEqual(C.marketsQuery(q1), { game: 'basket', period: 3 });
     assert.strictEqual(C.marketOddForTip(q1, { handicaps: [{ line: -5.5, oddsHome: 1.8, oddsAway: 2.06 }] }), 2.06);
     // Pinnacle home = our team2: the scanner stored the line from team2's own view.
     assert.strictEqual(C.marketOddForTip(q1, { swap: true, handicaps: [{ line: 5.5, oddsHome: 2.1, oddsAway: 1.7 }] }), 2.1);

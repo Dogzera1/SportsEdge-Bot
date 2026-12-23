@@ -7157,8 +7157,16 @@ const server = http.createServer(async (req, res) => {
       }
       // Basket lazy warm: cache vazio → fetch agora pra resolver matchupId em
       // /odds-markets sem cron prévio. Wired 2026-05-03 com MT basket.
-      if (parsed.query.game === 'basket' && !_basketPinnacleCache.data.length) {
-        try { await getPinnacleBasketMatches(); } catch (_) {}
+      if (parsed.query.game === 'basket') {
+        if (!_basketPinnacleCache.data.length) await getPinnacleBasketMatches();
+        const hit = require('./lib/espn-basket').findBasketOdds(_basketPinnacleCache.data, parsed.query.team1,
+          parsed.query.team2, parsed.query.start);
+        if (hit) {
+          matchupId = String(hit.row.id).replace(/^basket_pin_/, '');
+          swap = hit.swapped;
+          homeTeam = hit.row.team1;
+          awayTeam = hit.row.team2;
+        }
       }
       // Valorant lazy warm: idem (wired 2026-05-08 quando audit revelou
       // valorant MT shadow zerado em 60d — fallback Pinnacle valorant
@@ -7172,7 +7180,6 @@ const server = http.createServer(async (req, res) => {
         { cache: _csPinnacleCache,       prefix: /^pin_cs_/ },
         { cache: _dotaPinnacleCache,     prefix: /^pin_/ },
         { cache: _footballPinnacleCache, prefix: /^pin_fb_/ },
-        { cache: _basketPinnacleCache,   prefix: /^basket_pin_/ },
         // 2026-05-08: prefixo `pin_valorant_` (ver getPinnacleValorantMatches:
         // server.js:3683). Sem essa entry, valorant nunca resolve matchupId em
         // /odds-markets → 400 → MT shadow vazio.
@@ -9460,10 +9467,7 @@ setInterval(load, 10000);
       const out = [];
       const seen = new Set();
       for (const m of upcomingDeduped) {
-        const oddsM = oddsMatches.find(o =>
-          (_norm(o.team1) === _norm(m.home) && _norm(o.team2) === _norm(m.away))
-          || (_norm(o.team1) === _norm(m.away) && _norm(o.team2) === _norm(m.home))
-        );
+        const oddsM = espnLib.findBasketOdds(oddsMatches, m.home, m.away, m.startIso);
         const id = `basket_espn_${m.eventId}`;
         if (seen.has(id)) continue;
         seen.add(id);
@@ -9474,16 +9478,12 @@ setInterval(load, 10000);
           status: m.isLive ? 'live' : 'upcoming',
           odds: oddsM?.odds || null,
           _source: oddsM ? 'espn+theodds' : 'espn',
-          _oddsId: oddsM?._oddsId || null,
+          _oddsId: oddsM?.row._oddsId || null,
         });
       }
       // Adiciona odds-only matches (sem ESPN match) — caso ESPN não tenha listado mas há line
       for (const o of oddsMatches) {
-        const matched = out.find(x =>
-          (_norm(x.team1) === _norm(o.team1) && _norm(x.team2) === _norm(o.team2))
-          || (_norm(x.team1) === _norm(o.team2) && _norm(x.team2) === _norm(o.team1))
-        );
-        if (!matched) out.push({ ...o, _source: 'theodds-only' });
+        if (!espnLib.findBasketOdds(out, o.team1, o.team2)) out.push({ ...o, _source: 'theodds-only' });
       }
       sendJson(res, out);
     } catch (e) {

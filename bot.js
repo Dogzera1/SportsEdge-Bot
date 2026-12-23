@@ -25746,7 +25746,7 @@ async function runAutoBasket() {
         ).catch(() => null);
         if (trMkt && !trMkt.isCold && Number.isFinite(trMkt.totalMu) && Number.isFinite(trMkt.marginMu)) {
           const pinMkt = await serverGet(
-            `/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&game=basket&period=0`
+            `/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&game=basket&period=0${_startQs}`
           ).catch(() => null);
           // 2026-05-15 fix: hoist odd bounds OUT do if (pinMkt) block —
           // Q-scanner abaixo (line ~22860) também usa _mtMinOdd/_mtMaxOdd
@@ -25844,20 +25844,20 @@ async function runAutoBasket() {
             }
           }
 
-          // 2026-05-14: Per-quarter scan (Q1..Q4 NBA). Pinnacle expõe spread
-          // + total em period=1..4 — não capturávamos antes. Scanner re-scala
+          // 2026-05-14: Per-quarter scan (QUARTER_PERIODS). Scanner re-scala
           // μ/σ trained pra quarter scope (÷4 / ÷2 respectivamente).
           // Shadow-only por padrão (BASKET_QUARTER_SHADOW=true).
           const _bsQuarterEnabled = !/^(0|false|no)$/i.test(String(process.env.BASKET_QUARTER_SCAN ?? '1'));
           if (_bsQuarterEnabled && trMkt && !trMkt.isCold) {
             try {
-              const { scanBasketQuartersMarkets } = require('./lib/basket-mt-scanner');
+              const { scanBasketQuartersMarkets, QUARTER_PERIODS } = require('./lib/basket-mt-scanner');
               const _qMinEv = parseFloat(process.env.BASKET_QUARTER_MIN_EV ?? '5');
               const _qMaxEv = parseFloat(process.env.BASKET_QUARTER_MAX_EV ?? '30');
               const _qMinPm = parseFloat(process.env.BASKET_QUARTER_MIN_PMODEL ?? '0.50');
-              for (let q = 1; q <= 4; q++) {
+              for (const [quarter, period] of Object.entries(QUARTER_PERIODS)) {
+                const q = Number(quarter);
                 const qMkt = await serverGet(
-                  `/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&game=basket&period=${q}`
+                  `/odds-markets?team1=${encodeURIComponent(match.team1)}&team2=${encodeURIComponent(match.team2)}&game=basket&period=${period}${_startQs}`
                 ).catch(() => null);
                 if (!qMkt) continue;
                 const qHasData = (qMkt.totals?.length || 0) + (qMkt.handicaps?.length || 0);
@@ -31571,15 +31571,10 @@ async function checkCLV(caches = {}) {
           const mtKind = String(tip.market_type || 'ML').toUpperCase();
           if (mtKind === 'ML') {
             const list = Array.isArray(caches.basket) ? caches.basket : [];
-            const p1n = norm(tip.participant1 || ''), p2n = norm(tip.participant2 || '');
-            const m = list.find(x => {
-              const a1 = norm(x.team1 || ''), a2 = norm(x.team2 || '');
-              return (a1 === p1n && a2 === p2n) || (a1 === p2n && a2 === p1n);
-            });
-            if (m?.odds?.t1 && m?.odds?.t2) {
-              const pickN = norm(tip.tip_participant || '');
-              const a1 = norm(m.team1 || '');
-              clvOdds = pickN === a1 ? m.odds.t1 : m.odds.t2;
+            const { odds } = require('./lib/espn-basket').findBasketOdds(list, tip.participant1, tip.participant2,
+              tip.match_start_at) || {};
+            if (odds?.t1 && odds?.t2) {
+              clvOdds = norm(tip.tip_participant) === norm(tip.participant1) ? odds.t1 : odds.t2;
             }
           }
         }
