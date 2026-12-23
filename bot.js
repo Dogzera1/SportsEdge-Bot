@@ -11389,7 +11389,6 @@ async function autoAnalyzeMatch(token, match) {
 
         // Total Kills market multi-mapa (period=1,2,3 conforme bestOf).
         // INDEPENDENTE do scanner de handicap/totals — roda mesmo se não há edge series.
-        // Modelo Poisson player-level mesmo lambda por mapa (assume independência).
         if (process.env.LOL_KILLS_SCAN !== 'false' && lolModel?.mapP1 > 0) {
           try {
             const { getTeamRosterStats } = require('./lib/oracleselixir-player-features');
@@ -11397,25 +11396,9 @@ async function autoAnalyzeMatch(token, match) {
             const t2Roster = getTeamRosterStats(db, match.team2);
             if (t1Roster && t2Roster) {
               const { predictMapKills, predictMapKillsLive, scanKillsMarkets } = require('./lib/lol-kills-model');
-              // Side detection: live data tem blueTeam.name; pre-game = null (neutro).
-              // 2026-04-28: strict match — vide bot.js:6291 fix.
-              let team1IsBlue = null;
-              if (lolLiveStats?.blueTeam?.name) {
-                const blueNorm = norm(lolLiveStats.blueTeam.name);
-                const t1Norm = norm(match.team1);
-                if (blueNorm === t1Norm) {
-                  team1IsBlue = true;
-                } else if (blueNorm.length >= 4 && t1Norm.length >= 4 && (blueNorm.includes(t1Norm) || t1Norm.includes(blueNorm))) {
-                  const ratio = Math.min(blueNorm.length, t1Norm.length) / Math.max(blueNorm.length, t1Norm.length);
-                  team1IsBlue = ratio >= 0.5;
-                  if (!team1IsBlue) team1IsBlue = null; // ambiguous — não força red side
-                }
-              }
+              const leagueKills = require('./lib/oracleselixir-features').recentLeagueKills(db, match.team1, match.team2);
               // Predict baseline (sem mapIndex) — usado pra confidence + sanity gate
-              const predict = predictMapKills(t1Roster, t2Roster, {
-                league: match.league || match.tournament,
-                team1IsBlue,
-              });
+              const predict = predictMapKills(t1Roster, t2Roster, { leagueKills });
               if (predict) {
                 // 2026-05-01: bump 5→12 após audit ROI -32.6% n=7 EWC TOTAL_KILLS_MAP2
                 // avgCLV -16.9% (Pinnacle drift constante contra).
@@ -11458,11 +11441,7 @@ async function autoAnalyzeMatch(token, match) {
                     const blueK = lolLiveStats.blueTeam.players.reduce((a, p) => a + (Number(p.kills) || 0), 0);
                     const redK = lolLiveStats.redTeam.players.reduce((a, p) => a + (Number(p.kills) || 0), 0);
                     const currentKillsTotal = blueK + redK;
-                    predictForMap = predictMapKillsLive(t1Roster, t2Roster, {
-                      league: match.league || match.tournament,
-                      team1IsBlue,
-                      mapIndex: mapNum,
-                    }, {
+                    predictForMap = predictMapKillsLive(t1Roster, t2Roster, { leagueKills, mapIndex: mapNum }, {
                       gameTimeSeconds: lolLiveStats.gameTime,
                       currentKillsTotal,
                     });
@@ -11472,11 +11451,7 @@ async function autoAnalyzeMatch(token, match) {
                     }
                   }
                   if (!predictForMap) {
-                    predictForMap = predictMapKills(t1Roster, t2Roster, {
-                      league: match.league || match.tournament,
-                      team1IsBlue,
-                      mapIndex: mapNum,
-                    });
+                    predictForMap = predictMapKills(t1Roster, t2Roster, { leagueKills, mapIndex: mapNum });
                   }
                   if (!predictForMap) continue;
                   const killTips = scanKillsMarkets({ pinTotals: killsMkt.totals, predict: predictForMap, minEv: minEvKills });
