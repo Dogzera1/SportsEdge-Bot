@@ -1,11 +1,9 @@
 'use strict';
 const assert = require('assert');
-const Database = require('better-sqlite3');
-const path = require('path');
+const { withRealDb } = require('./real-db');
 const { predictMatch } = require('../lib/dota-match-predict');
-const db = new Database(path.join(__dirname, '..', 'sportsedge.db'), { readonly: true });
 
-module.exports = function(t) {
+module.exports = (t) => withRealDb(t, async (db) => {
   const teams = db.prepare("SELECT team1, COUNT(*) n FROM match_results WHERE game='dota2' AND team1 IS NOT NULL AND team1!='' GROUP BY team1 ORDER BY n DESC LIMIT 2").all().map(r => r.team1);
   const T1 = teams[0], T2 = teams[1];
 
@@ -29,5 +27,4 @@ module.exports = function(t) {
     assert.ok(out.components.draft === null || (typeof out.components.draft.blueWR === 'number'), 'draft read shape');
   });
   console.log('Sample dota predictMatch:', JSON.stringify(predictMatch(db, { team1: T1, team2: T2, side: 'blue' })));
-  db.close();
-};
+});

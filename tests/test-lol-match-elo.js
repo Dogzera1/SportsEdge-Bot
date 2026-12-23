@@ -2,6 +2,7 @@
 const assert = require('assert');
 const Database = require('better-sqlite3');
 const { createEloSystem } = require('../lib/elo-rating');
+const { withRealDb } = require('./real-db');
 
 function _seedDb() {
   const db = new Database(':memory:');
@@ -12,7 +13,7 @@ function _seedDb() {
   return db;
 }
 
-module.exports = function (t) {
+module.exports = async function (t) {
   t.test('bootstrap maxDate excludes matches on/after the cutoff', () => {
     const db = _seedDb();
     const elo = createEloSystem({ confidenceFloor: 0 });
@@ -49,14 +50,12 @@ module.exports = function (t) {
     db.close();
   });
 
-  t.test('buildMatchElo games source produces ratings; bad source throws', () => {
-    const Database2 = require('better-sqlite3');
-    const path = require('path');
-    const realDb = new Database2(path.join(__dirname, '..', 'sportsedge.db'), { readonly: true });
-    const { buildMatchElo } = require('../lib/lol-match-elo');
-    const elo = buildMatchElo(realDb, { config: { halfLifeDays: 0 }, source: 'games' });
-    assert.ok(elo.size() > 50, `expected many rated teams, got ${elo.size()}`);
-    assert.throws(() => buildMatchElo(realDb, { config: {}, source: 'bogus' }), /unknown source/);
-    realDb.close();
+  await withRealDb(t, (realDb) => {
+    t.test('buildMatchElo games source produces ratings; bad source throws', () => {
+      const { buildMatchElo } = require('../lib/lol-match-elo');
+      const elo = buildMatchElo(realDb, { config: { halfLifeDays: 0 }, source: 'games' });
+      assert.ok(elo.size() > 50, `expected many rated teams, got ${elo.size()}`);
+      assert.throws(() => buildMatchElo(realDb, { config: {}, source: 'bogus' }), /unknown source/);
+    });
   });
 };

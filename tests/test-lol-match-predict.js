@@ -5,12 +5,10 @@
  * Display-only module — no stake/EV/Kelly path.
  */
 const assert = require('assert');
-const Database = require('better-sqlite3');
-const path = require('path');
+const { withRealDb } = require('./real-db');
 const { predictMatch } = require('../lib/lol-match-predict');
-const db = new Database(path.join(__dirname, '..', 'sportsedge.db'), { readonly: true });
 
-module.exports = async function(t) {
+module.exports = (t) => withRealDb(t, async (db) => {
   t.test('prob in [0,1] for known teams', () => {
     const out = predictMatch(db, { team1: 'T1', team2: 'Gen.G', side: 'blue', draft: null });
     assert.ok(typeof out.prob === 'number', 'prob is number');
@@ -129,6 +127,5 @@ module.exports = async function(t) {
   const sample = predictMatch(db, { team1: 'T1', team2: 'Gen.G', side: 'blue', draft: null });
   console.log(JSON.stringify(sample, null, 2));
 
-  db.close();
   console.log('OK test-lol-match-predict');
-};
+});
