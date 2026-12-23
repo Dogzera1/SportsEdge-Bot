@@ -6352,16 +6352,7 @@ function _getTierKellyMultiplier(sport, league) {
 // dir: 'NEG' (linha negativa, favorito) | 'POS' (linha positiva, underdog)
 // side: 'HOME' | 'AWAY'
 // Aplicado SOBRE baseFraction*tierMult (preserva todos os overrides existentes).
-// 2026-06-03 (audit 7d, dim Bo3/Bo5): regex canônica de formato tennis. P4: espelha as
-// IIFEs inline de bot.js:19553/19796 + server.js:24535/tips-by-format — 4 cópias, candidato
-// a consolidar em lib/tennis-format.js numa sessão de cleanup (não mexo nas IIFEs aqui).
-function _classifyTennisFormat(league) {
-  const lg = String(league || '');
-  const isSlam = /grand slam|\[g\]|wimbledon|us open|french open|roland garros|australian open/i.test(lg);
-  const isAtp = /\batp\b/i.test(lg);
-  const isQuali = /qualifier|qualifying|quali\b/i.test(lg);
-  return (isSlam && isAtp && !isQuali) ? 'BO5' : 'BO3';
-}
+const _classifyTennisFormat = (league) => `BO${require('./lib/tennis-format').tennisBestOf(league)}`;
 function _resolveHgDirSideMult(spEnv, market, side, lineDir, league = null) {
   if (!market || String(market).toUpperCase() !== 'HANDICAP_GAMES') return 1.0;
   const d = String(lineDir || '').toUpperCase();
@@ -19695,28 +19686,17 @@ async function pollTennis(runOnce = false) {
                 : { surface: markovSurface };
               const mSp = extractServeProbs(ss1, ss2, rpwOpts);
               if (mSp) {
-                // 2026-05-24 audit ATP vs WTA French Open totalGames divergence (-73% vs +44%):
-                // regex anterior matchava 'roland' mas event_name é "ATP French Open - R1" → MISS
-                // → ATP main draw Slam modelado como Bo3 quando reality Bo5. Fix:
-                // (a) add "french open" pattern, (b) require ATP prefix (WTA é sempre Bo3),
-                // (c) exclude qualifiers (Bo3 mesmo em Slam).
-                const bestOfMarkov = (() => {
-                  const _lg = match.league || '';
-                  const _isSlam = /grand slam|\[g\]|wimbledon|us open|french open|roland garros|australian open/i.test(_lg);
-                  const _isAtp = /\batp\b/i.test(_lg);
-                  const _isQuali = /qualifier|qualifying|quali\b/i.test(_lg);
-                  return (_isSlam && _isAtp && !_isQuali) ? 5 : 3;
-                })();
+                const bestOfMarkov = require('./lib/tennis-format').tennisBestOf(match.league);
                 const markov = priceTennisMatch({ p1Serve: mSp.p1Serve, p2Serve: mSp.p2Serve, bestOf: bestOfMarkov, iters: 15000 });
                 // 2026-04-28: Markov blend só aplica quando modelConf >= 0.6.
-                // Antes blend 40/60 SEMPRE desfazia isotonic+segment (modelP1
-                // já calibrado, Markov puxava pro raw). Com conf baixa, Markov
-                // markets ainda salvos pra MT scanner (handicap/totalGames),
-                // mas modelP1 ML preserva calibração.
+                // Com conf baixa, Markov markets ainda salvos pra MT scanner
+                // (handicap/totalGames), mas modelP1 ML preserva calibração.
+                // Weight 0.20: on 885 matches of 2026 it beat 0.40 in both halves of the
+                // year (log-loss .646 vs .651); the serve stats alone are at .718.
                 const _markovMinConf = parseFloat(process.env.TENNIS_MARKOV_MIN_CONF || '0.6');
                 const _confAdequate = (tennisModelResult.confidence ?? 0) >= _markovMinConf;
                 const blendedP1 = _confAdequate
-                  ? 0.40 * markov.pMatch + 0.60 * tennisModelResult.modelP1
+                  ? 0.20 * markov.pMatch + 0.80 * tennisModelResult.modelP1
                   : tennisModelResult.modelP1; // preserva sem blend
                 const kmTag = mSp.method === 'km_full'
                   ? ` rpw1=${mSp.rpw1.toFixed(3)} rpw2=${mSp.rpw2.toFixed(3)} [km_full]`
@@ -19944,14 +19924,7 @@ async function pollTennis(runOnce = false) {
                   handicapGames: _maxEvHG,
                   totalGames: _maxEvTG,
                 };
-                // 2026-05-24 audit: mesma classe de bug (vide L19428) — French Open ATP main Bo5.
-                const tnBestOfForScan = (() => {
-                  const _lg = match.league || '';
-                  const _isSlam = /grand slam|\[g\]|wimbledon|us open|french open|roland garros|australian open/i.test(_lg);
-                  const _isAtp = /\batp\b/i.test(_lg);
-                  const _isQuali = /qualifier|qualifying|quali\b/i.test(_lg);
-                  return (_isSlam && _isAtp && !_isQuali) ? 5 : 3;
-                })();
+                const tnBestOfForScan = require('./lib/tennis-format').tennisBestOf(match.league);
                 // Auto-guard wired: env > DB auto > default 1.50 (shadow leak <1.5).
                 const { minOdd: minOddTn, maxOdd: maxOddTn } = _resolveMtOddBounds('tennis', { defaultMinOdd: 1.50 });
                 // 2026-05-04: shadow puro — captura tips com EV ≥ shadowMinEv (default 0)
@@ -20397,6 +20370,12 @@ async function pollTennis(runOnce = false) {
         }
 
         if (!isLiveTennis && _prematchMlOff('tennis')) continue;
+        // Without the score the model still prices the match before the first ball: against a live
+        // odd its edge is just the score it does not know.
+        if (isLiveTennis && !liveScoreData?.isLive) {
+          logRejection('tennis', `${match.team1} vs ${match.team2}`, 'live_without_score');
+          continue;
+        }
         if (!mlResultTennis.pass) {
           log('INFO', 'AUTO-TENNIS', `Pré-filtro ML: edge insuficiente (${mlResultTennis.score.toFixed(1)}pp) para ${match.team1} vs ${match.team2}. Pulando IA.`);
           logRejection('tennis', `${match.team1} vs ${match.team2}`, 'ml_prefilter_edge', { edge: +mlResultTennis.score.toFixed(2) });

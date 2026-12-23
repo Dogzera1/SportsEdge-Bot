@@ -20617,10 +20617,7 @@ load();
                 const _classifyFormat = (tip) => {
                   if (!tip || (tip.sport && tip.sport !== 'tennis')) return 'bo3';
                   const lg = String(tip.league || '');
-                  const isSlam = /grand slam|\[g\]|wimbledon|us open|french open|roland garros|australian open/i.test(lg);
-                  const isAtp = /\batp\b/i.test(lg);
-                  const isQuali = /qualifier|qualifying|quali\b/i.test(lg);
-                  return (isSlam && isAtp && !isQuali) ? 'bo5' : 'bo3';
+                  return `bo${require('./lib/tennis-format').tennisBestOf(lg)}`;
                 };
                 const formatKeys = new Set();
                 for (const t of tips) {
