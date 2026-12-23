@@ -12429,9 +12429,6 @@ input[name=key], #adminKeyLogin { background: #0d1117; border: 1px solid #30363d
 <li><a href="/admin/sync-golgg-objectives?days=14" class="hk">/admin/sync-golgg-objectives</a></li>
 <li><a href="/admin/sync-oe-players?years=2026" class="hk">/admin/sync-oe-players</a></li>
 <li><a href="/admin/sync-sackmann?days=7" class="hk">/admin/sync-sackmann</a></li>
-<li><a href="/admin/sync-thespike" class="hk">/admin/sync-thespike</a></li>
-<li><a href="/admin/sync-understat" class="hk">/admin/sync-understat</a></li>
-<li><a href="/admin/sync-tennis-abstract?players=Djokovic" class="hk">/admin/sync-tennis-abstract</a></li>
 </ul></div>
 
 <div class="card"><h2>⚠️ MT settle / cleanup (cuidado)</h2>
@@ -17174,56 +17171,7 @@ load();
     return;
   }
 
-  if (p === '/admin/sync-thespike' && (req.method === 'POST' || req.method === 'GET')) {
-    if (!requireAdmin(req, res)) return;
-    try {
-      const teamsParam = String(parsed.query.teams || '').trim();
-      if (!teamsParam) { sendJson(res, { ok: false, error: 'teams=slug1:id1,slug2:id2 required' }, 400); return; }
-      const teams = teamsParam.split(',').map(p => {
-        const [slug, id, name] = p.split(':');
-        return { slug, id, name: name || slug };
-      }).filter(t => t.slug && t.id);
-      sendJson(res, { ok: true, message: 'Sync iniciado em bg', count: teams.length });
-      setImmediate(async () => {
-        try {
-          const { syncTeamStats } = require('./lib/thespike-valorant-scraper');
-          const r = await syncTeamStats(db, teams);
-          log('INFO', 'THESPIKE-SYNC', `done: teams_ok=${r.teams_ok}/${r.total} errors=${r.errors}`);
-        } catch (e) { log('ERROR', 'THESPIKE-SYNC', e.message); }
-      });
-    } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
-    return;
-  }
-
-  if (p === '/admin/sync-tennis-abstract' && (req.method === 'POST' || req.method === 'GET')) {
-    if (!requireAdmin(req, res)) return;
-    try {
-      const playersParam = String(parsed.query.players || '').trim();
-      let players = playersParam ? playersParam.split(',').map(s => s.trim()).filter(Boolean) : null;
-      // Default: top 100 ATP+WTA via tennis_match_stats existentes (recentes 60d)
-      if (!players) {
-        const rows = db.prepare(`
-          SELECT player1 AS p FROM tennis_match_stats WHERE date >= date('now', '-60 days')
-          UNION
-          SELECT player2 AS p FROM tennis_match_stats WHERE date >= date('now', '-60 days')
-          LIMIT 200
-        `).all();
-        players = rows.map(r => r.p).filter(Boolean);
-      }
-      const beforeCount = db.prepare(`SELECT COUNT(*) AS n FROM tennis_player_serve_stats`).get().n;
-      sendJson(res, { ok: true, message: 'Sync iniciado em bg', count: players.length, beforeCount });
-      setImmediate(async () => {
-        try {
-          const { syncPlayerStats } = require('./lib/tennis-abstract-scraper');
-          const r = await syncPlayerStats(db, players, { delayMs: 1500 });
-          log('INFO', 'TENNIS-ABSTRACT-SYNC', `done: inserted=${r.inserted}/${r.total} errors=${r.errors}`);
-        } catch (e) { log('ERROR', 'TENNIS-ABSTRACT-SYNC', e.message); }
-      });
-    } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
-    return;
-  }
-
-  // ── football-data.co.uk: CSV histórico (substituiu understat - SPA mudou) ──
+  // ── football-data.co.uk: CSV histórico ──
   // GET /admin/football-data-test?league=EPL&season=2425
   // POST /admin/sync-football-data?leagues=EPL,La%20Liga&season=2425
   if (p === '/admin/football-data-test') {
@@ -17255,27 +17203,6 @@ load();
             await new Promise(res => setTimeout(res, 800));
           }
         } catch (e) { log('ERROR', 'FD-CSV-SYNC', e.message); }
-      });
-    } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
-    return;
-  }
-
-  if (p === '/admin/sync-understat' && (req.method === 'POST' || req.method === 'GET')) {
-    if (!requireAdmin(req, res)) return;
-    try {
-      const leagues = String(parsed.query.leagues || 'EPL,La_Liga,Bundesliga,Serie_A,Ligue_1').split(',').map(s => s.trim()).filter(Boolean);
-      const year = parseInt(parsed.query.year || String(new Date().getFullYear() - (new Date().getMonth() < 6 ? 1 : 0)), 10);
-      const beforeCount = db.prepare(`SELECT COUNT(*) AS n FROM understat_matches`).get().n;
-      sendJson(res, { ok: true, message: 'Sync iniciado em bg', leagues, year, beforeCount });
-      setImmediate(async () => {
-        try {
-          const { syncLeagueSeason } = require('./lib/understat-scraper');
-          for (const lg of leagues) {
-            const r = await syncLeagueSeason(db, lg, year);
-            log('INFO', 'UNDERSTAT-SYNC', `${lg} ${year}: ${r.ok ? `${r.inserted}/${r.total_seen}` : 'FAIL ' + r.reason}`);
-            await new Promise(res => setTimeout(res, 1500));
-          }
-        } catch (e) { log('ERROR', 'UNDERSTAT-SYNC', e.message); }
       });
     } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
     return;

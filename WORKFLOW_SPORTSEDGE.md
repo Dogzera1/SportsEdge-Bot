@@ -1159,15 +1159,15 @@ lib/
   lol-{regional-strength,markets,extra-markets,source-cross-check}.js
   lol-kills-calibration.js
   oracleselixir-{features,player-features}.js
-  dota-{map-model,hero-features,roster-detect,snapshot-collector}.js
+  dota-{map-model,hero-features,snapshot-collector}.js
   dota-{extras-scanner,fraud-blacklist}.js
   cs-{ml,map-model}.js
   valorant-ml.js
-  vlr.js + thespike-valorant-scraper.js
+  vlr.js
   hltv.js
   tennis-{model,model-trained,markov-model,markov-calib}.js
   tennis-{h2h-ensemble,correlation,injury-risk,tiebreak-stats,fatigue}.js
-  tennis-{player-stats,features-v2,match,abstract-scraper,data}.js
+  tennis-{player-stats,features-v2,match,data}.js
   tennis-market-scanner.js
   football-{model,ml,poisson-trained,live-model,mt-scanner,data,data-csv,data-features}.js
   basket-{elo,trained,mt-scanner}.js + espn-basket.js
@@ -1177,7 +1177,6 @@ lib/
   tabletennis-ml.js + sofascore-tabletennis.js
 
   # Calibrações
-  calibration.js                  — base PAV/beta primitives
   clv-calibration.js              — third-layer pull toward close
   ev-calibration.js               — data-driven EV→ROI per bucket
   learned-corrections.js          — per (sport,regime,tier,market)
@@ -1255,7 +1254,6 @@ lib/
   esports-{correlation,model-trained,runtime-features,segment-gate}.js
   news.js                         — Google News RSS
   grid.js                         — tournament structure
-  understat-scraper.js
   constants.js + utils.js
 
 migrations/

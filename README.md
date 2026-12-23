@@ -965,7 +965,6 @@ Endpoint: `GET /agents/orchestrator?workflow=daily_health`
 | `dota_team_rosters` / `dota_hero_stats` / `dota_team_stats` | Dota enrichment |
 | `cs_team_stats` / `valorant_team_stats` | Esports stats |
 | `tennis_match_stats` / `tennis_player_serve_stats` | Tennis enrichment (5765 rows 2024 ATP+WTA) |
-| `understat_matches` | Football xG/SoT |
 | `football_data_csv` (+ shots) | football-data.co.uk integration (3317 rows) |
 | `lol_game_objectives` | LoL gol.gg objectives |
 | `stratz_hero_matchups` | Dota draft |
@@ -1227,9 +1226,6 @@ GET /migrations-status   # check applied vs available
 │   ├── hltv.js           # CS scoreboard
 │   ├── vlr.js            # Valorant
 │   ├── cuetracker.js     # Snooker WR
-│   ├── thespike-valorant-scraper.js
-│   ├── tennis-abstract-scraper.js
-│   ├── understat-scraper.js
 │   ├── golgg-{kills,objectives}-scraper.js
 │   ├── oracleselixir-{features,player-features}.js
 │   ├── dota-{snapshot-collector,extras-scanner,fraud-blacklist}.js
@@ -1758,7 +1754,7 @@ node scripts/dedup-tips.js
 
 ```bash
 npm test                            # tests/run.js
-node tests/test-calibration.js      # individual
+node tests/run.js test-auto-bet.js      # individual
 ```
 
 ~25 unit tests cobrindo:

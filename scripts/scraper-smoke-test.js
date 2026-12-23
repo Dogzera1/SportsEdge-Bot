@@ -8,9 +8,7 @@
  *   - hltv:        findTeamId('FaZe') — top CS team, sempre indexado
  *
  * Excluídos (dormentes/deprecated):
- *   - understat-scraper:    site virou SPA (substituído por football-data.co.uk CSV)
- *   - tennis-abstract-scraper: tabela tennis_player_serve_stats nunca lida no pipeline
- *   - golgg/thespike: precisam IDs voláteis (seriesId, team-by-season)
+ *   - golgg: precisa de ID volátil (seriesId)
  *
  * Uso:
  *   - CLI: node scripts/scraper-smoke-test.js

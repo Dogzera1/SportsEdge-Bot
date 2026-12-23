@@ -261,7 +261,7 @@ Use env opt-out `<COMPONENT>_REAL_ONLY=true` (default) para preservar comportame
 
 **Regra:** Toda vez que achar bug/falha em um sport, **verificar imediatamente se os outros sports têm o mesmo bug** antes de fechar o fix. Bug raramente é isolado — código compartilhado (libs, helpers, pipelines genéricas) propaga o mesmo defeito por múltiplos sports silenciosamente.
 
-**Por quê:** Sistema usa MUITO código compartilhado per-sport (lib/market-tip-processor, lib/calibration, lib/league-tier, propagators MT, settle paths, hierarchy de envs `<SPORT>_<PARAM>`). Bug numa lib afeta TODOS os sports que chamam. Casos reais:
+**Por quê:** Sistema usa MUITO código compartilhado per-sport (lib/market-tip-processor, lib/sport-mt-calib, lib/league-tier, propagators MT, settle paths, hierarchy de envs `<SPORT>_<PARAM>`). Bug numa lib afeta TODOS os sports que chamam. Casos reais:
 
 - **2026-05-07 LoL UNDER 2.5 leak** (momentum hardcoded 0.03 em bot.js underfitting regime atual). User: "verifique CS e Dota também" → audit revelou **CS2/Dota2/Val compartilhavam pricingLib lol-markets** + tinham MESMO bug arquitetural (momentum hardcoded 0.04 + mapProbFromSeries momentum=0). Bonus: CS2 live momentum=0.03 vs scanMarkets 0.04 = inconsistência interna. Fix `95cc4a0` cobre TODOS via `<SPORT>_MOMENTUM_<TIER>` env hierarchy. Sem cross-check, fix seria só LoL e bug permaneceria latente nos outros 3.
 - **2026-05-07 P2 violators re-audit**. User: "verifique se shadow está puro" → re-audit do mesmo princípio P2 (já com 5 fixes em wave 1) encontrou **3 violators adicionais** (ev-calibration, league-trust, mt-auto-promote) que tinham padrão similar mas não foram pegos no audit inicial. Wave 2 essencial.
@@ -290,7 +290,7 @@ Use env opt-out `<COMPONENT>_REAL_ONLY=true` (default) para preservar comportame
 
 **Anti-patterns (NÃO fazer):**
 
-- ❌ Fechar fix do sport X sem grep mínimo nos arquivos compartilhados (`lib/market-tip-processor`, `lib/calibration`, propagators)
+- ❌ Fechar fix do sport X sem grep mínimo nos arquivos compartilhados (`lib/market-tip-processor`, `lib/sport-mt-calib`, propagators)
 - ❌ Assumir "bug é único deste sport" sem evidência (default suspeito é o oposto)
 - ❌ Fix per-sport quando código é compartilhado — duplica fix e gera inconsistência
 - ❌ "Não tenho tempo de checar os outros" — custo de cross-check é < 1min vs custo de bug latente em prod
