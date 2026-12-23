@@ -13798,9 +13798,7 @@ setInterval(load, 60000);
     return;
   }
 
-  // GET /admin/tennis-calib-meta — expõe fittedAt + sides/tiers do tennis-markov-calib.json
-  // atual (file persistido), pra validar quando refresh-isotonics terminou e se schema
-  // v2.1 side-aware foi aplicado.
+  // GET /admin/tennis-calib-meta — date and numbers of the calibration in lib/tennis-markov-calib.js
   if (p === '/admin/tennis-calib-meta' && req.method === 'GET') {
     if (!requireAdmin(req, res)) return;
     try {

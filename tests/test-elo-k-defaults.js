@@ -46,7 +46,7 @@ module.exports = function (t) {
 
   t.test('tennis-ml Elo K defaults 48/32 over 40 games (overall rating)', () => {
     const { computeEloFromDB } = require('../lib/tennis-ml');
-    assertK(kSteps(computeEloFromDB, (m, n) => m.get(n).overall, 'tennis', 40), 48, 32);
+    assertK(kSteps(computeEloFromDB, (m, n) => m.get(n.toLowerCase()).overall, 'tennis', 40), 48, 32);
   });
 
   t.test('lol-model Elo uses kBase 64 (first match → +32, no margin, ~no decay)', () => {

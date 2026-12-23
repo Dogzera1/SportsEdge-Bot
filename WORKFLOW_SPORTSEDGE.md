@@ -487,16 +487,14 @@ Refit nightly via `scripts/refresh-all-isotonics.js` (cron `NIGHTLY_RETRAIN_AUTO
 - PRE_raw: ROI -2.2% / Brier 0.253 / ECE 0.165
 - POST_calib: ROI **+12.4%** / Brier 0.222 / ECE **0.054** (-67%)
 
-### 3.3 Markov shrink universal
+### 3.3 Calibração do Markov de tênis
 
-Pós-isotonic, shrink linear em direção 0.5:
+Desde 2026-12-23 o tênis usa dois números por mercado, os mesmos para os dois lados da linha (somam 100%):
 ```
-pShrink = 0.5 + k * (pCalib - 0.5)
+logit(p) = a + b * logit(pMarkov)
 ```
-- `k_handicapGames = 0.75` (audit 2026-05-04: gap -27.3pp em pModel 80%+)
-- `k_totalGames = 0.65` (audit: gap -37.2pp em pModel 65-70%)
-- Override via `TENNIS_MARKOV_SHRINK_<MARKET>` env
-- Kill switch: `TENNIS_MARKOV_SHRINK_DISABLED=true`
+- Valores e origem em `lib/tennis-markov-calib.js` (não lê mais `tennis-markov-calib.json`)
+- Kill switch: `TENNIS_MARKOV_CALIB_DISABLED=true`
 
 ### 3.4 EV → ROI calibration
 

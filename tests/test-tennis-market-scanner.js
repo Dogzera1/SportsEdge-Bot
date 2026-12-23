@@ -34,8 +34,7 @@ module.exports = function runTests(t) {
   });
 
   t.test('totalGames over com pOver favorável (calib disabled)', () => {
-    // Markov calib (lib/tennis-markov-calib.json) é aggressive — comprime
-    // qualquer pRaw pra ~0.40. Disable temporariamente pra testar pricing puro.
+    // Without the calibration, to test the pricing alone.
     const prev = process.env.TENNIS_MARKOV_CALIB_DISABLED;
     process.env.TENNIS_MARKOV_CALIB_DISABLED = 'true';
     try {

@@ -19954,29 +19954,9 @@ async function pollTennis(runOnce = false) {
                 })();
                 // Auto-guard wired: env > DB auto > default 1.50 (shadow leak <1.5).
                 const { minOdd: minOddTn, maxOdd: maxOddTn } = _resolveMtOddBounds('tennis', { defaultMinOdd: 1.50 });
-                // 2026-04-29 Sprint 2.1: gender-aware games shrink. Audit 7d:
-                // ATP men's non-Slam Bo3 totalGames OVER -23.7% n=73 vs WTA +5%.
-                // Detecção tour: presença de 'WTA' (caixa qualquer, com/sem 125k)
-                // → wta. ATP/Challenger sem WTA → atp. Slam (Bo5) sem shrink (sample
-                // misto + Markov calibra melhor em Slam por baseline mais sólido).
-                let _gamesScale = 1.0;
-                try {
-                  const lg = String(match.league || '');
-                  const isWta = /\bWTA\b/i.test(lg);
-                  const isAtp = !isWta && (/\bATP\b/i.test(lg) || /\bChallenger\b/i.test(lg));
-                  if (isAtp && tnBestOfForScan === 3) {
-                    _gamesScale = parseFloat(process.env.TENNIS_ATP_NONSLAM_GAMES_SCALE || '0.95');
-                  }
-                } catch (_) {}
                 // 2026-05-04: shadow puro — captura tips com EV ≥ shadowMinEv (default 0)
                 // sem oddOk + sem maxEv. Override: TENNIS_SHADOW_MIN_EV.
                 const _tnShadowMinEv = parseFloat(process.env.TENNIS_SHADOW_MIN_EV ?? '0');
-                // 2026-05-17 (P3 unify): delega pra lib/tier-classifier (canonical).
-                const _tnTier = (() => {
-                  try {
-                    return require('./lib/tier-classifier').classifyTierString('tennis', match.league);
-                  } catch (_) { return null; }
-                })();
                 const _scanResultTn = scanTennisMarkets({
                   markov: tennisModelResult._markovMarkets,
                   aces: tennisModelResult._markovAces,
@@ -19989,16 +19969,10 @@ async function pollTennis(runOnce = false) {
                   bestOf: tnBestOfForScan,
                   minOdd: minOddTn,
                   maxOdd: maxOddTn,
-                  isLive: isLiveTennis,
-                  gamesScale: _gamesScale,
-                  tier: _tnTier,
                 });
                 stampPricedAt(_scanResultTn, markets);
                 let found = _scanResultTn.promotable || _scanResultTn;
                 const _shadowAllTn = _scanResultTn.shadow || found;
-                if (_gamesScale !== 1.0) {
-                  log('DEBUG', 'TENNIS-MARKET-SCAN', `${match.team1} vs ${match.team2} [${match.league}]: ATP non-Slam games shrink ×${_gamesScale.toFixed(2)} aplicado`);
-                }
                 // Correlation §12c: quando ≥2 market tips fire no mesmo match,
                 // aplica desconto de stake proporcional à correlação max com outra tip.
                 // Mitiga over-exposure (ex: ML+handicap+under todos no mesmo lado).
@@ -27471,9 +27445,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     } catch (e) { out.ev_calib = `err: ${e.message}`; }
     try {
       const tnCalib = require('./lib/tennis-markov-calib');
-      // Force reload: invalida cache TTL forçando reread do JSON.
-      if (tnCalib._invalidate) tnCalib._invalidate();
-      out.tennis_markov = tnCalib.getCalibMeta?.() || 'reload_only';
+      out.tennis_markov = tnCalib.getCalibMeta();
     } catch (e) { out.tennis_markov = `err: ${e.message}`; }
     try {
       const fbModel = require('./lib/football-poisson-trained');
@@ -29450,7 +29422,6 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     const path = require('path');
     const fs = require('fs');
     const calibFiles = [
-      { sport: 'tennis', file: 'tennis-markov-calib.json' },
       { sport: 'lol', file: 'lol-mt-calib.json' },
       { sport: 'cs', file: 'cs-mt-calib.json' },
     ];
