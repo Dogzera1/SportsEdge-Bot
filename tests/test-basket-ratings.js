@@ -4,7 +4,7 @@
 
 const assert = require('assert');
 const Database = require('better-sqlite3');
-const { annotateRest, fitRatings, predictRatings, sigmaFromResiduals, intervalCoverage, ratingsWalkForward,
+const { annotateRest, fitRatings, predictRatings, sigmaFromResiduals, recentBias, intervalCoverage, ratingsWalkForward,
   predictBasketRatingsMarkets, invalidateRatingsCache, MODEL_VERSION, loadBasketGames } =
   require('../lib/basket-ratings');
 
@@ -96,6 +96,30 @@ module.exports = function (t) {
     t.assert(near(sigmaFromResiduals(drift, { window: 200, minN: 100, fallback: 13 }), 5), 'only the last window');
   });
 
+  t.test('recent bias: mean of the last 200 residuals, shrunk by 50 games', () => {
+    t.assert(recentBias([]) === 0, 'no residual, no correction');
+    t.assert(near(recentBias(Array(50).fill(-6)), -3), '50 games: half');
+    t.assert(near(recentBias([...Array(500).fill(9), ...Array(200).fill(-5)]), -4), 'only the last 200');
+  });
+
+  t.test('totals follow a league-wide scoring drop; margins do not move with it', () => {
+    // Every game from round 6 on has 10 points less than the ratings of a 2-year half-life expect.
+    const drop = league(12, (h, a, r) => [103 + OFF[h] - DEF[a], 100 + OFF[a] - DEF[h]]
+      .map((p) => p - (r >= 6 ? 5 : 0)));
+    const opts = { fromMs: drop[0].ts + 30 * DAY, toMs: drop[drop.length - 1].ts + DAY, halfLifeDays: 730, lambda: 5 };
+    const { preds } = ratingsWalkForward(drop, opts);
+    const last = drop.slice(-10);
+    const mean = (fn) => last.reduce((x, g) => x + fn(g, preds.get(g.key)), 0) / last.length;
+    const rawBias = mean((g) => {
+      const fit = fitRatings(drop.filter((o) => o.ts < g.ts), { asOfMs: g.ts, halfLifeDays: 730, lambda: 5 });
+      return predictRatings(fit, g).totalMu - g.hs - g.as;
+    });
+    const bias = mean((g, p) => p.muT - g.hs - g.as);
+    t.assert(rawBias > 3, `the plain fit over-predicts: ${rawBias}`);
+    t.assert(Math.abs(bias) < rawBias / 2, `corrected ${bias} vs plain ${rawBias}`);
+    t.assert(Math.abs(mean((g, p) => p.muM - (g.hs - g.as))) < 1, 'margin untouched');
+  });
+
   t.test('interval coverage counts results inside ±0.674σ and ±1.282σ', () => {
     const rows = [0, 0.5, 1, 2].map((x) => ({ actual: x, mu: 0, sigma: 1 }));
     const c = intervalCoverage(rows);
@@ -109,7 +133,7 @@ module.exports = function (t) {
     invalidateRatingsCache();
     const db = toDb(games);
     const r = predictBasketRatingsMarkets(db, 'A', 'd', { nowMs: NOW });
-    t.assert(r.isCold === false && r.model === MODEL_VERSION && r.model === 'basket_ratings_v1', JSON.stringify(r));
+    t.assert(r.isCold === false && r.model === MODEL_VERSION && r.model === 'basket_ratings_v2', JSON.stringify(r));
     for (const k of ['totalMu', 'totalSigma', 'marginMu', 'marginSigma']) t.assert(Number.isFinite(r[k]), k);
     t.assert(r.marginMu > 0 && r.marginSigma > 0, 'a is the stronger side at home');
     const cold = predictBasketRatingsMarkets(db, 'a', 'zz', { nowMs: NOW });

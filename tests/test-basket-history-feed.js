@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { recordFinishedGames } = require('../lib/basket-ratings');
-const { getElo, updateMatch } = require('../lib/basket-elo');
+const { getElo, updateMatch, predictWin, rebuildRatings } = require('../lib/basket-elo');
 const { parseFinished } = require('../lib/espn-basket');
 
 const event = (over = {}) => ({ id: '401', date: '2026-12-20T03:00Z', season: { year: 2027, slug: 'regular-season' },
@@ -33,6 +33,29 @@ module.exports = function (t) {
       updateMatch(db, 'LA Clippers', 'Utah Jazz', 'LA Clippers', '2026-12-20 03:00:00');
       assert.strictEqual(getElo(db, 'Los Angeles Clippers').games, 1);
       assert.strictEqual(getElo(db, 'Los Angeles Lakers').games, 0);
+    });
+
+    t.test('Elo home edge: two equal teams, the home side wins 54% (NBA since 2024: 54%)', () => {
+      const elo = db.prepare(`INSERT INTO basket_elo (team_norm, team_raw, rating, games) VALUES (?, ?, 1500, 40)`);
+      elo.run('aa', 'Aa'); elo.run('bb', 'Bb');
+      assert.ok(Math.abs(predictWin(db, 'Aa', 'Bb').pHome - 0.543) < 0.001);
+    });
+
+    t.test('rebuildRatings: same ratings as the live updates plus the season pull, games kept', () => {
+      const ins = db.prepare(`INSERT INTO basket_match_history (espn_id, season, season_type, game_date, home_team,
+        away_team, home_team_norm, away_team_norm, home_score, away_score, home_won, league)
+        VALUES (?, ?, 'regular-season', ?, ?, ?, ?, ?, ?, ?, ?, 'nba')`);
+      db.exec('DELETE FROM basket_match_history; DELETE FROM basket_elo');
+      ins.run('1', 2026, '2026-03-01', 'Aa', 'Bb', 'aa', 'bb', 100, 90, 1);
+      updateMatch(db, 'Aa', 'Bb', 'Aa', '2026-03-01');
+      const before = getElo(db, 'Aa').rating;
+      db.prepare('UPDATE basket_elo SET rating = 1700').run();
+      assert.strictEqual(rebuildRatings(db).updated, 2);
+      assert.ok(Math.abs(getElo(db, 'Aa').rating - before) < 1e-9, 'one season: the live rating');
+      ins.run('2', 2027, '2026-10-21', 'Cc', 'Dd', 'cc', 'dd', 90, 100, 0);
+      rebuildRatings(db);
+      assert.ok(Math.abs(getElo(db, 'Aa').rating - (1500 + (before - 1500) * 0.75)) < 1e-9, 'pulled 25% to 1500');
+      assert.strictEqual(getElo(db, 'Aa').games, 1);
     });
 
     t.test('trained model: a params file with the old isotonic blocks no longer yields certainty', () => {

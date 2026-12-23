@@ -9620,7 +9620,7 @@ setInterval(load, 10000);
 
   // GET /basket-trained-markets?home=X&away=Y[&start=ISO]
   // Retorna { totalMu, totalSigma, marginMu, marginSigma, isCold, model } pra MT pricing
-  // (lib/basket-ratings, basket_ratings_v1; fit cacheado, ver predictBasketRatingsMarkets).
+  // (lib/basket-ratings; fit cacheado, ver predictBasketRatingsMarkets).
   // start = início do jogo, pra marcar back-to-back. Usado pelo runAutoBasket → scanBasketMarkets.
   if (p === '/basket-trained-markets') {
     const home = parsed.query.home || '';
