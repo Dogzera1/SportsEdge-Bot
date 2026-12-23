@@ -97,8 +97,13 @@ function parseYears(argv) {
     const m = a.match(/^--year=(\d{4})$/);
     if (m) years.push(parseInt(m[1], 10));
   }
-  if (!years.length) years.push(new Date().getFullYear());
-  return years;
+  return years.length ? years : currentYears();
+}
+
+/** The current season, plus the last one while its late games are still being filed. */
+function currentYears(now = new Date()) {
+  const y = now.getUTCFullYear();
+  return now.getUTCMonth() === 0 ? [y, y - 1] : [y];
 }
 
 // ── CSV streaming parser ──────────────────────────────────────────────────
@@ -280,7 +285,8 @@ async function syncOracleselixirYears({ db, years, logger = null }) {
   const PLAYER_POSITIONS = new Set(['top', 'jng', 'mid', 'bot', 'sup']);
   const yearsResults = [];
 
-  for (const year of years) {
+  const failed = [];
+  const syncYear = async (year) => {
     log('INFO', `── ${year} ──`);
     const url = await resolveYearUrl(year);
     let header = null, colIdx = new Map();
@@ -343,7 +349,12 @@ async function syncOracleselixirYears({ db, years, logger = null }) {
     const pc = db.prepare('SELECT COUNT(*) AS n FROM oracleselixir_players WHERE year = ?').get(year);
     log('INFO', `  DB count year ${year}: games=${gc.n} players=${pc.n}`);
     yearsResults.push({ year, gamesRows: gc.n, playerRows: pc.n, insertedTeam, insertedPlayer });
+  };
+  // One file refused by the Drive quota must not hold back the others.
+  for (const year of years) {
+    try { await syncYear(year); } catch (e) { failed.push(`${year}: ${e.message}`); log('WARN', `  ${year} failed: ${e.message}`); }
   }
+  if (failed.length) throw new Error(failed.join(' | '));
 
   return {
     years: yearsResults,
@@ -365,7 +376,7 @@ async function main() {
   console.log(`\nDone. ${r.totalGames} games + ${r.totalPlayers} players upserted em ${r.ms}ms.`);
 }
 
-module.exports = { syncOracleselixirYears };
+module.exports = { syncOracleselixirYears, currentYears };
 
 if (require.main === module) {
   main().catch(e => { console.error('ERR:', e.message); process.exit(1); });

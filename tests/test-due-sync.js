@@ -45,6 +45,14 @@ module.exports = async function (t) {
     t.assert(runSyncWhenDue(db, { name: 'good', tag: 'TEST', script: 'none.js', everyDays: 1 }) === null, 'not due');
   });
 
+  await t.test('runSyncWhenDue: a hung script is killed and the job can start again', async () => {
+    const db = newDb();
+    await runScript(db, 'hung', 'setInterval(() => {}, 1000)', { maxRunMs: 300 });
+    t.assert(isSyncDue(db, 'hung', 1), 'no date stored');
+    const { child } = await runScript(db, 'hung', 'process.exit(0)');
+    t.assert(child !== null, 'not stuck as running');
+  });
+
   await t.test('runSyncWhenDue: a failure stores nothing, so the next check tries again', async () => {
     const db = newDb();
     await runScript(db, 'bad', 'process.exit(1)', { onDone: () => { throw new Error('must not run'); } });

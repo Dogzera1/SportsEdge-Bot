@@ -1330,10 +1330,11 @@ function _setIntervalJittered(fn, baseMs, jitterMs = 60000) {
 // overdue check: the last run is persisted in `settings`, so a cron more than 26h
 // stale runs on the next tick regardless of the hour, and survives restarts.
 const _DAILY_CRON_OVERDUE_MS = 26 * 60 * 60 * 1000;
-function _isDailyCronOverdue(name) {
+const _WEEKLY_CRON_OVERDUE_MS = 7 * 24 * 60 * 60 * 1000 + 2 * 60 * 60 * 1000;
+function _isDailyCronOverdue(name, maxAgeMs = _DAILY_CRON_OVERDUE_MS) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(`cron_last_run_${name}`);
   const lastMs = row ? Date.parse(row.value) : NaN;
-  return !Number.isFinite(lastMs) || Date.now() - lastMs > _DAILY_CRON_OVERDUE_MS;
+  return !Number.isFinite(lastMs) || Date.now() - lastMs > maxAgeMs;
 }
 function _markDailyCronRun(name) {
   db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
@@ -12590,10 +12591,10 @@ async function handleAdmin(token, chatId, command, callerSport = 'esports') {
     try {
       const before = db.prepare(`SELECT COUNT(*) AS p FROM oracleselixir_players`).get().p;
       const beforeG = db.prepare(`SELECT COUNT(*) AS g FROM oracleselixir_games`).get().g;
-      await send(token, chatId, `⏳ OE sync iniciado (anos 2025+2026, CSV streamado)...\n\nAntes: ${beforeG} games, ${before} players.\n\n_Pode levar 5-10min total — vai te avisar quando terminar._`);
-      const { syncOracleselixirYears } = require('./scripts/sync-oracleselixir');
+      await send(token, chatId, `⏳ OE sync iniciado (temporada atual, CSV streamado)...\n\nAntes: ${beforeG} games, ${before} players.\n\n_Pode levar 5-10min total — vai te avisar quando terminar._`);
+      const { syncOracleselixirYears, currentYears } = require('./scripts/sync-oracleselixir');
       // Roda em background (não bloqueia o handler)
-      syncOracleselixirYears({ db, years: [2025, 2026], logger: (lvl, msg) => log(lvl, 'OE-SYNC', msg) })
+      syncOracleselixirYears({ db, years: currentYears(), logger: (lvl, msg) => log(lvl, 'OE-SYNC', msg) })
         .then(r => {
           const after = db.prepare(`SELECT COUNT(*) AS p FROM oracleselixir_players`).get().p;
           const afterG = db.prepare(`SELECT COUNT(*) AS g FROM oracleselixir_games`).get().g;
@@ -16583,8 +16584,14 @@ async function fetchEspnTennisRankings() {
       tennisData.getRankings('atp', 250).catch(() => []),
       tennisData.getRankings('wta', 250).catch(() => [])
     ]);
-    espnTennisCache = { atp, wta, ts: Date.now() };
-    log('INFO', 'ESPN-TENNIS', `Rankings: ATP ${atp.length} | WTA ${wta.length}`);
+    // An empty answer is a failed fetch: keep the last list and ask again in 10 min, not in 3h.
+    const complete = atp.length > 0 && wta.length > 0;
+    espnTennisCache = {
+      atp: atp.length ? atp : espnTennisCache.atp,
+      wta: wta.length ? wta : espnTennisCache.wta,
+      ts: complete ? Date.now() : Date.now() - ESPN_TENNIS_TTL + 10 * 60 * 1000,
+    };
+    log(complete ? 'INFO' : 'WARN', 'ESPN-TENNIS', `Rankings: ATP ${atp.length} | WTA ${wta.length}`);
   } catch(e) {
     log('WARN', 'ESPN-TENNIS', `Falha rankings: ${e.message}`);
   }
@@ -26642,10 +26649,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     const targetDay = parseInt(process.env.STALE_BLOCKS_AUDIT_DAY_OF_WEEK || '2', 10) || 2; // 2=Tue
     const targetHour = parseInt(process.env.STALE_BLOCKS_AUDIT_HOUR_UTC || '15', 10) || 15;
     const now = new Date();
-    if (now.getUTCDay() !== targetDay || now.getUTCHours() !== targetHour) return;
+    if ((now.getUTCDay() !== targetDay || now.getUTCHours() !== targetHour) && !_isDailyCronOverdue('stale_blocks_audit', _WEEKLY_CRON_OVERDUE_MS)) return;
     const today = now.toISOString().slice(0, 10);
     if (_lastStaleBlocksAuditDay === today) return;
     _lastStaleBlocksAuditDay = today;
+    _markDailyCronRun('stale_blocks_audit');
     const minN = parseInt(process.env.STALE_BLOCKS_MIN_N || '20', 10) || 20;
     try {
       const findings = { league: [], ml_league: [], mt_market_league: [], mt_runtime: [] };
@@ -26713,10 +26721,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     if (isMemCritical()) return;
     const targetHour = parseInt(process.env.RECONCILIATION_HOUR_UTC || '8', 10) || 8;
     const now = new Date();
-    if (now.getUTCHours() !== targetHour) return;
+    if (now.getUTCHours() !== targetHour && !_isDailyCronOverdue('reconciliation')) return;
     const today = now.toISOString().slice(0, 10);
     if (_lastReconciliationDay === today) return;
     _lastReconciliationDay = today;
+    _markDailyCronRun('reconciliation');
     try {
       const { runReconciliation, renderReconciliationDM } = require('./lib/reconciliation');
       const days = parseInt(process.env.RECONCILIATION_DAYS || '14', 10) || 14;
@@ -26753,10 +26762,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     if (isMemCritical()) return;
     const targetHour = parseInt(process.env.MATCH_RESULT_SOURCES_CLEANUP_HOUR_UTC || '5', 10) || 5;
     const now = new Date();
-    if (now.getUTCHours() !== targetHour) return;
+    if (now.getUTCHours() !== targetHour && !_isDailyCronOverdue('match_result_sources_cleanup')) return;
     const today = now.toISOString().slice(0, 10);
     if (_lastMatchResultSourcesCleanupDay === today) return;
     _lastMatchResultSourcesCleanupDay = today;
+    _markDailyCronRun('match_result_sources_cleanup');
     try {
       // 2026-05-19: lowered default 30→3, floor 7→1. Table cresce ~750k rows/dia
       // (audit log Railway 19/05: 2.258M rows = 95% do DB 669MB). Retention 30d
@@ -26973,7 +26983,8 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   // Persistent calib gap tracker — buckets com gap >=15pp por N runs consecutivos
   // viram disabled via market_tips_runtime_state (mesma tabela do ROI guard).
   // Roda junto do daily validation alert.
-  const _persistentCalibGapCount = new Map(); // 'sport|market' → consecutive_run_count
+  // Kept on disk: 3 daily runs never happen between two restarts.
+  const _persistentCalibGapCount = require('./lib/dm-cooldown-store').map('calib_gap_runs'); // 'sport|market' → runs
 
   // MT calib validation daily — DM admins quando bucket flagged (gap >=10pp).
   // Roda diário 9h UTC. Default ON; opt-out MT_VALIDATION_DM_DISABLED=true.
@@ -26984,8 +26995,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     const now = new Date();
     const today = now.toISOString().slice(0, 10);
     if (_lastValidationDay === today) return;
-    if (now.getUTCHours() !== 9) return;
+    if (now.getUTCHours() !== 9 && !_isDailyCronOverdue('mt_calib_validation')) return;
     _lastValidationDay = today;
+    _markDailyCronRun('mt_calib_validation');
     try {
       const adminKey = process.env.ADMIN_KEY || '';
       const data = await serverGet('/admin/mt-calib-validation?days=90&min_n=10', null, {
@@ -28215,7 +28227,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   setTimeout(() => runLolFreshnessCycle().catch(() => {}), 30 * 60 * 1000); // 30min pós-boot
 
   // Background data syncs, each by the date of its last success (lib/due-sync). The boot delays spread the load.
-  // CS history is not here: /sync-pandascore-results already brings every CS match.
+  // CS history is not here: /sync-pandascore-results (shadow settle cycle, at least every 6h) brings every CS match.
   const { runSyncWhenDue } = require('./lib/due-sync');
   const HISTORY_OVERLAP_MS = 7 * 24 * 60 * 60 * 1000; // results PandaScore closes or corrects late
   const historySync = (game) => ({
@@ -28231,8 +28243,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     [40, historySync('lol')],
     [60, { // the LoL kills scanner has no roster, so no tip, without it
       name: 'oracleselixir', tag: 'HIST-OE', everyDays: 1, script: 'scripts/sync-oracleselixir.js',
-      args: () => ['--year=2025', '--year=2026'],
-      onDone: () => require('./lib/oracleselixir-player-features').invalidateCache(),
+      onDone: () => {
+        require('./lib/oracleselixir-player-features').invalidateCache();
+        const n = require('./lib/lol-champ-stats').refreshChampStats(db);
+        log('INFO', 'HIST-OE', `champion win rates: ${n} champion-role rows`);
+      },
     }],
     [110, {
       name: 'dota_heroes', tag: 'HIST-DOTA-HEROES', everyDays: 7, script: 'scripts/sync-opendota-heroes.js',
@@ -28291,6 +28306,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   // Market tips shadow settlement: cron 30min, cruza market_tips_shadow com match_results.
   // Pre-sync garante match_results fresco independente do settleCompletedTips cron
   // (que roda em intervalo diferente e pode atrasar).
+  let _lastCsResultsMs = 0;
   const runShadowSettle = async () => {
     try {
       // Pre-sync tennis + football (sources externas) antes de tentar settlar.
@@ -28312,14 +28328,17 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       } catch (_) {}
       try {
         // Esports pre-sync (series score "Bo3 2-1" in match_results): LoL/Valorant/Dota from
-        // quota-free sources; PandaScore (1000 req/h free tier) only for CS, and only while a
-        // CS tip is waiting for a result.
+        // quota-free sources; PandaScore (1000 req/h free tier) only for CS: every cycle while a CS tip
+        // waits for a result, else every 6h, because the CS Elo and form read the same rows.
         await serverGet(`/sync-esports-free-results?days=5`, 'esports', adminHdr).catch(() => {});
         const _csPending = db.prepare(`
           SELECT (SELECT COUNT(*) FROM tips WHERE sport IN ('cs','cs2') AND result IS NULL AND COALESCE(archived,0)=0)
                + (SELECT COUNT(*) FROM market_tips_shadow WHERE sport IN ('cs','cs2') AND result IS NULL) n
         `).get().n;
-        if (_csPending > 0) await serverGet(`/sync-pandascore-results?days=5&games=csgo`, 'esports', adminHdr).catch(() => {});
+        if (_csPending > 0 || Date.now() - _lastCsResultsMs > 6 * 60 * 60 * 1000) {
+          _lastCsResultsMs = Date.now();
+          await serverGet(`/sync-pandascore-results?days=5&games=csgo`, 'esports', adminHdr).catch(() => {});
+        }
       } catch (_) {}
 
       try {
@@ -28756,10 +28775,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     if (/^(0|false|no)$/i.test(String(process.env.GATE_OPT_WEEKLY_AUTO || ''))) return;
     if (!ADMIN_IDS.size) return;
     const now = new Date();
-    if (now.getDay() !== 0 || now.getHours() !== 10) return; // Domingo 10h local
+    if ((now.getDay() !== 0 || now.getHours() !== 10) && !_isDailyCronOverdue('gate_optimizer', _WEEKLY_CRON_OVERDUE_MS)) return; // Domingo 10h local
     const today = now.toISOString().slice(0, 10);
     if (_lastGateOptDay === today) return;
     _lastGateOptDay = today;
+    _markDailyCronRun('gate_optimizer');
     try {
       const { runGateOptimizer } = require('./lib/gate-optimizer');
       const r = runGateOptimizer(db, { days: 90 });
@@ -28795,10 +28815,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     // 2026-05-25 audit-banco P1-2: OLAP heavy (sport×market×bucket scan tips real).
     if (isMemCritical()) { log('INFO', 'KELLY-AUTO-TUNE', 'mem_critical — defer'); return; }
     const now = new Date();
-    if (now.getHours() !== 8) return;
+    if (now.getHours() !== 8 && !_isDailyCronOverdue('kelly_auto_tune')) return;
     const today = now.toISOString().slice(0, 10);
     if (_lastKellyTuneDay === today) return;
     _lastKellyTuneDay = today;
+    _markDailyCronRun('kelly_auto_tune');
     try {
       const { runKellyAutoTune } = require('./lib/kelly-auto-tune');
       const r = runKellyAutoTune(db, {});
@@ -29086,10 +29107,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   async function runRoiDriftCusumDaily() {
     if (/^(1|true|yes)$/i.test(String(process.env.ROI_CUSUM_DISABLED || ''))) return;
     const now = new Date();
-    if (now.getHours() !== 9) return;
+    if (now.getHours() !== 9 && !_isDailyCronOverdue('roi_cusum')) return;
     const today = now.toISOString().slice(0, 10);
     if (_lastRoiCusumDay === today) return;
     _lastRoiCusumDay = today;
+    _markDailyCronRun('roi_cusum');
     try {
       const { runRoiDriftCusum } = require('./lib/roi-drift-cusum');
       const k = parseFloat(process.env.ROI_CUSUM_K || '0.5');
@@ -29676,10 +29698,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     const dow = parseInt(process.env.P2_COMPLIANCE_DOW || '1', 10);
     const hourUtc = parseInt(process.env.P2_COMPLIANCE_HOUR_UTC || '14', 10);
     const now = new Date();
-    if (now.getUTCDay() !== dow || now.getUTCHours() !== hourUtc) return;
+    if ((now.getUTCDay() !== dow || now.getUTCHours() !== hourUtc) && !_isDailyCronOverdue('p2_compliance', _WEEKLY_CRON_OVERDUE_MS)) return;
     const isoWeek = `${now.getUTCFullYear()}-W${Math.ceil((now.getUTCDate() + 6 - now.getUTCDay()) / 7)}`;
     if (_lastP2ComplianceWeek === isoWeek) return;
     _lastP2ComplianceWeek = isoWeek;
+    _markDailyCronRun('p2_compliance');
     try {
       const _isOk = (envName, defaultVal = 'true') =>
         !/^(0|false|no)$/i.test(String(process.env[envName] ?? defaultVal));
@@ -29752,10 +29775,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     const hourUtc = parseInt(process.env.READINESS_RETENTION_HOUR_UTC || '4', 10);
     const now = new Date();
     const { shouldRunDaily: _srdRet } = require('./lib/cron-stagger');
-    if (!_srdRet('readiness_retention', hourUtc, now)) return;
+    if (!_srdRet('readiness_retention', hourUtc, now) && !_isDailyCronOverdue('readiness_retention')) return;
     const today = now.toISOString().slice(0, 10);
     if (_lastReadinessRetentionDay === today) return;
     _lastReadinessRetentionDay = today;
+    _markDailyCronRun('readiness_retention');
     try {
       const { pruneReadinessCorrections } = require('./lib/readiness-learner');
       const r = pruneReadinessCorrections(db);
@@ -29780,10 +29804,11 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     const hourUtc = parseInt(process.env.BANKROLL_RECONCILE_HOUR_UTC || '4', 10);
     const now = new Date();
     const { shouldRunDaily: _srdRecon } = require('./lib/cron-stagger');
-    if (!_srdRecon('bankroll_reconcile', hourUtc, now)) return;
+    if (!_srdRecon('bankroll_reconcile', hourUtc, now) && !_isDailyCronOverdue('bankroll_reconcile')) return;
     const today = now.toISOString().slice(0, 10);
     if (_lastBankrollReconcileDay === today) return;
     _lastBankrollReconcileDay = today;
+    _markDailyCronRun('bankroll_reconcile');
     try {
       const { reconcileBankrollDrift, logDrifts } = require('./lib/bankroll-reconciliation');
       const threshold = parseFloat(process.env.BANKROLL_RECONCILE_THRESHOLD || '0.10');
