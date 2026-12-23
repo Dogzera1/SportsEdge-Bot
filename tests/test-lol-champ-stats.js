@@ -16,12 +16,12 @@ function newDb(games) {
       ins.run('Lose', p, '2026-12-20 10:00:00', 0, '16.24');
     }
   }
-  ins.run('Past', 'top', '2026-10-01 10:00:00', 1, '16.19');
+  ins.run('Past', 'top', '2026-09-01 10:00:00', 1, '16.17');
   return db;
 }
 
 module.exports = function (t) {
-  t.test('refreshChampStats: replaces the table with the last 45 days of play, by role', () => {
+  t.test('refreshChampStats: replaces the table with the last 90 days of play, by role', () => {
     const db = newDb(200);
     assert.strictEqual(refreshChampStats(db), 10);
     const get = (c, r) => db.prepare('SELECT wins, total FROM pro_champ_stats WHERE champion = ? AND role = ?').get(c, r);
