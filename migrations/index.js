@@ -3943,6 +3943,13 @@ const migrations = [
       `);
     },
   },
+  {
+    id: '150_pinnacle_odds_max_stake',
+    up(db) {
+      // Pinnacle's limit says how much it trusts the price: a segment to read CLV and ROI by.
+      addColumnIfMissing(db, 'pinnacle_odds', 'max_stake', 'max_stake REAL');
+    },
+  },
 ];
 
 // Migrations run in DECLARATION order, not ID order: on a DB with pending migrations an out-of-order

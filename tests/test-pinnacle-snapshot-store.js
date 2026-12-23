@@ -8,7 +8,7 @@ const START = '2026-12-13T18:00:00Z';
 
 function freshDb() {
   const db = new Database(':memory:');
-  migrations.find((m) => m.id === '141_pinnacle_snapshot').up(db);
+  for (const id of ['141_pinnacle_snapshot', '150_pinnacle_odds_max_stake']) migrations.find((m) => m.id === id).up(db);
   return db;
 }
 function freshStore() {
@@ -55,6 +55,22 @@ module.exports = async function (t) {
       { designation: 'away', points: 4.5, price: -110 }] });
     const mv = await s.collectPinnacleSnapshot(db, { fetchJson: fakeFetch({ markets: [moved] }), nowMs: NOW + 1800000 });
     t.assert(same.inserted === 0 && mv.inserted === 1 && count(db) === 3, `${same.inserted} ${mv.inserted} ${count(db)}`);
+  });
+  await t.test('pinnacle-store: each price keeps the max stake Pinnacle took at it', async () => {
+    const db = freshDb();
+    const s = freshStore();
+    const at = (amount, price) => market({ limits: [{ amount, type: 'maxRiskStake' }],
+      prices: [{ designation: 'home', points: -4.5, price }] });
+    await s.collectPinnacleSnapshot(db, { fetchJson: fakeFetch({ markets: [at(500, -110)] }), nowMs: NOW });
+    await s.collectPinnacleSnapshot(db, { fetchJson: fakeFetch({ markets: [at(3000, -120)] }), nowMs: NOW + 900000 });
+    const got = db.prepare('SELECT max_stake FROM pinnacle_odds ORDER BY rowid').all().map((r) => r.max_stake);
+    t.assert(JSON.stringify(got) === '[500,3000]', JSON.stringify(got));
+  });
+  await t.test('pinnacle-store: a market without a limit stores NULL', async () => {
+    const db = freshDb();
+    await freshStore().collectPinnacleSnapshot(db, { fetchJson: fakeFetch(), nowMs: NOW });
+    const n = db.prepare('SELECT COUNT(*) n FROM pinnacle_odds WHERE max_stake IS NULL').get().n;
+    t.assert(n === 2, `null rows ${n}`);
   });
   await t.test('pinnacle-store: closed or started markets are skipped', async () => {
     const db = freshDb();
