@@ -20215,6 +20215,7 @@ async function pollTennis(runOnce = false) {
         // Elo and ranking fallbacks priced the raw model too: same Pinnacle anchor as the trained path.
         const _tennisFallback = !(tennisModelResult && tennisModelResult.confidence >= 0.4);
         if (_tennisFallback && mlResultTennis.factorCount >= 1 && Number.isFinite(mlResultTennis.modelP1)) {
+          mlResultTennis.rawModelP1 = mlResultTennis.modelP1;
           const _pA = require('./lib/edge-shrink').anchorTwoWay('tennis', 'ml', mlResultTennis.modelP1, o.t1, o.t2);
           mlResultTennis.modelP1 = _pA;
           mlResultTennis.modelP2 = 1 - _pA;
