@@ -18083,7 +18083,7 @@ Máximo 200 palavras.`;
 // Chamado pelo AUTO-DOTA principal pra cada match live com match.mapOdds.
 // Usa lib/dota-map-model pra calcular P(mapa atual) com live stats OpenDota/Steam RT.
 async function analyzeDotaMapTip(match, token) {
-  const { predictMapWinner, isMapLineFresh } = require('./lib/dota-map-model');
+  const { predictMapWinner, isMapLineFresh, isGameOnMap } = require('./lib/dota-map-model');
   const DOTA_MAP_MIN_EV = parseFloat(process.env.DOTA_MAP_MIN_EV || '8');
   const DOTA_MAP_MIN_CONF = parseFloat(process.env.DOTA_MAP_MIN_CONF || '0.5');
 
@@ -18138,6 +18138,12 @@ async function analyzeDotaMapTip(match, token) {
   if ((od.gameTime || 0) < 60) {
     log('DEBUG', 'AUTO-DOTA-MAP', `Skip: gameTime=${od.gameTime}s muito baixo (lobby/draft)`);
     analyzedDota.set(mapKey, { ts: now, tipSent: false, reason: 'lobby_or_draft' });
+    return;
+  }
+
+  // No cooldown on this skip: the next cycle may already see the new map running.
+  if (!isGameOnMap(db, od.matchId, mapN)) {
+    log('INFO', 'AUTO-DOTA-MAP', `Skip: mapa ${mapN} ${match.team1} vs ${match.team2} — jogo do OpenDota não é deste mapa`);
     return;
   }
 
