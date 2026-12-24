@@ -26797,10 +26797,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
     if (isBootstrap) _fbBootstrapDone = true;
     try {
       const adminKey = process.env.ADMIN_KEY || '';
-      // Target leagues expandido: 2ª divisões Europa + América Latina + ligas secundárias
-      // 2026-05-02: incluído top-5 EU + Brazilian Serie B (Brazil já cobre Serie A/B).
-      const targetLeagues = encodeURIComponent('Brazil,Sweden,Norway,Finland,Denmark,Poland,Japan,USA,Mexico,Russia,Romania,China,Ireland,Championship,League One,League Two,2.Bundesliga,Segunda,Serie B,Ligue 2,Pro League,Primeira Liga,Super Lig,Super League,Superliga,Eliteserien,Allsvenskan,Veikkausliiga,Ekstraklasa,Premier League,La Liga,LaLiga,Serie A,Bundesliga,Ligue 1');
-      const r = await serverPost(`/admin/train-football-poisson?min_games=8&years_back=3&target_leagues=${targetLeagues}`, {}, null,
+      // One year of results, not three: walk-forward log-loss 1.0195 vs 1.0257 on 26/27 (n=2410) and 1.0405 vs 1.0445
+      // on Jan-May 2026 (n=2785). Leagues: the server's own list, which has the Eredivisie.
+      const r = await serverPost('/admin/train-football-poisson?min_games=8&years_back=1', {}, null,
         adminKey ? { 'x-admin-key': adminKey } : {});
       if (r?.ok) {
         log('INFO', 'FB-RETRAIN', `${isBootstrap ? 'bootstrap' : 'weekly'}: ${r.totalMatches} matches, ${r.leaguesCount} leagues, ${r.teamsCount} teams`);
