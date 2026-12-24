@@ -17866,7 +17866,7 @@ load();
         'lib/lol-weights.json', 'lib/dota2-weights.json', 'lib/cs2-weights.json',
         'lib/valorant-weights.json', 'lib/tennis-weights.json',
         'lib/lol-model-isotonic.json', 'lib/tennis-model-isotonic.json',
-        'lib/dota2-isotonic.json', 'lib/cs2-isotonic.json',
+        'lib/dota2-isotonic.json', 'lib/cs2-isotonic.json', 'football-poisson-params.json',
       ];
       if (wantList) {
         const files = file ? [file] : KNOWN_FILES;
@@ -24727,6 +24727,8 @@ load();
       const fs = require('fs');
       const path = require('path');
       const outPath = path.join(path.dirname(DB_PATH), 'football-poisson-params.json');
+      // The weekly retrain overwrites it, and a bad run left nothing to go back to (2026-12-23).
+      require('./lib/model-backup').backupBeforeWrite(outPath);
       fs.writeFileSync(outPath, JSON.stringify(output, null, 2));
       // 2026-05-02: invalida cache em memória pra forçar re-load no próximo
       // predictFootball*. Sem isso, TTL 30min servia params antigos por meia
