@@ -18083,7 +18083,7 @@ Máximo 200 palavras.`;
 // Chamado pelo AUTO-DOTA principal pra cada match live com match.mapOdds.
 // Usa lib/dota-map-model pra calcular P(mapa atual) com live stats OpenDota/Steam RT.
 async function analyzeDotaMapTip(match, token) {
-  const { predictMapWinner, isMapLineFresh, isGameOnMap } = require('./lib/dota-map-model');
+  const { predictMapWinner, isMapLineFresh, isGameOnMap, mapRawGapPp, MAP_MAX_RAW_GAP_PP } = require('./lib/dota-map-model');
   const DOTA_MAP_MIN_EV = parseFloat(process.env.DOTA_MAP_MIN_EV || '8');
   const DOTA_MAP_MIN_CONF = parseFloat(process.env.DOTA_MAP_MIN_CONF || '0.5');
 
@@ -18195,19 +18195,16 @@ async function analyzeDotaMapTip(match, token) {
   }
   const stakeAdj = String(riskAdj.units.toFixed(1).replace(/\.0$/, '')) + 'u';
 
-  // 2026-04-28: divergence gate + EV ceiling antes de definir conf. Antes
-  // hardcoded `EV >= 15 → ALTA` sem proteção contra modelP overshoot vs
-  // Pinnacle implied. Adicionado check.
+  // Measured before the Pinnacle blend: a gap this wide has always been bad data so far (old line, wrong map).
+  const rawGapPp = mapRawGapPp(pred.p, o1, o2);
+  const maxRawGapPp = parseFloat(process.env.DOTA_MAP_MAX_DIVERGENCE_PP || MAP_MAX_RAW_GAP_PP);
+  if (rawGapPp > maxRawGapPp) {
+    log('WARN', 'AUTO-DOTA-MAP', `divergência ${rawGapPp.toFixed(1)}pp > ${maxRawGapPp}pp — Map ${mapN} ${match.team1} vs ${match.team2} rejeitada, conferir os dados`);
+    analyzedDota.set(mapKey, { ts: now, tipSent: false, reason: 'divergence_too_high' });
+    return;
+  }
+
   try {
-    const _impP1Dota = (1 / o1) / ((1 / o1) + (1 / o2));
-    const _impPickDota = pickDir === 't1' ? _impP1Dota : 1 - _impP1Dota;
-    const _divPpDota = (pickP - _impPickDota) * 100;
-    const _maxDivDota = parseFloat(process.env.DOTA_MAP_MAX_DIVERGENCE_PP || '20');
-    if (Math.abs(_divPpDota) > _maxDivDota) {
-      log('WARN', 'AUTO-DOTA-MAP', `divergência ${_divPpDota.toFixed(1)}pp > ${_maxDivDota}pp — Map ${mapN} ${match.team1} vs ${match.team2} rejeitada`);
-      analyzedDota.set(mapKey, { ts: now, tipSent: false, reason: 'divergence_too_high' });
-      return;
-    }
     // EV ceiling: descarta EV irreais (model error)
     const _evCeilingDota = parseFloat(process.env.DOTA_MAP_EV_CEILING || '40');
     if (pickEv > _evCeilingDota) {
@@ -18246,7 +18243,7 @@ async function analyzeDotaMapTip(match, token) {
   const _mlGatesDotaMap = [
     { gate: 'league_allowed', passed: true, value: match.league || null, threshold: 'isLeagueBlocked(dota2,ML)=false' },
     { gate: 'map_ev_ceiling', passed: true, value: +pickEv.toFixed(1), threshold: parseFloat(process.env.DOTA_MAP_EV_CEILING || '40') },
-    { gate: 'map_divergence', passed: true, value: 'within bound', threshold: parseFloat(process.env.DOTA_MAP_MAX_DIVERGENCE_PP || '20') },
+    { gate: 'map_divergence', passed: true, value: +rawGapPp.toFixed(1), threshold: maxRawGapPp },
     { gate: 'map_model_confidence', passed: true, value: +(pred.confidence ?? 0).toFixed(2), threshold: 'pred.confidence captured' },
   ];
   try {
