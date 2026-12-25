@@ -26078,34 +26078,17 @@ ROI realizado usa <code>profit_reais</code> se presente, senão <code>stake × (
     try {
       const daysRaw = parseInt(parsed.query.days);
       const daysBack = Number.isFinite(daysRaw) ? Math.max(1, Math.min(14, daysRaw)) : 3;
-      const { getFinishedMatches } = require('./lib/espn-soccer');
+      const { getFinishedMatches, storeFinishedMatches, WOMEN_LEAGUES } = require('./lib/espn-soccer');
       const matches = await getFinishedMatches({ daysBack, skipSettledDays: true });
-      let inserted = 0, skipped = 0;
-      const sample = [];
-      // 2026-05-01: wrap em transaction. Antes 156 INSERTs sequenciais geravam
-      // 12+ DB-SLOW WARNs (110-200ms cada) de fsync/journal flush por linha.
-      // Single commit reduz fsync overhead ~150×.
-      const txInsertEspn = db.transaction((rows) => {
-        for (const m of rows) {
-          try {
-            const matchId = `espn_${m.eventId}`;
-            const league = String(m.tournament || 'Football').slice(0, 120);
-            stmts.upsertMatchResultWithDate.run(
-              matchId, 'football',
-              m.home, m.away, m.winner, m.score, league, m.startIso
-            );
-            if (m.periods) stmts.mergeMatchResultPeriods.run(JSON.stringify(m.periods), matchId, 'football');
-            if (m.corners) stmts.mergeMatchResultCorners.run(JSON.stringify(m.corners), matchId, 'football');
-            try { stmts.insertMatchResultSource.run(matchId, 'football', 'espn', m.home, m.away, m.winner, m.score); } catch (_) {}
-            inserted++;
-            if (sample.length < 8) sample.push({ match_id: matchId, teams: `${m.home} vs ${m.away}`, winner: m.winner, score: m.score, league, at: m.startIso });
-          } catch (_) { skipped++; }
-        }
-      });
-      txInsertEspn(matches);
+      const { inserted, skipped, sample } = storeFinishedMatches(db, stmts, matches, 'football');
       const periodsFetched = await _fetchFootballHalvesForPending1H(matches);
       log('INFO', 'FOOTBALL-SYNC', `espn: ${inserted} matches upserted em ${daysBack}d (${skipped} skip, ${periodsFetched} halves)`);
       sendJson(res, { ok: true, source: 'espn', days_back: daysBack, inserted, skipped, periods_fetched: periodsFetched, total_fetched: matches.length, sample });
+      // After the response: the bot waits on it to settle the men's tips.
+      getFinishedMatches({ daysBack, skipSettledDays: true, leagues: WOMEN_LEAGUES })
+        .then((rows) => storeFinishedMatches(db, stmts, rows, 'football_women'))
+        .then((w) => log('INFO', 'FOOTBALL-SYNC', `espn women: ${w.inserted} upserted (${w.skipped} skip)`))
+        .catch((err) => log('ERROR', 'FOOTBALL-SYNC', `espn women: ${err.message}`));
     } catch (e) {
       log('ERROR', 'FOOTBALL-SYNC', `espn: ${e.message}`);
       sendJson(res, { ok: false, error: e.message }, 500);
