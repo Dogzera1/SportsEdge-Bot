@@ -628,6 +628,13 @@ require('./lib/betby-odds').onSnapshot((brand, chunks, atMs) => {
     require('./lib/betby-snapshot-store').recordSnapshot(db, brand, chunks, atMs);
   } catch (e) {
     log('WARN', 'BETBY-STORE', `${brand} snapshot not stored: ${e.message}`);
+    return;
+  }
+  // Women's football, shadow only and priced at auge: reads the prices stored just above.
+  try {
+    require('./lib/football-women').emitShadowTips(db, atMs);
+  } catch (e) {
+    log('WARN', 'FB-WOMEN', `emission failed: ${e.message}`);
   }
 });
 
@@ -5282,7 +5289,7 @@ async function _settleCompletedTipsInner() {
 const _SETTLE_NOTIFY_SPORT_PREF = {
   lol: 'esports', dota2: 'cs', esports: 'esports',
   cs: 'cs', cs2: 'cs', valorant: 'valorant',
-  tennis: 'tennis', football: 'football', basket: 'basket',
+  tennis: 'tennis', football: 'football', football_women: 'football', basket: 'basket',
   mma: 'mma', darts: 'darts', snooker: 'snooker',
   tt: 'tabletennis', tabletennis: 'tabletennis',
 };

@@ -74,7 +74,7 @@ module.exports = function (t) {
     const db = require('better-sqlite3')(':memory:');
     db.exec(`CREATE TABLE market_tips_shadow (id INTEGER PRIMARY KEY, sport TEXT, team1 TEXT, team2 TEXT, league TEXT,
       market TEXT, line REAL, side TEXT, odd REAL, created_at TEXT, match_start_at TEXT, meta_json TEXT, result TEXT,
-      close_odd REAL, clv_pct REAL, close_captured_at TEXT, clv_history TEXT)`);
+      close_odd REAL, clv_pct REAL, close_captured_at TEXT, clv_history TEXT, match_id_ref TEXT)`);
     return db;
   };
   const ins = (db, o) => db.prepare(`INSERT INTO market_tips_shadow (sport, team1, team2, market, line, side, odd,
