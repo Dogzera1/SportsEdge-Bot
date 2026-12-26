@@ -61,7 +61,9 @@ module.exports = function(t) {
     t.assert(postFix === true, `pós-fix esperado true, got ${postFix}`);
   });
 
-  t.test('expandAlias: LVL UP → Level UP', () => {
+  t.test('expandAlias: OpenDota names → PandaScore names', () => {
     t.assert(expandAlias('LVL UP') === 'level up', expandAlias('LVL UP'));
+    t.assert(expandAlias('Stray228 Team') === 'stray team', expandAlias('Stray228 Team'));
+    t.assert(expandAlias('Rostik Club') === 'rostik999 club', expandAlias('Rostik Club'));
   });
 };

@@ -94,5 +94,12 @@ module.exports = function runTests(t) {
     ];
     t.assert(ids(dedupMatchResults(rows, 'dota2')) === 'ps_1872355', ids(dedupMatchResults(rows, 'dota2')));
     t.assert(dedupMatchResults(rows, 'lol').length === 2, 'lol');
+    const other = dedupMatchResults([
+      row('ps_1882310', 'Stray Team', 'Avice Team', 'Stray Team', '2026-12-22 15:45:45'),
+      row('dota2_odseries_1181229', 'Stray228 Team', 'avice Team', 'Stray228 Team', '2026-12-22 15:29:27'),
+      row('ps_1885178', 'Cooman Club', 'Rostik999 Club', 'Rostik999 Club', '2026-12-23 21:55:44'),
+      row('dota2_odseries_1181549', 'Rostik Club', 'Cooman Club', 'Rostik Club', '2026-12-23 21:41:03'),
+    ], 'dota2');
+    t.assert(ids(other) === 'ps_1882310,ps_1885178', ids(other));
   });
 };
