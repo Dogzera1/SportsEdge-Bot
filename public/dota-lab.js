@@ -88,7 +88,8 @@ function dotaRenderMatch(root, d, { t1, t2, match }) {
   const odds = match ? match.odds : null;
   const pills = [match?.live ? labPill('AO VIVO ' + dotaScore(match.score), 'warn') : null,
     match?.bestOf ? labPill('Bo' + match.bestOf) : null, labPinPill(odds),
-    d.elo ? labPill(`Elo ${d.elo.elo1} vs ${d.elo.elo2}`) : labPill('sem Elo: histórico curto', 'warn')];
+    d.elo ? labPill(`Elo ${d.elo.elo1} vs ${d.elo.elo2} · ${labPct0(d.elo.p1)} x ${labPct0(1 - d.elo.p1)}`)
+      : labPill('sem Elo: histórico curto', 'warn')];
   const aiOut = el('div', { class: 'dl-ai-out' });
   const aiBtn = el('button', { class: 'dl-ai-btn' }, '🤖 Análise da IA');
   aiBtn.addEventListener('click', () => dotaExplain(aiBtn, aiOut, { team1: t1, team2: t2, blue: [], red: [] }));
