@@ -43,6 +43,15 @@ module.exports = async function (t) {
     t.assert(sent.length === 1 && /1\.59/.test(sent[0]) && /1\.52 \(-4\.4%\)/.test(sent[0]), JSON.stringify(sent));
   });
 
+  await t.test('tipster-watch: a slip without the sport icon is CS when the caption has 🟠', async () => {
+    const slip = { ...SLIP, sport: 'other' };
+    const sent = await run([msg(20700, 2, '🟠1 unidade')], { slip });
+    t.assert(sent.length === 1 && /\nCS, pré-jogo/.test(sent[0]), JSON.stringify(sent));
+    t.assert((await run([msg(20700, 2, '😅1 unidade')], { slip })).length === 0, 'other caption');
+    t.assert((await run([msg(20700, 2, '🟠1 unidade')], { slip: { ...slip, legs: 2 } })).length === 0, 'mixed double');
+    t.assert((await run([msg(20700, 2, '🟠1 unidade')], { slip: { ...slip, sport: 'dota2' } })).length === 0, 'icon wins');
+  });
+
   await t.test('tipster-watch: other sports, old tips, settled tips and afternoons are silent', async () => {
     t.assert((await run([msg(20700, 2)], { slip: { ...SLIP, sport: 'dota2' } })).length === 0, 'dota');
     t.assert((await run([msg(20700, 40)])).length === 0, 'old');

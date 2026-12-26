@@ -17,7 +17,8 @@ const { readSlip } = require('../lib/tipster-slip');
 const { CHANNEL, fetchBack } = require('../lib/tipster-channel');
 const { WATCH_FILE } = require('../lib/tipster-watch');
 const { augeQuote } = require('../lib/auge-quote');
-const { RULE, candidateTips, followsRule, augeRequest, profitUnits, summarize } = require('../lib/tipster-sim');
+const { RULE, candidateTips, withCaptionSport, followsRule, augeRequest, profitUnits,
+  summarize } = require('../lib/tipster-sim');
 
 const PARALLEL_READS = 3;
 const HOME_DIR = path.join(os.homedir(), 'sportsedge-backups', 'tipster-azulao');
@@ -100,7 +101,8 @@ async function main() {
   save();
 
   const db = new Database(path.join(__dirname, '..', 'sportsedge.db'), { readonly: true });
-  const bets = tips.map((t) => ({ ...t, slip: state.slips[t.id] })).filter((t) => t.slip?.isSlip && followsRule(t.slip))
+  const bets = tips.map((t) => ({ ...t, slip: withCaptionSport(state.slips[t.id], t) }))
+    .filter((t) => t.slip?.isSlip && followsRule(t.slip))
     .map((t) => ({ ...t, auge: augeOdd(db, t), mine: state.myOdds[t.id] || null }));
   db.close();
 
