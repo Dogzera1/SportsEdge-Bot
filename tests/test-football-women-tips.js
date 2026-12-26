@@ -131,6 +131,19 @@ module.exports = async function runTests(t) {
     t.assert(JSON.stringify(res) === JSON.stringify(['win', 'loss', null]), JSON.stringify(res));
   });
 
+  await t.test('football-women: ESPN names with a trailing space are cleaned in the tip and still settle', () => {
+    const now = Date.now(), db = seedDb(), start = now - 5 * HOUR;
+    addResult(db, 'football_women', 'Western Sydney ', 'Canberra United ', '2-0', start);
+    const [game] = women.loadGames(db, now);
+    addTip(db, { created_at: sqlTs(now - 20 * HOUR), match_start_at: iso(start), team1: game.home, team2: game.away,
+      market: 'ML', side: 'home' });
+    settleShadowTips(db);
+    const [row] = tipsOf(db);
+    db.close();
+    t.assert(row.team1 === 'Western Sydney' && row.team2 === 'Canberra United' && row.result === 'win',
+      JSON.stringify(row));
+  });
+
   await t.test("football-women: CLV is measured against auge's own price, without asking Pinnacle", async () => {
     const now = Date.now(), db = seedDb();
     addAugeEvent(db, now, [2.0, 3.5, 4]);
