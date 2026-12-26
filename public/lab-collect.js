@@ -1,13 +1,13 @@
 'use strict';
 // "Coletar dados" button of every /edge lab. The server runs the lab's syncs in the background (lib/lab-collect);
 // this shows each step until the run ends, also when the page is opened in the middle of one.
-// Uses the page's el(), csLoadWeek(), and valLoadWeek() / valPrefetch() from val-lab.js.
+// Uses the page's el() and csLoadWeek(), valLoadWeek() / valPrefetch() from val-lab.js, dotaLoadWeek() from dota-lab.js.
 
 const LAB_COLLECT_POLL_MS = 3000;
 const LAB_COLLECT_MARK = { waiting: '·', running: '…', ok: '✓', skipped: '–', failed: '✗' };
 const LAB_COLLECT = {
   draftLab: { lab: 'lol' },
-  dotaLab: { lab: 'dota' },
+  dotaLab: { lab: 'dota', onDone: () => dotaLoadWeek() },
   csLab: { lab: 'cs', onDone: () => csLoadWeek() },
   valLab: { lab: 'val', onStart: () => valPrefetch(), onDone: () => valLoadWeek() },
   tennisLab: { lab: 'tennis' },

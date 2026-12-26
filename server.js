@@ -5754,6 +5754,30 @@ const server = http.createServer(async (req, res) => {
     });
     return;
   }
+  // Dota Lab — live and upcoming matches with Pinnacle odds, and the results of the last days (display-only)
+  if (p === '/api/dota-week' && req.method === 'GET') {
+    try {
+      const { weekMatches, recentResults } = require('./lib/dota-lab');
+      const [panda, pin] = await Promise.all([getPandaScoreDotaMatches(), getPinnacleDotaMatches()]);
+      sendJson(res, { ok: true, matches: await weekMatches(panda, pin), results: recentResults(db) });
+    } catch (e) {
+      log('WARN', 'DOTA-LAB', `week err: ${e.message}`);
+      sendJson(res, { ok: false, error: 'week_failed' }, 500);
+    }
+    return;
+  }
+  // Dota Lab — one match's data: Elo, recent form and head to head (display-only)
+  if (p === '/api/dota-match' && req.method === 'GET') {
+    const { team1, team2 } = parsed.query;
+    if (!team1 || !team2) { sendJson(res, { ok: false, error: 'team1 and team2 required' }, 400); return; }
+    try {
+      sendJson(res, { ok: true, ...require('./lib/dota-lab').matchData(db, String(team1), String(team2)) });
+    } catch (e) {
+      log('WARN', 'DOTA-LAB', `match err: ${e.message}`);
+      sendJson(res, { ok: false, error: 'match_failed' }, 500);
+    }
+    return;
+  }
   // Dota Lab — team autocomplete (display-only)
   if (p === '/api/dota-teams' && req.method === 'GET') {
     try {
@@ -28884,7 +28908,7 @@ ROI realizado usa <code>profit_reais</code> se presente, senão <code>stake × (
     return;
   }
   // Lab scripts, loaded by /edge
-  if (p === '/val-lab.js' || p === '/lab-collect.js') {
+  if (p === '/val-lab.js' || p === '/dota-lab.js' || p === '/lab-collect.js') {
     fs.readFile(path.join(__dirname, 'public', p.slice(1)), 'utf8', (err, js) => {
       if (err) { res.writeHead(404); res.end(`${p.slice(1)} not found`); return; }
       res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });

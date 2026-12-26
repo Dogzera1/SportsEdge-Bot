@@ -1556,6 +1556,12 @@ details.lab-notes > summary { cursor: pointer; }
     <span class="dl-subtitle">times + heróis (ou cole um print) — win% calibrado com Elo e draft</span>
     <button class="btn" onclick="toggleDotaLab(false)" style="margin-left:auto;">✕ fechar</button>
   </div>
+  <div class="lab-section" style="margin-top:0">Partidas da semana · PandaScore, com odd da Pinnacle quando há</div>
+  <div id="dotaWeekNote" class="dl-gp-warn"></div>
+  <div id="dotaWeekList" class="csw-list"></div>
+  <div id="dotaMatchView"></div>
+  <div id="dotaResults" style="margin-bottom: var(--pad-5);"></div>
+  <div class="lab-section">Análise manual · times e draft</div>
   <datalist id="dotaTeamList"></datalist>
   <datalist id="dotaHeroList"></datalist>
   <div class="dl-body">
@@ -2950,7 +2956,7 @@ function toggleDotaLab(force) {
   if (!lab) return;
   const open = typeof force === 'boolean' ? force : !lab.classList.contains('open');
   lab.classList.toggle('open', open);
-  if (open) { toggleDraftLab(false); toggleValLab(false); }
+  if (open) { toggleDraftLab(false); toggleValLab(false); dotaLoadWeek(); }
 }
 
 (function initDotaLab() {
@@ -3686,6 +3692,7 @@ function dotaParsePrint(input) {
 startPolling();
 </script>
 <script src="/val-lab.js"></script>
+<script src="/dota-lab.js"></script>
 <script src="/lab-collect.js"></script>
 </body>
 </html>
