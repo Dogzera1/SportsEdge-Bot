@@ -2,7 +2,7 @@
 // lib/dota-lab — the Dota Lab's week list, collected results and match data.
 
 const Database = require('better-sqlite3');
-const { weekMatches, recentResults, matchData, seriesScore } = require('../lib/dota-lab');
+const { weekMatches, recentResults, matchData, liveDraft, seriesScore } = require('../lib/dota-lab');
 
 const at = (h) => new Date(Date.parse('2026-12-27T12:00:00Z') + h * 3600e3).toISOString();
 const ps = (id, team1, team2, h, extra = {}) => ({ id, team1, team2, time: at(h), status: 'upcoming', format: 'Bo3',
@@ -64,6 +64,27 @@ module.exports = async function (t) {
     t.assert(d.form.t1.w === 1 && d.form.t1.l === 1, JSON.stringify(d.form.t1));
     t.assert(d.form.t1.series.map(s => s.score.join('-')).join() === '2-1,0-2', JSON.stringify(d.form.t1.series));
     t.assert(d.h2h.t1Wins === 0 && d.h2h.t2Wins === 1 && d.elo === null, 'h2h, and no Elo under 5 games');
+  });
+
+  t.test('liveDraft: latest game of the pair, in team1/team2 order', () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE dota_hero_stats (hero_id INTEGER, localized_name TEXT);
+      CREATE TABLE dota_pro_players (account_id INTEGER, name TEXT);
+      INSERT INTO dota_hero_stats VALUES (1, 'Anti-Mage'), (2, 'Axe'); INSERT INTO dota_pro_players VALUES (7, 'Nine')`);
+    const game = (id, start, extra) => ({ match_id: id, activate_time: start, last_update_time: start + 600,
+      team_name_radiant: 'Team Spirit Academy', team_name_dire: 'V', radiant_score: 9, dire_score: 4, radiant_lead: 500,
+      game_time: 300, players: [], ...extra });
+    const games = [game(11, 1000), game(12, 5000, { players: [
+      { team: 1, team_slot: 2, hero_id: 0, account_id: 5 }, { team: 1, team_slot: 1, hero_id: 1, account_id: 7 },
+      { team: 0, team_slot: 1, hero_id: 2, name: 'Ax ' }] }),
+    game(13, 9000, { team_name_dire: 'Vici Gaming' })];
+    const d = liveDraft(db, games, 'V', 'Spirit Academy', 5660e3);
+    t.assert(d.matchId === '12' && !d.t1Radiant && !d.stale, JSON.stringify(d));
+    t.assert(JSON.stringify(d.picks.t1) === JSON.stringify([{ player: 'Nine', hero: 'Anti-Mage' },
+      { player: null, hero: null }]), JSON.stringify(d.picks.t1));
+    t.assert(d.picks.t2[0].player === 'Ax' && d.kills.t1 === 4 && d.goldLeadT1 === -500, 'team2, kills and gold');
+    t.assert(liveDraft(db, games, 'V', 'Spirit Academy', 6000e3).stale, 'a game that stopped updating');
+    t.assert(liveDraft(db, games, 'V', 'Falcons') === null, 'another pair');
   });
 
   t.test('seriesScore: reads the score, not the best-of', () => {

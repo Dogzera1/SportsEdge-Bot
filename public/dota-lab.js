@@ -1,13 +1,16 @@
 'use strict';
-// Dota Lab: week matches, one match's Elo, form and head to head, and the latest collected results (display-only).
+// Dota Lab: week matches, one match's live draft, Elo, form and head to head, and the latest collected results
+// (display-only).
 // Uses the page's lab helpers (el, labScoreboard, labDots...), valWeekOdds() from val-lab.js and dotaExplain().
 
-const dotaState = { open: null };
+const DOTA_DRAFT_POLL_MS = 30000;
+const dotaState = { open: null, draftTimer: null };
 
 const dotaScore = (s) => (s ? `${s[0]}-${s[1]}` : '');
 
 function dotaOpenTeams(t1, t2, match) {
   dotaState.open = { t1, t2, match };
+  document.getElementById('dotaMatchView').replaceChildren();
   document.getElementById('dota_blueTeam').value = t1;
   document.getElementById('dota_redTeam').value = t2;
   return dotaShowMatch();
@@ -93,11 +96,73 @@ function dotaRenderMatch(root, d, { t1, t2, match }) {
   const aiOut = el('div', { class: 'dl-ai-out' });
   const aiBtn = el('button', { class: 'dl-ai-btn' }, '🤖 Análise da IA');
   aiBtn.addEventListener('click', () => dotaExplain(aiBtn, aiOut, { team1: t1, team2: t2, blue: [], red: [] }));
+  const draft = match?.live ? document.getElementById('dotaDraft') || el('div', { id: 'dotaDraft' }) : null;
   root.replaceChildren(labScoreboard(t1, t2, odds, d.elo ? d.elo.p1 : null, 'Elo pré-jogo', pills),
+    ...(draft ? [draft] : []),
     el('div', { class: 'csw-cards flush' }, dotaFormCard(1, t1, d.form.t1), dotaFormCard(2, t2, d.form.t2),
       dotaH2hCard(d.h2h, t1, t2)),
     el('div', { class: 'dl-gp-ai' }, aiBtn, aiOut),
     el('div', { class: 'dl-gp-warn' }, '⚠ display-only — não é sinal de aposta'));
+}
+
+const dotaClock = (sec) => (sec < 0 ? 'antes do início'
+  : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`);
+
+/** Live draft card. Its analysis stays on screen through the refreshes of the same game. */
+function dotaRenderLiveDraft(root, d, { t1, t2 }) {
+  const heroes = (side) => d.picks[side].filter(p => p.hero);
+  const picked = heroes('t1').length + heroes('t2').length;
+  const col = (n) => el('div', { class: 'csw-card' },
+    el('h4', { class: `lab-t${n}` }, `${n === 1 ? t1 : t2} · ${(n === 1) === d.t1Radiant ? 'Radiant' : 'Dire'}`),
+    ...d.picks[`t${n}`].map(p => el('div', {}, el('b', {}, p.hero || 'ainda não escolheu'), el('span', { class: 'dl-gp-note' }, ` · ${p.player || '?'}`))));
+  const lead = d.goldLeadT1
+    ? `${d.goldLeadT1 > 0 ? t1 : t2} +${(Math.abs(d.goldLeadT1) / 1000).toFixed(1)}k de ouro` : '';
+  const old = root.dataset.game === d.matchId ? root.querySelector('.dota-draft-analysis') : null;
+  const out = old || el('div', { class: 'dota-draft-analysis' });
+  const btn = el('button', { class: 'dl-ai-btn' }, 'Analisar este draft');
+  btn.disabled = picked < 10;
+  btn.addEventListener('click', () => dotaAnalyzeLiveDraft(out, { team1: t1, team2: t2,
+    blue: heroes('t1').map(p => p.hero), red: heroes('t2').map(p => p.hero),
+    players: { blue: heroes('t1').map(p => p.player || ''), red: heroes('t2').map(p => p.player || '') } }));
+  root.dataset.game = d.matchId;
+  root.replaceChildren(
+    el('div', { class: 'lab-section' }, d.stale ? 'Draft do último mapa visto' : 'Draft ao vivo'),
+    el('div', { class: 'lab-board-pills' },
+      d.stale ? labPill('mapa encerrado ou fonte atrasada, esperando o próximo', 'warn')
+        : labPill(`tempo ${dotaClock(d.gameTime)}`),
+      labPill(`abates ${d.kills.t1}-${d.kills.t2}`), lead ? labPill(lead) : null,
+      labPill(`OpenDota há ${Math.max(0, Math.round((Date.now() - d.updatedAt) / 60000))} min`)),
+    el('div', { class: 'csw-cards flush' }, col(1), col(2)), el('div', { class: 'dl-gp-ai' }, btn), out);
+}
+
+async function dotaAnalyzeLiveDraft(out, c) {
+  out.textContent = 'analisando draft…';
+  try {
+    const d = await (await fetch('/api/dota-draft-analyze', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c) })).json();
+    if (!d.ok) { out.textContent = 'Falha na análise do draft.'; return; }
+    dotaRenderDraft(out, d, c);
+  } catch (e) { out.textContent = 'Falha: ' + e.message; }
+}
+
+/** Refreshes the open live match's draft while the lab is on screen. */
+async function dotaPollDraft() {
+  clearTimeout(dotaState.draftTimer);
+  const open = dotaState.open;
+  const root = document.getElementById('dotaDraft');
+  if (!root || !open.match?.live || !document.getElementById('dotaLab').classList.contains('open')) return;
+  try {
+    const teams = new URLSearchParams({ team1: open.t1, team2: open.t2 });
+    const d = await (await fetch('/api/dota-live-draft?' + teams)).json();
+    if (open !== dotaState.open) return;
+    if (d.ok && d.draft) dotaRenderLiveDraft(root, d.draft, open);
+    else if (!root.dataset.game) {
+      root.replaceChildren(el('div', { class: 'lab-section' }, 'Draft ao vivo'), el('div', { class: 'dl-gp-note' },
+        d.ok ? 'O OpenDota ainda não mostra este mapa. Tento de novo a cada 30 s.'
+          : 'OpenDota indisponível: ' + d.error));
+    }
+  } catch (e) { if (!root.dataset.game) root.textContent = 'Falha ao buscar o draft: ' + e.message; }
+  if (open === dotaState.open) dotaState.draftTimer = setTimeout(dotaPollDraft, DOTA_DRAFT_POLL_MS);
 }
 
 async function dotaShowMatch() {
@@ -111,6 +176,7 @@ async function dotaShowMatch() {
     if (open !== dotaState.open) return; // another match was opened meanwhile
     if (!d.ok) { root.textContent = 'Falha ao carregar os dados da partida.'; return; }
     dotaRenderMatch(root, d, open);
+    if (open.match?.live) dotaPollDraft();
     root.scrollIntoView({ block: 'nearest' });
   } catch (e) { root.textContent = 'Falha: ' + e.message; }
 }

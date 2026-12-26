@@ -1439,6 +1439,8 @@ function valLabFetcher() {
 // VLR match ids are short positive integers; anything else never reaches the fetcher (no junk paths queued).
 const valLabMatchId = v => (/^\d{1,7}$/.test(String(v ?? '')) ? Number(v) : null);
 
+const DOTA_LAB_LIVE_TTL_MS = 20 * 1000;
+
 let _labCollector = null;
 function labCollector() {
   if (!_labCollector) {
@@ -5775,6 +5777,23 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       log('WARN', 'DOTA-LAB', `match err: ${e.message}`);
       sendJson(res, { ok: false, error: 'match_failed' }, 500);
+    }
+    return;
+  }
+  // Dota Lab — live draft of a match, from OpenDota's /live feed (display-only)
+  if (p === '/api/dota-live-draft' && req.method === 'GET') {
+    const { team1, team2 } = parsed.query;
+    if (!team1 || !team2) { sendJson(res, { ok: false, error: 'team1 and team2 required' }, 400); return; }
+    try {
+      const key = process.env.OPENDOTA_API_KEY ? `?api_key=${encodeURIComponent(process.env.OPENDOTA_API_KEY)}` : '';
+      const r = await cachedHttpGet(`https://api.opendota.com/api/live${key}`,
+        { provider: 'opendota', ttlMs: DOTA_LAB_LIVE_TTL_MS });
+      if (r.status !== 200) { sendJson(res, { ok: false, error: `opendota_http_${r.status}` }, 502); return; }
+      const { liveDraft } = require('./lib/dota-lab');
+      sendJson(res, { ok: true, draft: liveDraft(db, safeParse(r.body, []), String(team1), String(team2)) });
+    } catch (e) {
+      log('WARN', 'DOTA-LAB', `live draft err: ${e.message}`);
+      sendJson(res, { ok: false, error: 'live_draft_failed' }, 500);
     }
     return;
   }
