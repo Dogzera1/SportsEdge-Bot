@@ -1439,6 +1439,15 @@ function valLabFetcher() {
 // VLR match ids are short positive integers; anything else never reaches the fetcher (no junk paths queued).
 const valLabMatchId = v => (/^\d{1,7}$/.test(String(v ?? '')) ? Number(v) : null);
 
+let _labCollector = null;
+function labCollector() {
+  if (!_labCollector) {
+    const { createLabCollector, localRouteCaller } = require('./lib/lab-collect');
+    _labCollector = createLabCollector({ db, callRoute: localRouteCaller(PORT, ADMIN_KEY) });
+  }
+  return _labCollector;
+}
+
 function valLabError(res, what, e) {
   log('WARN', 'VAL-LAB', `${what} err: ${e.message}`);
   sendJson(res, { ok: false, error: `${what}_failed` }, 500);
@@ -5531,6 +5540,21 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, { ok: true, analysis: out.analysis, model: out.model });
       } catch (e) { log('WARN', 'CS-LAB', `explain err: ${e.message}`); sendJson(res, { ok: false, error: 'ai_failed' }, 500); }
     });
+    return;
+  }
+  // Labs' "Coletar dados" button: POST starts the lab's data syncs, GET says how they are going.
+  if (p === '/api/lab-collect' && (req.method === 'POST' || req.method === 'GET')) {
+    if (!requireLoopbackOrAdmin(req, res)) return;
+    const lab = String(parsed.query.lab || '');
+    const run = req.method === 'POST' ? labCollector().start(lab) : labCollector().status(lab);
+    if (!run && req.method === 'POST') { sendJson(res, { ok: false, error: 'unknown_lab' }, 400); return; }
+    sendJson(res, { ok: true, run });
+    return;
+  }
+  // CS Lab: opens the HLTV collection (Claude Code + Chrome) in a window on this computer.
+  if (p === '/api/cs-hltv-collect' && req.method === 'POST') {
+    if (!_isLoopbackReq(req)) { sendJson(res, { ok: false, error: 'forbidden' }, 403); return; }
+    sendJson(res, { ok: true, opened: require('./lib/lab-collect').openHltvCollection() });
     return;
   }
   // ── Valorant Lab (display-only, VLR.gg on demand + Pinnacle + Elo — no money-path) ──
@@ -28859,10 +28883,10 @@ ROI realizado usa <code>profit_reais</code> se presente, senão <code>stake × (
     });
     return;
   }
-  // Valorant Lab screen script, loaded by /edge
-  if (p === '/val-lab.js') {
-    fs.readFile(path.join(__dirname, 'public', 'val-lab.js'), 'utf8', (err, js) => {
-      if (err) { res.writeHead(404); res.end('val-lab.js not found'); return; }
+  // Lab scripts, loaded by /edge
+  if (p === '/val-lab.js' || p === '/lab-collect.js') {
+    fs.readFile(path.join(__dirname, 'public', p.slice(1)), 'utf8', (err, js) => {
+      if (err) { res.writeHead(404); res.end(`${p.slice(1)} not found`); return; }
       res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(js);
     });

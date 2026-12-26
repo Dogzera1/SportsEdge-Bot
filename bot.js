@@ -28089,43 +28089,19 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   // Background data syncs, each by the date of its last success (lib/due-sync). The boot delays spread the load.
   // CS history is not here: /sync-pandascore-results (shadow settle cycle, at least every 6h) brings every CS match.
   const { runSyncWhenDue } = require('./lib/due-sync');
-  const HISTORY_OVERLAP_MS = 7 * 24 * 60 * 60 * 1000; // results PandaScore closes or corrects late
-  const historySync = (game) => ({
-    name: `history_${game}`, tag: `HIST-${game.toUpperCase()}`, everyDays: 1,
-    script: 'scripts/sync-pandascore-history.js',
-    args: (lastMs) => ['--game', game, '--max', '3000',
-      '--from', lastMs ? new Date(lastMs - HISTORY_OVERLAP_MS).toISOString().slice(0, 10) : '2024-01-01'],
-  });
+  const { DATA_SYNCS } = require('./lib/data-syncs');
   const dataSyncs = [
-    // Tier 2/3 leagues that VLR and OpenDota do not cover.
-    [20, historySync('valorant')],
-    [30, historySync('dota2')],
-    [40, historySync('lol')],
-    [60, { // the LoL kills scanner has no roster, so no tip, without it
-      name: 'oracleselixir', tag: 'HIST-OE', everyDays: 1, script: 'scripts/sync-oracleselixir.js',
-      onDone: () => {
-        require('./lib/oracleselixir-player-features').invalidateCache();
-        const n = require('./lib/lol-champ-stats').refreshChampStats(db);
-        log('INFO', 'HIST-OE', `champion win rates: ${n} champion-role rows`);
-      },
-    }],
+    [20, DATA_SYNCS.history_valorant],
+    [30, DATA_SYNCS.history_dota2],
+    [40, DATA_SYNCS.history_lol],
+    [60, DATA_SYNCS.oracleselixir],
     [80, { // the football Poisson trains on these rows
       name: 'football_data', tag: 'HIST-FOOTBALL', everyDays: 7, script: 'scripts/sync-football-data.js',
       onDone: () => { runFootballPoissonRetrain({ force: true }); },
     }],
-    [110, {
-      name: 'dota_heroes', tag: 'HIST-DOTA-HEROES', everyDays: 7, script: 'scripts/sync-opendota-heroes.js',
-      onDone: () => require('./lib/dota-hero-features').invalidateMetaCache(),
-    }],
-    [112, { // nick -> account_id, for the Dota Lab
-      name: 'dota_pro_players', tag: 'HIST-DOTA-PROS', everyDays: 1, script: 'scripts/sync-opendota-pro-players.js',
-      onDone: () => require('./lib/dota-player-heroes')._invalidateProCache(),
-    }],
-    [120, { // counters, for the Dota Lab
-      name: 'dota_matchups', tag: 'HIST-DOTA-MATCHUPS', everyDays: 7,
-      script: 'scripts/sync-opendota-hero-matchups.js',
-      onDone: () => require('./lib/dota-hero-matchups')._invalidateMatchupCache(),
-    }],
+    [110, DATA_SYNCS.dota_heroes],
+    [112, DATA_SYNCS.dota_pro_players],
+    [120, DATA_SYNCS.dota_matchups],
   ];
   for (const [bootDelayMin, job] of dataSyncs) {
     setTimeout(() => runSyncWhenDue(db, job), bootDelayMin * 60 * 1000);

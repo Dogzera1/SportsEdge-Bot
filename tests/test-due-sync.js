@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const Database = require('better-sqlite3');
-const { lastSyncMs, isSyncDue, runSyncWhenDue } = require('../lib/due-sync');
+const { lastSyncMs, lastSyncError, isSyncDue, runSyncWhenDue } = require('../lib/due-sync');
 
 const HOUR = 3600e3;
 
@@ -57,5 +57,6 @@ module.exports = async function (t) {
     const db = newDb();
     await runScript(db, 'bad', 'process.exit(1)', { onDone: () => { throw new Error('must not run'); } });
     t.assert(lastSyncMs(db, 'bad') === null && isSyncDue(db, 'bad', 7), 'still due');
+    t.assert(/^exit=1/.test(lastSyncError('bad')), 'the reason is kept');
   });
 };

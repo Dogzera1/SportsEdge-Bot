@@ -52,5 +52,6 @@ async function main() {
     await sleep(DELAY);
   }
   console.log(`[opendota-matchups] heroes ok=${ok} fail=${fail}; pairs upserted=${pairs}; total ${db.prepare('SELECT COUNT(*) c FROM dota_hero_matchups').get().c}`);
+  if (!ok) process.exit(1); // the scheduler would store a day with nothing collected as a success
 }
 main().catch(e => { console.error('fatal:', e.message); process.exit(1); });

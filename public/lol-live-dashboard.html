@@ -1078,6 +1078,11 @@ button { cursor: pointer; }
 .lab-pill.warn { border-color: var(--side-red); color: var(--side-red); }
 .lab-pill.good { border-color: var(--aqua-soft); color: var(--aqua); }
 .lab-pill a { color: inherit; }
+.lab-collect { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; margin: -4px 0 var(--pad-4);
+  font-size: 12px; color: var(--ink-mute); }
+.lab-collect:empty { display: none; }
+.lab-collect .ok { color: var(--aqua); } .lab-collect .failed { color: var(--side-red); }
+.lab-collect .running { color: var(--gold-glow); }
 /* scoreboard */
 .lab-board { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
   padding: 14px 18px; margin-bottom: var(--pad-3); max-width: 980px; }
@@ -3042,8 +3047,8 @@ async function csLoadWeek() {
     const d = await (await fetch('/api/cs-week-matches')).json();
     const ms = (d && d.matches) || [];
     list.innerHTML = '';
-    note.textContent = ms.length ? '' : 'Nenhuma partida coletada para os próximos 7 dias — rode a coleta HLTV (skill cs-hltv-collect).';
-    if (ms.some(m => m.stale)) note.textContent = '⚠ coleta com mais de 7 dias — dados podem estar desatualizados; rode a coleta de novo.';
+    note.textContent = ms.length ? '' : 'Nenhuma partida coletada para os próximos 7 dias — clique em "Coletar HLTV".';
+    if (ms.some(m => m.stale)) note.textContent = '⚠ coleta com mais de 7 dias — dados podem estar desatualizados; clique em "Coletar HLTV".';
     for (const m of ms) {
       const item = el('div', { class: 'csw-item', 'data-id': m.matchId },
         el('div', { class: 'lab-wi-top' }, el('span', { class: 'csw-when' }, csWhen(m.startAt)),
@@ -3681,5 +3686,6 @@ function dotaParsePrint(input) {
 startPolling();
 </script>
 <script src="/val-lab.js"></script>
+<script src="/lab-collect.js"></script>
 </body>
 </html>
