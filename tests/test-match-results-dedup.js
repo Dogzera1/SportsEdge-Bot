@@ -86,4 +86,13 @@ module.exports = function runTests(t) {
     ], 'lol');
     t.assert(out.length === 2, `got ${ids(out)}`);
   });
+
+  t.test('dota2: a team the two sources name differently is one team, in its own sport only', () => {
+    const rows = [
+      row('ps_1872355', 'Level UP', 'ggsel', 'ggsel', '2026-12-23 14:41:35'),
+      row('dota2_odseries_1181426', 'LVL UP', 'ggsel', 'ggsel', '2026-12-23 14:24:43'),
+    ];
+    t.assert(ids(dedupMatchResults(rows, 'dota2')) === 'ps_1872355', ids(dedupMatchResults(rows, 'dota2')));
+    t.assert(dedupMatchResults(rows, 'lol').length === 2, 'lol');
+  });
 };

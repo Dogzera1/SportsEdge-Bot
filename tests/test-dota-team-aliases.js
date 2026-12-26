@@ -60,4 +60,8 @@ module.exports = function(t) {
     const postFix = nameMatches(normName(expandAlias('BB Team')), normName('BetBoom Team'));
     t.assert(postFix === true, `pós-fix esperado true, got ${postFix}`);
   });
+
+  t.test('expandAlias: LVL UP → Level UP', () => {
+    t.assert(expandAlias('LVL UP') === 'level up', expandAlias('LVL UP'));
+  });
 };
