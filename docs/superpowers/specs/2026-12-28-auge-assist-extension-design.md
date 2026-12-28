@@ -1,5 +1,9 @@
 # Extensão "Auge Assist" — plano (v2, aprovada em 28/12; etapa 1 construída)
 
+**v3 (28/12):** a pedido do user, já avisado de que as regras da auge proíbem, o painel lê a odd, o placar e o minuto do
+jogo escolhido na aba aberta. Só com "Ler da tela" ligado, um jogo por vez, a cada 5 s; não grava o que lê, não clica, não
+preenche cupom, não chama o servidor da auge nem se esconde. Trechos abaixo que dizem "não lê a página" valem para a v2.
+
 **v2 (28/12):** a v1 foi aprovada antes de lermos as regras da auge. Elas proíbem coletar dados do site com programas, o
 que barra o coletor ao vivo e a leitura da página. A v2 não toca no site: o user digita a odd. As análises do /edge
 entram no painel.

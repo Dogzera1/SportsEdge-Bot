@@ -1,12 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Auge Assist",
-  "version": "1.0.0",
-  "description": "Confere uma odd digitada contra o preço justo da Pinnacle e anota apostas. Não lê nem altera nenhum site.",
+  "version": "1.1.0",
+  "description": "Confere uma odd contra o preço justo da Pinnacle e anota apostas. Lê o jogo escolhido na aba da auge quando você pede.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA44rID8werwdrPJTjmfF8l3PqNnti/UQXbUmMmcKZjxLxOLGmgWtWWZOugY8N+8oLZxxYkiXvy/PQxL73CKVIGp4wteNIREEh3bFcwiR/GU3OyfSkhHhB7IBnjCtuDeNK2fOhOrZpp5CYV/7p0WN4kg9V3aypUvmehCY36G3AGS9RzGWmqDgfxLBrWqMVARDnqylBLLORRFs2pB1PniuAhQok/PaCl5oH1azRYWECyueRQp8ACPG0ybSFnCVywgcQ2tE+r13dXsX/D1vpKK1NEanW/VdLAqfBH3wZ+YkqtvAiuCYIAsVegv84ksiEQ5nEeE55432l1/ykdDiOyd2mJwIDAQAB",
   "minimum_chrome_version": "116",
-  "permissions": ["sidePanel"],
-  "host_permissions": ["http://127.0.0.1:3000/*"],
+  "permissions": ["sidePanel", "scripting"],
+  "host_permissions": ["http://127.0.0.1:3000/*", "https://auge.bet/*"],
   "background": { "service_worker": "background.js" },
   "action": { "default_title": "Abrir o Auge Assist" },
   "side_panel": { "default_path": "panel.html" }

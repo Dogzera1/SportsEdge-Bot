@@ -43,6 +43,10 @@
       <label class="grow">Odd na auge <input id="odd" inputmode="decimal" autocomplete="off" placeholder="1,85"></label>
       <label class="stake">Valor (R$) <input id="stake" inputmode="decimal" autocomplete="off"></label>
     </div>
+    <div class="follow">
+      <button type="button" id="follow" aria-pressed="false">Ler da tela</button>
+      <span id="followNote" class="hint" aria-live="polite"></span>
+    </div>
     <label class="check"><input type="checkbox" id="boost"> É odd turbinada</label>
   </section>
 
@@ -81,6 +85,7 @@
   <div id="totals"></div>
   <ul id="entries"></ul>
 </main>
+<script src="reader.js"></script>
 <script src="panel.js"></script>
 </body>
 </html>
