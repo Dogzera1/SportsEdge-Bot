@@ -21,6 +21,14 @@ module.exports = function (t) {
     assert.strictEqual(foreignRequestReason(req({ 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'no-cors' }), '/dashboard'),
       'cross_site');
   });
+  t.test('local-guard: the side panel extension reaches its own routes only, and only that extension', () => {
+    const own = { origin: 'chrome-extension://hpgocmhbkhhnjemmefkilhjgkbophopa', 'sec-fetch-site': 'cross-site' };
+    assert.strictEqual(foreignRequestReason(req(own, 'POST'), '/auge-assist/entry'), null);
+    assert.ok(foreignRequestReason(req(own, 'POST'), '/record-tip'));
+    assert.ok(foreignRequestReason(req({ ...own, host: 'evil.example:3000' }, 'POST'), '/auge-assist/entry'));
+    const other = { origin: 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' };
+    assert.ok(foreignRequestReason(req(other, 'POST'), '/auge-assist/entry'));
+  });
   t.test('local-guard: a link from another site opens a page, never an action', () => {
     const nav = { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
     assert.strictEqual(foreignRequestReason(req(nav), '/dashboard'), null);

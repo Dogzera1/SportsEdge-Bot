@@ -1,0 +1,250 @@
+'use strict';
+// Side panel: every odd is typed by the user. It talks to the local SportsEdge server only and touches no web page.
+
+const API = 'http://127.0.0.1:3000/auge-assist/';
+const MANUAL = 'manual';
+const SPORT_NAMES = { football: 'Futebol', basket: 'Basquete', tennis: 'Tênis', cs: 'CS2', dota2: 'Dota 2', lol: 'LoL',
+  valorant: 'Valorant' };
+const ERRORS = { odd_invalida: 'Digite uma odd maior que 1.', valor_invalido: 'Digite um valor maior que zero.',
+  time_invalido: 'Preencha os dois times.', selecao_invalida: 'Escolha ou escreva a aposta.',
+  jogo_nao_encontrado: 'Este jogo saiu da lista. Escolha outro.', falha_interna: 'O servidor falhou. Tente de novo.' };
+const NO_REFERENCE = { not_on_pinnacle: 'A Pinnacle não lista este jogo.', started: 'O jogo já começou: o preço de antes não vale mais.',
+  old_price: 'O preço da Pinnacle está velho.', no_price: 'A Pinnacle tirou esta aposta do ar.' };
+
+const $ = (id) => document.getElementById(id);
+const num = (n, d = 2) => Number(n).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const brl = (n) => `${n < 0 ? '-' : ''}R$ ${num(Math.abs(n))}`;
+const when = (iso) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+const typedOdd = () => Number($('odd').value.trim().replace(',', '.'));
+
+const state = { games: [], selections: [], game: null, limitHit: false, limitBrl: 0 };
+
+async function api(route, params, body) {
+  const url = new URL(API + route);
+  for (const [k, v] of Object.entries(params || {})) if (v != null) url.searchParams.set(k, v);
+  let r;
+  try {
+    r = await fetch(url, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
+  } catch (e) {
+    $('offline').hidden = false;
+    throw e;
+  }
+  $('offline').hidden = true;
+  const d = await r.json();
+  if (!d.ok) throw new Error(ERRORS[d.error] || 'Não foi possível concluir. Tente de novo.');
+  return d;
+}
+
+const isManual = () => $('game').value === MANUAL;
+// What the analysis and the entry are about, whichever way the game was chosen.
+function pair() {
+  if (!isManual()) return state.game;
+  const team1 = $('team1').value.trim(), team2 = $('team2').value.trim();
+  return team1 && team2 ? { sport: $('sport').value, team1, team2, league: '' } : null;
+}
+
+function showVerdict(kind, title, prices = '', note = '') {
+  $('verdict').dataset.kind = kind;
+  $('verdictTitle').textContent = title;
+  $('verdictPrices').textContent = prices;
+  $('verdictNote').textContent = note;
+}
+
+// Only the answer to the latest question is shown: a slow one must not overwrite the current odd's verdict.
+let quoteSeq = 0;
+async function quote() {
+  const seq = ++quoteSeq;
+  if (!(typedOdd() > 1)) { showVerdict('idle', 'Digite a odd', '', 'Escolha o jogo e a aposta, e copie a odd que aparece na auge.'); return; }
+  if (isManual()) { showVerdict('no_reference', 'SEM REFERÊNCIA', '', NO_REFERENCE.not_on_pinnacle); return; }
+  if (!state.game || !$('pick').value) return;
+  try {
+    const q = await api('quote', { matchup: state.game.matchupId, key: $('pick').value, odd: typedOdd() });
+    if (seq !== quoteSeq) return;
+    if (q.verdict === 'no_reference') { showVerdict('no_reference', 'SEM REFERÊNCIA', '', NO_REFERENCE[q.reason]); return; }
+    const prices = `Odd ${num(typedOdd())} · justa ${num(q.fairOdd)} · ${q.edgePct > 0 ? '+' : ''}${num(q.edgePct, 1)}%`;
+    const age = `Pinnacle conferida há ${q.ageMin} min.`;
+    if (state.limitHit) showVerdict('below_fair', 'LIMITE DO DIA ATINGIDO', prices, `Você já perdeu ${brl(state.limitBrl)} hoje. Volte amanhã.`);
+    else if (q.verdict === 'below_fair') showVerdict('below_fair', 'NÃO APOSTAR', prices, `A auge paga menos que o justo. ${age}`);
+    else if (q.suspicious) showVerdict('paper_only', 'CONFIRA A LEITURA', prices, 'Diferença grande demais para ser comum. Veja se time, linha e mercado são os mesmos.');
+    else showVerdict('paper_only', 'SÓ PAPEL', prices, `Paga acima do justo, mas este tipo de aposta ainda não foi aprovado. ${age}`);
+  } catch (e) { if (seq === quoteSeq) showVerdict('no_reference', 'SEM REFERÊNCIA', '', e.message); }
+}
+
+let analysisSeq = 0;
+async function loadAnalysis() {
+  const seq = ++analysisSeq;
+  const p = pair();
+  $('analysisLines').replaceChildren();
+  if (!p) { $('analysisNote').textContent = 'Escolha um jogo para ver a análise.'; return; }
+  $('analysisNote').textContent = 'Analisando…';
+  try {
+    const d = await api('analysis', { sport: p.sport, team1: p.team1, team2: p.team2, league: p.league });
+    if (seq !== analysisSeq) return;
+    for (const l of d.lines) {
+      const row = el('div');
+      row.append(el('dt', '', l.label), el('dd', '', l.value));
+      $('analysisLines').append(row);
+    }
+    $('analysisNote').textContent = d.lines.length ? 'Serve de contexto e não muda o aviso acima.' : 'Sem dados destes times. Confira o nome: abreviações nem sempre são reconhecidas.';
+  } catch (e) { if (seq === analysisSeq) $('analysisNote').textContent = e.message; }
+}
+
+let gameSeq = 0;
+async function chooseGame() {
+  const seq = ++gameSeq;
+  $('manual').hidden = !isManual();
+  $('pickField').hidden = isManual();
+  $('pick').replaceChildren();
+  $('saved').textContent = '';
+  state.game = isManual() ? null : state.games.find((g) => String(g.matchupId) === $('game').value) || null;
+  loadAnalysis();
+  quote();
+  if (!state.game) return;
+  const d = await api('selections', { matchup: state.game.matchupId }).catch((e) => ({ error: e.message }));
+  if (seq !== gameSeq) return;
+  if (d.error) { showVerdict('no_reference', 'SEM REFERÊNCIA', '', d.error); return; }
+  const groups = new Map();
+  for (const s of d.selections) {
+    if (!groups.has(s.group)) { const g = el('optgroup'); g.label = s.group; groups.set(s.group, g); $('pick').append(g); }
+    // The closed list shows only this text: without the market, a team's series and map 1 would look the same.
+    const o = el('option', '', `${s.group}: ${s.pick}`); o.value = s.key;
+    groups.get(s.group).append(o);
+  }
+  if (!d.selections.length) showVerdict('no_reference', 'SEM REFERÊNCIA', '', 'A Pinnacle não tem preço aberto para este jogo agora.');
+  else quote();
+}
+
+function listGames() {
+  const text = $('search').value.trim().toLowerCase();
+  const keep = $('game').value;
+  const found = state.games.filter((g) => g.sport === $('sport').value
+    && (!text || `${g.team1} ${g.team2} ${g.league}`.toLowerCase().includes(text)));
+  const options = found.map((g) => {
+    const o = el('option', '', `${when(g.startAt)} · ${g.team1} x ${g.team2}`); o.value = g.matchupId; o.title = g.league;
+    return o;
+  });
+  const manual = el('option', '', 'Outro jogo (fora da lista)'); manual.value = MANUAL;
+  $('game').replaceChildren(...options, manual);
+  if ([...$('game').options].some((o) => o.value === keep)) $('game').value = keep;
+  if ($('game').value !== keep || !state.game) chooseGame();
+}
+
+async function save(mode) {
+  const p = pair();
+  const buttons = [$('savePaper'), $('saveReal')];
+  buttons.forEach((b) => { b.disabled = true; });
+  try {
+    if (!p) throw new Error(ERRORS.time_invalido);
+    const common = { mode, odd: $('odd').value, stake: $('stake').value, boost: $('boost').checked };
+    const e = await api('entry', null, isManual()
+      ? { ...common, sport: p.sport, team1: p.team1, team2: p.team2, pick: $('manualPick').value }
+      : { ...common, matchupId: p.matchupId, key: $('pick').value });
+    $('saved').textContent = `${mode === 'real' ? 'Aposta feita' : 'Aposta no papel'} anotada (nº ${e.id}). Marque o resultado em Anotações.`;
+    $('odd').value = '';
+    $('boost').checked = false;
+    quote();
+  } catch (e) { $('saved').textContent = e.message; }
+  buttons.forEach((b) => { b.disabled = false; });
+}
+
+function totalsTable(d) {
+  const t = el('table');
+  const head = el('tr');
+  ['', 'Fechadas', 'Lucro', 'ROI', 'CLV'].forEach((h) => head.append(el('th', '', h)));
+  const thead = el('thead'); thead.append(head);
+  const body = el('tbody');
+  for (const [mode, name] of [['paper', 'Papel'], ['real', 'Real']]) {
+    for (const [span, label] of [['today', 'hoje'], ['all', 'total']]) {
+      const s = d.totals[mode][span];
+      const tr = el('tr');
+      tr.append(el('th', '', `${name}, ${label}`), el('td', '', String(s.n)), el('td', '', brl(s.profit)),
+        el('td', '', s.staked ? `${num((100 * s.profit) / s.staked, 0)}%` : '–'),
+        el('td', '', s.clvN ? `${num(s.clv, 1)}%` : '–'));
+      body.append(tr);
+    }
+  }
+  t.append(thead, body);
+  return t;
+}
+
+const RESULTS = { win: 'Ganhou', loss: 'Perdeu', void: 'Anulada' };
+function entryItem(e) {
+  const li = el('li');
+  const facts = [e.mode === 'real' ? 'Real' : 'Papel', `odd ${num(e.odd)}`, brl(e.stake_brl)];
+  if (e.p_fair) facts.push(`justa ${num(1 / e.p_fair)}`);
+  if (e.clv_pct != null) facts.push(`CLV ${num(e.clv_pct, 1)}%`);
+  if (e.is_boost) facts.push('turbinada');
+  li.append(el('div', 'meta', `nº ${e.id} · ${when(e.created_at)} · ${e.team1} x ${e.team2}`), el('div', 'pick', e.pick),
+    el('div', 'meta', facts.join(' · ')));
+  const row = el('div', 'settle');
+  const button = (label, result) => {
+    const b = el('button', '', label); b.type = 'button';
+    b.addEventListener('click', async () => {
+      b.disabled = true;
+      await api('settle', null, { id: e.id, result }).catch((err) => { b.disabled = false; b.title = err.message; });
+      loadJournal();
+    });
+    return b;
+  };
+  if (e.result) row.append(el('span', '', `${RESULTS[e.result]} · ${brl(e.profit_brl)}`), button('Corrigir', null));
+  else for (const [r, label] of Object.entries(RESULTS)) row.append(button(label, r));
+  li.append(row);
+  return li;
+}
+
+async function loadJournal() {
+  const d = await api('journal').catch(() => null);
+  if (!d) return;
+  state.limitHit = d.limitHit;
+  state.limitBrl = d.limitBrl;
+  if (!$('stake').value) $('stake').value = num(d.unitBrl);
+  $('totals').replaceChildren(totalsTable(d), el('p', 'hint', `Limite de perda real por dia: ${brl(d.limitBrl)}${d.limitHit ? ', atingido.' : '.'}`));
+  $('entries').replaceChildren(...(d.entries.length ? d.entries.map(entryItem) : [el('li', 'meta', 'Nenhuma aposta anotada ainda.')]));
+}
+
+function showTab(journal) {
+  $('check').hidden = journal;
+  $('journal').hidden = !journal;
+  $('tabCheck').setAttribute('aria-pressed', String(!journal));
+  $('tabJournal').setAttribute('aria-pressed', String(journal));
+  if (journal) loadJournal(); else quote();
+}
+
+async function start() {
+  try {
+    await loadJournal();
+    const d = await api('games');
+    state.games = d.games;
+    const keep = $('sport').value;
+    $('sport').replaceChildren(...d.sports.map((s) => {
+      const o = el('option', '', `${SPORT_NAMES[s]} (${d.games.filter((g) => g.sport === s).length})`); o.value = s;
+      return o;
+    }));
+    if (keep) $('sport').value = keep;
+    listGames();
+  } catch { /* the offline message is already on screen */ }
+}
+
+let typing;
+const soon = (fn) => () => { clearTimeout(typing); typing = setTimeout(fn, 300); };
+// Emptied first, so the new sport opens on its first game instead of keeping "Outro jogo" from the last one.
+$('sport').addEventListener('change', () => { state.game = null; $('game').replaceChildren(); listGames(); });
+$('search').addEventListener('input', soon(listGames));
+$('game').addEventListener('change', chooseGame);
+$('pick').addEventListener('change', quote);
+$('odd').addEventListener('input', soon(quote));
+for (const id of ['team1', 'team2']) $(id).addEventListener('change', loadAnalysis);
+$('savePaper').addEventListener('click', () => save('paper'));
+$('saveReal').addEventListener('click', () => save('real'));
+$('tabCheck').addEventListener('click', () => showTab(false));
+$('tabJournal').addEventListener('click', () => showTab(true));
+$('retry').addEventListener('click', start);
+// The panel stays open for hours: keep the list and the price age current.
+setInterval(() => { api('games').then((d) => { state.games = d.games; }).catch(() => {}); if (!$('check').hidden) quote(); }, 60000);
+start();

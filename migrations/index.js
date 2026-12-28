@@ -3950,6 +3950,42 @@ const migrations = [
       addColumnIfMissing(db, 'pinnacle_odds', 'max_stake', 'max_stake REAL');
     },
   },
+  {
+    id: '151_manual_bets',
+    up(db) {
+      // Bets the user places by hand (or on paper), typed in the side panel (lib/auge-assist). Apart from tips, so
+      // the bot's evaluation never counts them. A handicap line is always team1's.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS manual_bets (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          created_at TEXT NOT NULL,
+          mode TEXT NOT NULL CHECK (mode IN ('paper', 'real')),
+          sport TEXT NOT NULL,
+          league TEXT,
+          team1 TEXT NOT NULL,
+          team2 TEXT NOT NULL,
+          start_at TEXT,
+          matchup_id INTEGER,
+          period INTEGER,
+          market TEXT,
+          side TEXT,
+          line REAL,
+          pick TEXT NOT NULL,
+          odd REAL NOT NULL,
+          stake_brl REAL NOT NULL,
+          is_boost INTEGER NOT NULL DEFAULT 0,
+          p_fair REAL,
+          ref_age_min INTEGER,
+          verdict TEXT NOT NULL,
+          p_close REAL,
+          clv_pct REAL,
+          result TEXT CHECK (result IN ('win', 'loss', 'void')),
+          profit_brl REAL,
+          settled_at TEXT
+        );
+      `);
+    },
+  },
 ];
 
 // Migrations run in DECLARATION order, not ID order: on a DB with pending migrations an out-of-order

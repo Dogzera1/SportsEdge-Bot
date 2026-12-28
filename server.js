@@ -28926,6 +28926,22 @@ ROI realizado usa <code>profit_reais</code> se presente, senão <code>stake × (
     });
     return;
   }
+  // Chrome side panel (extension/auge-assist): price check of a typed odd, /edge analyses and the manual journal.
+  if (p.startsWith('/auge-assist/')) {
+    if (!requireLoopbackOrAdmin(req, res)) return;
+    const reply = (body) => {
+      try {
+        const r = require('./lib/auge-assist').handle(db, req.method, p.slice('/auge-assist/'.length), parsed.query, body);
+        sendJson(res, r.body, r.status);
+      } catch (e) {
+        log('WARN', 'AUGE-ASSIST', `${req.method} ${p}: ${e.message}`);
+        sendJson(res, { ok: false, error: 'falha_interna' }, 500);
+      }
+    };
+    if (req.method === 'POST') _readPostBody(req, res, (raw) => { if (raw != null) reply(safeParse(raw, {})); });
+    else reply(null);
+    return;
+  }
   // Lab scripts, loaded by /edge
   if (p === '/val-lab.js' || p === '/dota-lab.js' || p === '/lab-collect.js') {
     fs.readFile(path.join(__dirname, 'public', p.slice(1)), 'utf8', (err, js) => {
