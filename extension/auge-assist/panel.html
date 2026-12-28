@@ -17,35 +17,36 @@
 
 <main id="check">
   <section class="fields">
+    <div class="follow">
+      <button type="button" id="follow" aria-pressed="false">Ler da tela</button>
+      <span id="followNote" class="hint" aria-live="polite"></span>
+    </div>
     <div class="row">
       <label>Esporte <select id="sport"></select></label>
-      <label class="grow">Buscar time <input id="search" type="search" autocomplete="off"></label>
+      <label class="grow byhand">Buscar time <input id="search" type="search" autocomplete="off"></label>
     </div>
     <label>Jogo <select id="game"></select></label>
     <div id="manual" hidden>
       <p class="hint" id="manualHint">Jogo que a Pinnacle não lista: dá para ver a análise e anotar, mas não há preço justo.</p>
-      <div class="row">
+      <div class="row byhand">
         <label class="grow">Time 1 <input id="team1" maxlength="80" autocomplete="off"></label>
         <label class="grow">Time 2 <input id="team2" maxlength="80" autocomplete="off"></label>
       </div>
     </div>
     <div id="typed" hidden>
-      <div class="row">
+      <div class="row byhand">
         <label class="grow"><span id="goals1Label"></span> <input id="goals1" inputmode="numeric" maxlength="2" autocomplete="off"></label>
         <label class="grow"><span id="goals2Label"></span> <input id="goals2" inputmode="numeric" maxlength="2" autocomplete="off"></label>
         <label class="stake">Minuto <input id="minute" inputmode="numeric" maxlength="3" autocomplete="off" title="No intervalo, use 45"></label>
       </div>
       <label class="check"><input type="checkbox" id="red"> Houve expulsão</label>
     </div>
-    <label id="pickField">Aposta <select id="pick"></select></label>
-    <label id="manualPickField" hidden>Escreva a aposta <input id="manualPick" maxlength="50" placeholder="Mapa 1: nome do time" autocomplete="off"></label>
+    <div id="board" hidden></div>
+    <label id="pickField" class="byhand">Aposta <select id="pick"></select></label>
+    <label id="manualPickField" class="byhand" hidden>Escreva a aposta <input id="manualPick" maxlength="50" placeholder="Mapa 1: nome do time" autocomplete="off"></label>
     <div class="row">
-      <label class="grow">Odd na auge <input id="odd" inputmode="decimal" autocomplete="off" placeholder="1,85"></label>
+      <label class="grow byhand">Odd na auge <input id="odd" inputmode="decimal" autocomplete="off" placeholder="1,85"></label>
       <label class="stake">Valor (R$) <input id="stake" inputmode="decimal" autocomplete="off"></label>
-    </div>
-    <div class="follow">
-      <button type="button" id="follow" aria-pressed="false">Ler da tela</button>
-      <span id="followNote" class="hint" aria-live="polite"></span>
     </div>
     <label class="check"><input type="checkbox" id="boost"> É odd turbinada</label>
   </section>

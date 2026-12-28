@@ -32,6 +32,13 @@ input:not([type="checkbox"]), select { display: block; width: 100%; min-width: 0
 .follow button { flex: none; padding: 6px 10px; border: 1px solid var(--accent); border-radius: 6px; background: none; color: var(--accent); }
 .follow button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 .follow .hint { margin: 0; }
+[data-reading] .byhand { display: none; }
+#board { display: grid; }
+#board button { display: grid; grid-template-columns: 1fr auto 58px; gap: 10px; padding: 7px 8px; border: 0; border-bottom: 1px solid var(--line);
+  background: none; color: inherit; font: inherit; text-align: left; font-variant-numeric: tabular-nums; cursor: pointer; }
+#board button[aria-pressed="true"] { box-shadow: inset 3px 0 var(--accent); font-weight: 600; }
+#board .edge { text-align: right; }
+#board .below { color: var(--stop); }
 .check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 #odd { font-size: 18px; font-variant-numeric: tabular-nums; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

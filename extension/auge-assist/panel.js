@@ -1,6 +1,6 @@
 'use strict';
-// Side panel. An odd is typed, or read from the auge tab while the user follows a game (reader.js): one game, nothing
-// stored, nothing clicked. Everything else comes from the local SportsEdge server.
+// Side panel. The odds of the chosen game are typed, or read from the auge tab while reading is on (reader.js): nothing
+// read is stored and nothing is clicked. Everything else comes from the local SportsEdge server.
 
 const API = 'http://127.0.0.1:3000/auge-assist/';
 const MANUAL = 'manual';
@@ -31,7 +31,7 @@ const typedOdd = () => Number($('odd').value.trim().replace(',', '.'));
 
 const MANUAL_HINT = $('manualHint').textContent;
 // live: the game opened from the "Ao vivo" tab, while its two names stay as they came.
-const state = { games: [], game: null, live: null, limitHit: false, limitBrl: 0 };
+const state = { games: [], game: null, live: null, onPage: new Set(), picked: false, limitHit: false, limitBrl: 0 };
 
 async function api(route, params, body) {
   const url = new URL(API + route);
@@ -80,7 +80,7 @@ function fillPicks(selections) {
   }
   $('pick').replaceChildren(...groups.values());
   if (selections.some((s) => s.key === keep)) $('pick').value = keep;
-  else if (following) $('odd').value = ''; // it was read for the bet that is gone
+  else if (reading()) $('odd').value = ''; // it was read for the bet that is gone
 }
 
 // A football game in play has a list of estimated bets; any other bet of an unlisted game is written by hand.
@@ -120,6 +120,10 @@ function showVerdict(kind, title, prices = '', note = '') {
 let quoteSeq = 0;
 async function quote() {
   const seq = ++quoteSeq;
+  if (reading() && !(typedOdd() > 1)) {
+    showVerdict('idle', state.picked ? 'Aposta fora da tela' : 'Sem odd para comparar', '', state.picked ? 'A auge fechou ou tirou esta aposta. Toque em outra.' : '');
+    return;
+  }
   if (isTyped() && !typedReady()) {
     showVerdict('idle', 'Digite o placar e o minuto', '', 'Copie da auge. No intervalo, use o minuto 45.');
     return;
@@ -148,7 +152,7 @@ async function quote() {
     }
     if (q.verdict === 'no_reference') { showVerdict('no_reference', 'SEM REFERÊNCIA', '', NO_REFERENCE[q.reason]); return; }
     const prices = `Odd ${num(typedOdd())} · justa ${num(q.fairOdd)} · ${q.edgePct > 0 ? '+' : ''}${num(q.edgePct, 1)}%`;
-    const age = live ? `Estimativa para ${q.score}, ${q.clock}. ${isTyped() ? 'Mudou algo na auge? Digite de novo.' : 'Se a auge mostrar outro placar ou tempo, espere.'}`
+    const age = live ? `Estimativa para ${q.score}, ${q.clock}. ${isTyped() ? reading() ? 'Teve expulsão? Marque acima.' : 'Mudou algo na auge? Digite de novo.' : 'Se a auge mostrar outro placar ou tempo, espere.'}`
       : `Pinnacle conferida há ${q.ageMin} min.`;
     if (state.limitHit) showVerdict('below_fair', 'LIMITE DO DIA ATINGIDO', prices, `Você já perdeu ${brl(state.limitBrl)} hoje. Volte amanhã.`);
     else if (q.verdict === 'below_fair') showVerdict('below_fair', 'NÃO APOSTAR', prices, `A auge paga menos que o justo. ${age}`);
@@ -204,7 +208,10 @@ async function loadAnalysis() {
 let gameSeq = 0;
 async function chooseGame() {
   const seq = ++gameSeq;
-  stopFollowing();
+  state.picked = false;
+  $('odd').value = '';
+  showBoard([]);
+  if (reading()) $('followNote').textContent = 'Lendo a auge…';
   state.game = isManual() ? null : state.games.find((g) => String(g.matchupId) === $('game').value) || null;
   $('manual').hidden = !isManual();
   showLiveHint();
@@ -222,13 +229,14 @@ async function chooseGame() {
   $('saved').textContent = '';
   loadAnalysis();
   quote();
+  restartReading();
   if (!state.game || isTyped()) return;
   const d = await api('selections', { matchup: state.game.matchupId }).catch((e) => ({ error: e.message }));
   if (seq !== gameSeq) return;
   if (d.error) { showVerdict('no_reference', 'SEM REFERÊNCIA', '', d.error); return; }
   fillPicks(d.selections);
   if (!d.selections.length) showVerdict('no_reference', 'SEM REFERÊNCIA', '', 'A Pinnacle não tem preço aberto para este jogo agora.');
-  else quote();
+  else { quote(); restartReading(); }
 }
 
 function showLiveHint() {
@@ -238,31 +246,79 @@ function showLiveHint() {
 
 const FOLLOW_MS = 5000;
 const READ_PROBLEMS = { no_tab: 'Abra a auge numa aba do Chrome.', no_cards: 'Não achei jogos na aba da auge. Abra a lista de jogos do esporte.',
-  not_found: 'Este jogo não está na lista aberta na auge.', ambiguous: 'Há mais de um jogo parecido na tela. Digite a odd.',
-  not_shown: 'Esta aposta não aparece na lista da auge. Escolha outra ou digite a odd.', closed: 'A auge fechou esta aposta agora.',
-  started: 'Este jogo já começou na auge e não tenho preço ao vivo para ele.', ended: 'O jogo terminou.', score: 'O placar da auge é outro. Espere a fonte de placar atualizar.' };
+  not_found: 'Este jogo não está na lista aberta na auge.', ambiguous: 'Há mais de um jogo parecido na tela.',
+  not_shown: 'A lista da auge não mostra apostas que eu saiba comparar neste jogo.', no_clock: 'A auge não mostra o minuto deste jogo.',
+  started: 'Este jogo já começou na auge e não tenho preço ao vivo para ele.', ended: 'O jogo terminou.',
+  score: 'O placar da auge é outro. Espere a fonte de placar atualizar.', no_game: 'Escolha um jogo.',
+  failed: 'Não consegui ler a aba. Recarregue a página da auge.' };
 
+// Reading stays on, across games and panel restarts, until the user turns it off.
+const reading = () => localStorage.getItem('readScreen') === '1';
 let following = null; // the running timer, or null
-function stopFollowing(note = '') {
+function restartReading() {
   clearTimeout(following);
-  following = null;
-  $('follow').textContent = 'Ler da tela';
-  $('follow').setAttribute('aria-pressed', 'false');
-  $('followNote').textContent = note;
+  following = reading() ? setTimeout(follow, 0) : null;
 }
 
-async function readGame(wanted) {
+function showReading() {
+  document.body.toggleAttribute('data-reading', reading());
+  $('follow').textContent = reading() ? 'Parar de ler' : 'Ler da tela';
+  $('follow').setAttribute('aria-pressed', String(reading()));
+  $('followNote').textContent = reading() ? 'Lendo a auge…' : '';
+  if (!reading()) showBoard([]);
+}
+
+function toggleReading() {
+  localStorage.setItem('readScreen', reading() ? '0' : '1');
+  $('search').value = '';
+  $('odd').value = '';
+  showReading();
+  if (reading()) markOnPage(); else { state.onPage = new Set(); listGames(); }
+  restartReading();
+  quote();
+}
+
+/** Runs one function of reader.js in the auge tab. Null without a tab. */
+async function inAuge(name, arg) {
   const tabs = await chrome.tabs.query({ url: 'https://auge.bet/*' });
   const tab = tabs.find((t) => t.active) || tabs[0];
-  if (!tab) return { problem: 'no_tab' };
+  if (!tab) return null;
   await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['reader.js'] });
   const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id },
-    func: (w) => globalThis.augeReader.findGame(w), args: [wanted] });
+    func: (n, a) => globalThis.augeReader[n](a), args: [name, arg] });
   return result;
 }
 
-/** Puts what the page shows in the fields. Returns a problem code, or null when the odd was read. */
-async function applyScreen(game, seen) {
+/** Puts the games that are on the auge page first in the list. */
+async function markOnPage() {
+  if (!reading() || $('check').hidden) return;
+  const games = state.games.filter((g) => g.sport === $('sport').value);
+  const found = await inAuge('onPage', games.map(({ team1, team2, league }) => ({ team1, team2, league }))).catch(() => null);
+  if (!found || !reading()) return;
+  state.onPage = new Set(found.map((i) => games[i].matchupId));
+  listGames();
+}
+
+function showBoard(rows) {
+  $('board').hidden = !rows.length;
+  $('board').replaceChildren(...rows.map((r) => {
+    const b = el('button'); b.type = 'button';
+    b.setAttribute('aria-pressed', String(r.key === $('pick').value));
+    b.append(el('span', '', [...$('pick').options].find((o) => o.value === r.key)?.textContent || ''), el('span', '', num(r.odd)),
+      el('span', `edge ${r.edgePct < 0 ? 'below' : ''}`, r.edgePct == null ? '–' : `${r.edgePct > 0 ? '+' : ''}${num(r.edgePct, 1)}%`));
+    b.addEventListener('click', () => {
+      state.picked = true;
+      $('pick').value = r.key;
+      $('odd').value = num(r.odd);
+      showBoard(rows);
+      quote();
+    });
+    return b;
+  }));
+}
+
+/** Score and minute from the page. Returns a problem code when its odds cannot be compared. */
+async function applyScore(seen) {
   if (seen.problem) return seen.problem;
   if (/terminado|encerrado/i.test(seen.card.status)) return 'ended';
   const goals = seen.swapped ? [...seen.card.score].reverse() : seen.card.score;
@@ -272,59 +328,46 @@ async function applyScreen(game, seen) {
     $('goals2').value = goals[1];
     const minute = augeReader.minuteOf(seen.card.status);
     if (minute != null) { $('minute').value = minute; state.typedAt = Date.now(); }
-    if (JSON.stringify(typedState()) !== before && typedReady()) await loadLivePicks();
+    if (!typedReady() || typedStale()) return 'no_clock';
+    if (JSON.stringify(typedState()) !== before) await loadLivePicks();
   } else if (liveGame()?.id && goals.length === 2 && goals.join(' x ') !== liveGame().score) return 'score';
-  const key = $('pick').value;
-  if (!key || key === MANUAL) return 'not_shown';
   // A live odd against a price from before the start would look like value.
-  if (goals.length && !hasLivePick()) return 'started';
-  const { odd, problem } = augeReader.oddOf(seen, key, game.sport);
-  if (problem) return problem;
-  const text = num(odd);
-  if ($('odd').value !== text) { $('odd').value = text; await quote(); }
-  return null;
+  return goals.length && !liveSource() ? 'started' : null;
 }
 
 async function follow() {
-  const seq = gameSeq;
   const run = following;
-  const current = () => seq === gameSeq && run === following;
+  const seq = gameSeq;
+  // The user moved on, or stopped, while the page was being read.
+  const current = () => run === following && seq === gameSeq;
+  const again = () => { following = setTimeout(follow, FOLLOW_MS); };
+  if ($('check').hidden) { again(); return; }
   const game = pair();
-  if (!game) { stopFollowing('Escolha um jogo primeiro.'); return; }
-  let problem;
+  let rows = [];
+  let problem = 'no_game';
   try {
-    const seen = await readGame({ sport: game.sport, team1: game.team1, team2: game.team2, league: game.league });
-    // The user moved on, or stopped, while the page was being read.
-    if (!current()) return;
-    problem = await applyScreen(game, seen);
-  } catch (e) {
-    if (!current()) return;
-    stopFollowing('Não consegui ler a aba. Recarregue a página da auge e tente de novo.');
-    return;
-  }
+    if (game) {
+      const seen = await inAuge('findGame', { team1: game.team1, team2: game.team2, league: game.league });
+      if (!current()) return;
+      problem = seen ? await applyScore(seen) : 'no_tab';
+      if (!current()) return;
+      const odds = problem ? [] : [...$('pick').options].filter((o) => o.value !== MANUAL)
+        .map((o) => ({ key: o.value, odd: augeReader.oddOf(seen, o.value, game.sport).odd })).filter((o) => o.odd);
+      if (odds.length) ({ rows } = await api('board', null, { odds, ...(isTyped() ? { typed: typedState() } : liveSource() || { matchupId: game.matchupId }) }));
+      else if (!problem) problem = state.liveReason ? '' : 'not_shown';
+    }
+  } catch (e) { problem = 'failed'; }
   if (!current()) return;
+  // Until a bet is chosen, the first one on the page is judged.
+  if (rows.length && !state.picked && !rows.some((r) => r.key === $('pick').value)) $('pick').value = rows[0].key;
+  const row = rows.find((r) => r.key === $('pick').value);
   // An odd that is no longer on screen must not keep its verdict.
-  if (problem && $('odd').value) { $('odd').value = ''; quote(); }
-  if (problem === 'ended' || problem === 'no_tab') { stopFollowing(READ_PROBLEMS[problem]); return; }
-  $('followNote').textContent = problem ? READ_PROBLEMS[problem]
-    : `Lida às ${new Date().toLocaleTimeString('pt-BR')}.`;
-  following = setTimeout(follow, FOLLOW_MS);
-}
-
-/** Another bet: the odd on the field belongs to the previous one. */
-function followNewPick() {
-  if (!following) return;
-  clearTimeout(following);
-  $('odd').value = '';
-  following = setTimeout(follow, 0);
-}
-
-function toggleFollow() {
-  if (following) { stopFollowing(); return; }
-  $('follow').textContent = 'Parar de ler';
-  $('follow').setAttribute('aria-pressed', 'true');
-  $('followNote').textContent = 'Lendo…';
-  following = setTimeout(follow, 0);
+  $('odd').value = row ? num(row.odd) : '';
+  showBoard(rows);
+  const score = isTyped() && typedReady() ? `${$('goals1').value} x ${$('goals2').value}, ${$('minute').value}'. ` : '';
+  $('followNote').textContent = problem == null ? `${score}Lida às ${new Date().toLocaleTimeString('pt-BR')}.` : READ_PROBLEMS[problem] || state.liveReason;
+  quote();
+  if (problem !== 'ended') again();
 }
 
 function openLive(g) {
@@ -340,7 +383,7 @@ function openLive(g) {
   $('odd').value = '';
   chooseGame();
   showTab('check');
-  $('odd').focus();
+  if (!reading()) $('odd').focus();
 }
 
 function liveRow(g) {
@@ -366,7 +409,7 @@ async function loadLive() {
     + ` Atualizado às ${time}.${d.failed.length ? ` Sem resposta: ${d.failed.join(', ')}.` : ''}`;
   const running = state.games.filter((g) => g.running && !d.games.some((x) => x.sport === 'football' && x.team1 === g.team1)).length;
   $('typedGames').hidden = !running;
-  $('typedGames').textContent = `Mais ${running} ${running === 1 ? 'jogo' : 'jogos'} de futebol com placar digitado`;
+  $('typedGames').textContent = `Mais ${running} ${running === 1 ? 'jogo' : 'jogos'} de futebol sem placar na ESPN`;
   // The score of the open game moves on too.
   const open = liveGame();
   if (open) state.live = d.games.find((g) => g.sport === open.sport && g.team1 === open.team1 && g.team2 === open.team2) || open;
@@ -379,8 +422,9 @@ function listGames() {
   const keep = $('game').value;
   const found = state.games.filter((g) => g.sport === $('sport').value
     && (!text || `${g.team1} ${g.team2} ${g.league}`.toLowerCase().includes(text)));
+  found.sort((a, b) => state.onPage.has(b.matchupId) - state.onPage.has(a.matchupId));
   const options = found.map((g) => {
-    const o = el('option', '', `${g.running ? 'Em andamento' : when(g.startAt)} · ${g.team1} x ${g.team2}`); o.value = g.matchupId; o.title = g.league;
+    const o = el('option', '', `${state.onPage.has(g.matchupId) ? 'Na tela · ' : ''}${g.running ? 'Em andamento' : when(g.startAt)} · ${g.team1} x ${g.team2}`); o.value = g.matchupId; o.title = g.league;
     return o;
   });
   const manual = el('option', '', 'Outro jogo (fora da lista)'); manual.value = MANUAL;
@@ -492,13 +536,14 @@ async function start() {
     }));
     if (keep) $('sport').value = keep;
     listGames();
+    markOnPage();
   } catch { /* the offline message is already on screen */ }
 }
 
 // A timer per field: moving on to the odd must not cancel the score just typed.
 const soon = (fn) => { let timer; return () => { clearTimeout(timer); timer = setTimeout(fn, 300); }; };
 // Emptied first, so the new sport opens on its first game instead of keeping "Outro jogo" from the last one.
-$('sport').addEventListener('change', () => { state.game = null; $('game').replaceChildren(); listGames(); });
+$('sport').addEventListener('change', () => { state.game = null; state.onPage = new Set(); $('game').replaceChildren(); listGames(); markOnPage(); });
 $('search').addEventListener('input', soon(listGames));
 $('game').addEventListener('change', chooseGame);
 $('typedGames').addEventListener('click', () => {
@@ -512,12 +557,9 @@ $('typedGames').addEventListener('click', () => {
 const typedChanged = () => { state.typedAt = Date.now(); if (typedReady()) loadLivePicks(); else { $('pick').replaceChildren(); quote(); } };
 for (const id of ['goals1', 'goals2', 'minute']) $(id).addEventListener('input', soon(typedChanged));
 $('red').addEventListener('change', typedChanged);
-$('pick').addEventListener('change', followNewPick);
 $('pick').addEventListener('change', () => { showPickFields(); quote(); });
 $('odd').addEventListener('input', soon(quote));
-// Typing takes over from the reading.
-$('odd').addEventListener('input', () => { if (following) stopFollowing('Odd digitada: parei de ler a tela.'); });
-$('follow').addEventListener('click', toggleFollow);
+$('follow').addEventListener('click', toggleReading);
 for (const id of ['team1', 'team2']) $(id).addEventListener('change', () => { showLiveHint(); showPickFields(); loadAnalysis(); quote(); });
 $('savePaper').addEventListener('click', () => save('paper'));
 $('saveReal').addEventListener('click', () => save('real'));
@@ -527,5 +569,6 @@ $('retry').addEventListener('click', start);
 // In play the minute moves the price: the open bet is judged again far more often than a pre-match one.
 setInterval(() => { if (!$('check').hidden && hasLivePick()) quote(); }, 20000);
 setInterval(() => { if (!$('live').hidden || liveGame()) loadLive(); }, 60000);
-setInterval(() => { api('games').then((d) => { state.games = d.games; }).catch(() => {}); if (!$('check').hidden) quote(); }, 60000);
+setInterval(() => { api('games').then((d) => { state.games = d.games; return markOnPage(); }).catch(() => {}); if (!$('check').hidden) quote(); }, 60000);
+showReading();
 start();

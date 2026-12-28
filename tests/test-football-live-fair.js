@@ -90,6 +90,12 @@ module.exports = async function (t) {
       assert.throws(() => A.typedGame(db, { ...typed, ...bad }, now), (e) => e.badInput);
     }
   });
+  await t.test('live-fair: the board judges every odd of the page at once', async () => {
+    const feed = { footballGame: async () => game([1, 0], 60) };
+    const odds = [{ key: 'live|moneyline||team1', odd: 1.01 }, { key: 'live|moneyline||team2', odd: 500 }, { key: 'live|total|9.5|over', odd: 2 }];
+    const { body } = await A.handle(makeDb(), 'POST', 'board', {}, { id: 'x', odds }, { feed });
+    assert.deepStrictEqual(body.rows.map((r) => r.verdict), ['below_fair', 'paper_only', 'no_reference']);
+  });
   await t.test('live-fair: an entry keeps the estimate and the score, and never gets the pre-match close', async () => {
     const db = makeDb();
     const feed = { footballGame: async () => game([1, 0], 60) };

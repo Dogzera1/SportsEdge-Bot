@@ -34,6 +34,17 @@ module.exports = function (t) {
     assert.deepStrictEqual([odd('0|moneyline||team1', true).odd, odd('0|spread|-2.5|team1', true).odd,
       odd('0|double_chance||team2_draw', true).odd], [1.02, 1.55, 8.5]);
   });
+  t.test('auge-reader: a handicap label keeps its side and sign, whichever comes first on the page', () => {
+    assert.deepStrictEqual(['(-1) 1', '2(1)', '(0) 1', '(2.5)2', '1 ou empate', 'mais de 4.5'].map(R.labelName),
+      ['1 (-1)', '2 (1)', '1 (0)', '2 (2.5)', '1 ou empate', 'mais de 4.5']);
+  });
+  t.test('auge-reader: a repeated label, or a draw outside football, gives no odd', () => {
+    const moneyline = (names, sport) => R.oddOf({ swapped: false, card: card('A B', 'C D', '', names.map((name) => ({ name, odd: 2 }))) },
+      '0|moneyline||team1', sport);
+    assert.strictEqual(moneyline(['1', '2'], 'basket').odd, 2);
+    assert.strictEqual(moneyline(['1', 'empate', '2'], 'basket').problem, 'not_shown');
+    assert.strictEqual(moneyline(['1', '2', '1', '2'], 'tennis').problem, 'not_shown');
+  });
   t.test('auge-reader: closed, missing, first-half and unit-less lines give no odd', () => {
     const problem = (key, sport = 'football') => R.oddOf({ card: india, swapped: false }, key, sport).problem;
     assert.deepStrictEqual([problem('live|double_chance||team2_draw'), problem('live|total|3.5|over'), problem('1|moneyline||team1'),

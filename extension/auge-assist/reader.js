@@ -56,9 +56,20 @@ globalThis.augeReader = (() => {
     else if (market === 'double_chance') {
       name = side === 'team1_team2' ? '1 ou 2' : n(side.slice(0, 5)) === '1' ? '1 ou empate' : 'empate ou 2';
     } else return { problem: 'not_shown' };
-    const outcome = card.outcomes.find((o) => o.name === name);
-    if (!outcome) return { problem: 'not_shown' };
+    const found = card.outcomes.filter((o) => o.name === name);
+    // Two markets with the same labels, or a draw outside football (regulation time only): not surely the same bet.
+    if (found.length !== 1 || (market === 'moneyline' && sport !== 'football' && card.outcomes.some((o) => o.name === 'empate'))) {
+      return { problem: 'not_shown' };
+    }
+    const [outcome] = found;
     return outcome.odd > 1 ? { odd: outcome.odd } : { problem: 'closed' };
+  }
+
+  /** A handicap label, "(-1) 1" on the page, becomes "1 (-1)". */
+  function labelName(text) {
+    const clean = text.trim().replace(/\s+/g, ' ');
+    const m = clean.match(/^(.*?)\s*\(([-+]?\d+(?:\.\d+)?)\)\s*(.*)$/);
+    return m ? `${m[1] || m[3]} (${Number(m[2])})` : clean;
   }
 
   const id = (name) => `[data-editor-id="${name}"]`;
@@ -81,19 +92,22 @@ globalThis.augeReader = (() => {
         score: score ? leaves(score).map(Number) : [],
         outcomes: [...box.querySelectorAll(id('outcomePlate'))].map((plate) => {
           const label = plate.querySelector(id('outcomePlateName'));
-          return { name: label ? leaves(label).join(' ') || label.textContent.trim() : '',
+          return { name: labelName(label?.textContent || ''),
             odd: Number(leaves(plate, id('outcomePlateName')).at(-1)) || null };
         }),
       };
     }).filter((c) => c.team1 && c.team2);
   }
 
-  /** Runs in the auge page. The sportsbook lives in an open shadow root. */
-  function findGame(wanted) {
-    const roots = [document, ...[...document.querySelectorAll('*')].map((e) => e.shadowRoot).filter(Boolean)];
-    return pick(roots.flatMap(cardsOf), wanted);
+  // Both run in the auge page. The sportsbook lives in an open shadow root.
+  const cards = () => [document, ...[...document.querySelectorAll('*')].map((e) => e.shadowRoot).filter(Boolean)].flatMap(cardsOf);
+  const findGame = (wanted) => pick(cards(), wanted);
+  /** Which of the panel's own games are on the page, by position in the list. Nothing else leaves the page. */
+  function onPage(games) {
+    const shown = cards();
+    return games.flatMap((g, i) => (pick(shown, g).card ? [i] : []));
   }
 
-  return { findGame, pick, sameTeam, minuteOf, oddOf };
+  return { findGame, onPage, labelName, pick, sameTeam, minuteOf, oddOf };
 })();
 if (typeof module !== 'undefined') module.exports = globalThis.augeReader;
