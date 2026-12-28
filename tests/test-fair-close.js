@@ -47,6 +47,13 @@ module.exports = function (t) {
       kind: 'moneyline', side: 'team1' });
     t.assert(r.ok && r.matchupId === 100 && r.pFair < 0.4, JSON.stringify(r));
   });
+  t.test('ESPN "LA Clippers" finds the Pinnacle game of the "Los Angeles Clippers"', () => {
+    const db = makeDb();
+    db.prepare("UPDATE pinnacle_events SET sport = 'basket', home = 'Los Angeles Clippers', away = 'Memphis Grizzlies' WHERE matchup_id = 100").run();
+    const r = fairClose(db, { matchId: 'espn_1', sport: 'basket', team1: 'LA Clippers', team2: 'Memphis Grizzlies',
+      startAt: START, kind: 'moneyline', side: 'team1' });
+    t.assert(r.ok && r.closeOdds.join('/') === '1.5/2.6', JSON.stringify(r));
+  });
   t.test('spread: team2 leg is the negated team1 line, on the map period', () => {
     const r = fairClose(makeDb(), { matchId: 'pin_cs_100', sport: 'cs', team1: 'Alpha', team2: 'Beta', startAt: START,
       kind: 'spread', period: 1, side: 'team2', line: -1.5 });
