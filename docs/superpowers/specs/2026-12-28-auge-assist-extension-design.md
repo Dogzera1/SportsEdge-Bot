@@ -3,7 +3,12 @@
 **v3 (28/12):** a pedido do user, já avisado de que as regras da auge proíbem, o painel lê a odd, o placar e o minuto do
 jogo escolhido na aba aberta. Só com "Ler da tela" ligado, um jogo por vez, a cada 5 s; não grava o que lê, não clica, não
 preenche cupom, não chama o servidor da auge nem se esconde. Também marca quais jogos da lista do painel estão na tela,
-e nesse modo nada é digitado. Prioridade do user: CS. Trechos abaixo que dizem "não lê a página" valem para a v2.
+e nesse modo nada é digitado. Prioridade do user: CS.
+
+**CS ao vivo:** parte do fechamento da Pinnacle (série e cada mapa) e usa mapas e rounds lidos da tela
+(`lib/cs-live-estimate.js`). Em 47 séries Bo3: esperado 15,0/11,5/9,9/10,6 para 2-0/2-1/1-2/0-2, real 17/8/8/14. No meio do
+mapa não vê lado nem dinheiro e não há dados para testar: o painel marca a conta como grosseira. Jogo que a Pinnacle não
+tem aparece na lista só com as odds e a margem da auge. Trechos abaixo que dizem "não lê a página" valem para a v2.
 
 **v2 (28/12):** a v1 foi aprovada antes de lermos as regras da auge. Elas proíbem coletar dados do site com programas, o
 que barra o coletor ao vivo e a leitura da página. A v2 não toca no site: o user digita a odd. As análises do /edge

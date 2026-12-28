@@ -5,9 +5,14 @@ const R = require('../extension/auge-assist/reader');
 
 const card = (team1, team2, league = 'Índia U21 RFDL', outcomes = []) => ({ team1, team2, league, status: '', score: [0, 0], outcomes });
 const wanted = { team1: 'United SC', team2: 'Punjab FC', league: 'India - Development League U21' };
-const india = card('United Sports Club', 'Punjab FC', undefined, [{ name: '1', odd: 25 }, { name: 'empate', odd: 12 },
-  { name: '2', odd: 1.02 }, { name: '1 ou empate', odd: 8.5 }, { name: 'empate ou 2', odd: null }, { name: 'mais de 4.5', odd: 1.95 },
-  { name: '1 (2.5)', odd: 2.25 }, { name: '2 (-2.5)', odd: 1.55 }]);
+const under = (market, odds) => Object.entries(odds).map(([name, odd]) => ({ market, name, odd }));
+const india = card('United Sports Club', 'Punjab FC', undefined, [...under('1x2', { 1: 25, empate: 12, 2: 1.02 }),
+  ...under('Hipótese dupla', { '1 ou empate': 8.5, 'empate ou 2': null }), ...under('Total', { 'mais de 4.5': 1.95 }),
+  ...under('Handicap', { '1 (2.5)': 2.25, '2 (-2.5)': 1.55 })]);
+const series = { ...card('Lynn Vision', 'Wept', 'Counter-Strike 2 VOID Masters', [...under('Vencedor', { 1: 1.08, 2: 6.4 }),
+  ...under('Mapa 1 - vencedor', { 1: 1.25, 2: 3.4 }), ...under('Mapa 2 - vencedor', { 1: 1.16, 2: 4.4 }),
+  ...under('Mapa 2 - ronda handicap', { '1 (-3.5)': 1.9, '2 (3.5)': 1.8 }), ...under('Mapa 2 - total de rondas', { 'mais de 21.5': 1.7 })]),
+status: '2º mapa', score: [3, 1, 0, 1] };
 
 module.exports = function (t) {
   t.test('auge-reader: finds the game under another spelling and tells swapped sides', () => {
@@ -38,12 +43,20 @@ module.exports = function (t) {
     assert.deepStrictEqual(['(-1) 1', '2(1)', '(0) 1', '(2.5)2', '1 ou empate', 'mais de 4.5'].map(R.labelName),
       ['1 (-1)', '2 (1)', '1 (0)', '2 (2.5)', '1 ou empate', 'mais de 4.5']);
   });
-  t.test('auge-reader: a repeated label, or a draw outside football, gives no odd', () => {
-    const moneyline = (names, sport) => R.oddOf({ swapped: false, card: card('A B', 'C D', '', names.map((name) => ({ name, odd: 2 }))) },
-      '0|moneyline||team1', sport);
-    assert.strictEqual(moneyline(['1', '2'], 'basket').odd, 2);
-    assert.strictEqual(moneyline(['1', 'empate', '2'], 'basket').problem, 'not_shown');
-    assert.strictEqual(moneyline(['1', '2', '1', '2'], 'tennis').problem, 'not_shown');
+  t.test('auge-reader: the same "1" and "2" are told apart by the title over them', () => {
+    const odd = (key, swapped = false) => R.oddOf({ card: series, swapped }, key, 'cs').odd;
+    assert.deepStrictEqual(['live|moneyline||team1', 'live1|moneyline||team1', '2|moneyline||team2', 'live2|spread|-3.5|team1',
+      'live2|total|21.5|over'].map((k) => odd(k)), [1.08, 1.25, 4.4, 1.9, 1.7]);
+    assert.strictEqual(odd('live2|spread|3.5|team1', true), 1.8);
+    assert.strictEqual(odd('live3|moneyline||team1'), undefined);
+    const repeated = { ...series, outcomes: [...series.outcomes, ...under('Vencedor', { 1: 2 })] };
+    assert.strictEqual(R.oddOf({ card: repeated, swapped: false }, '0|moneyline||team1', 'cs').problem, 'not_shown');
+  });
+  t.test('auge-reader: maps and rounds of a CS card, and none when the page is between two states', () => {
+    assert.deepStrictEqual(R.mapScore({ card: series, swapped: false }), { m1: 0, m2: 1, r1: 3, r2: 1 });
+    assert.deepStrictEqual(R.mapScore({ card: series, swapped: true }), { m1: 1, m2: 0, r1: 1, r2: 3 });
+    assert.strictEqual(R.mapScore({ card: { ...series, status: '1º mapa' }, swapped: false }), null);
+    assert.strictEqual(R.mapScore({ card: { ...series, score: [] }, swapped: false }), null);
   });
   t.test('auge-reader: closed, missing, first-half and unit-less lines give no odd', () => {
     const problem = (key, sport = 'football') => R.oddOf({ card: india, swapped: false }, key, sport).problem;

@@ -38,6 +38,7 @@ input:not([type="checkbox"]), select { display: block; width: 100%; min-width: 0
   background: none; color: inherit; font: inherit; text-align: left; font-variant-numeric: tabular-nums; cursor: pointer; }
 #board button[aria-pressed="true"] { box-shadow: inset 3px 0 var(--accent); font-weight: 600; }
 #board .edge { text-align: right; }
+#board .rough { color: var(--muted); font-weight: 400; }
 #board .below { color: var(--stop); }
 .check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 #odd { font-size: 18px; font-variant-numeric: tabular-nums; }
