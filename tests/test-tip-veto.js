@@ -33,6 +33,11 @@ module.exports = function (t) {
     t.assert(r && r.source === 'mt' && r.id === 8, JSON.stringify(r));
   });
 
+  t.test('a 1X2 pick kept with the market tips is found although its DM says ML', () => {
+    const r = resolveVetoTarget(dbWithTips(), '📊 ML FUTEBOL FEMININO\nVitality x FURIA\n\nTip: Empate @ 2.1');
+    t.assert(r && r.source === 'mt' && r.id === 8, JSON.stringify(r));
+  });
+
   t.test('an ML DM resolves to the tips row', () => {
     const r = resolveVetoTarget(dbWithTips(), '🎯 CS\nFURIA x Vitality\n\nTip: FURIA @ 2.40');
     t.assert(r && r.source === 'tip' && r.id === 1, JSON.stringify(r));

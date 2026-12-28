@@ -177,6 +177,6 @@ module.exports = async function runTests(t) {
       { home: 'Paris FC', away: 'Lens' });
     const text = mtShadowText({ sport: 'football_women', match: { team1: 'Paris FC', team2: 'Lens' }, tip,
       stakeUnits: 1 });
-    t.assert(text.includes('MT FUTEBOL FEMININO') && text.includes('Paris FC vence (1X2, odd da auge) @ 1.9'), text);
+    t.assert(text.includes('📊 *ML FUTEBOL FEMININO*') && text.includes('Paris FC vence (1X2, odd da auge) @ 1.9'), text);
   });
 };
