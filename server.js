@@ -28931,12 +28931,8 @@ ROI realizado usa <code>profit_reais</code> se presente, senão <code>stake × (
     if (!requireLoopbackOrAdmin(req, res)) return;
     const reply = async (body) => {
       try {
-        if (p === '/auge-assist/live') {
-          const live = await require('./lib/live-games').liveGames({ serverBase: `http://127.0.0.1:${PORT}` });
-          sendJson(res, { ok: true, ...live });
-          return;
-        }
-        const r = require('./lib/auge-assist').handle(db, req.method, p.slice('/auge-assist/'.length), parsed.query, body);
+        const r = await require('./lib/auge-assist').handle(db, req.method, p.slice('/auge-assist/'.length), parsed.query,
+          body, { serverBase: `http://127.0.0.1:${PORT}` });
         sendJson(res, r.body, r.status);
       } catch (e) {
         log('WARN', 'AUGE-ASSIST', `${req.method} ${p}: ${e.message}`);

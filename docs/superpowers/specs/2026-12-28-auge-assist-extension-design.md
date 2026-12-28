@@ -103,6 +103,13 @@ Hoje: 2 anotadas · -1u · limite -3u
 - Valor fixo de 1u (R$ 5), uma aposta por jogo, limite de perda diária (sugestão: 3u).
 - Limite atingido: a extensão para de mostrar PASSA até o dia seguinte. Sem aumentar valor para recuperar.
 
+## Conta ao vivo do futebol (28/12)
+
+`lib/football-live-fair.js`: fechamento da Pinnacle (1X2 e total) → gols esperados → minuto e placar da ESPN. Curva de
+gols medida em 7.227 jogos de ago-nov; teste em 512 jogos de 13 a 27/12. Chances de 44% e 85% aconteceram em 43% e
+82% das vezes. Sem estimativa com expulsão, nos acréscimos finais ou com placar em dúvida. O teste foi contra
+resultados, não contra odds ao vivo: não prova lucro. Vale só para papel.
+
 ## Etapas
 
 | # | Entrega | Como saber que terminou |

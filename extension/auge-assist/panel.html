@@ -28,9 +28,9 @@
         <label class="grow">Time 1 <input id="team1" maxlength="80" autocomplete="off"></label>
         <label class="grow">Time 2 <input id="team2" maxlength="80" autocomplete="off"></label>
       </div>
-      <label>Aposta <input id="manualPick" maxlength="50" placeholder="Mapa 1: nome do time" autocomplete="off"></label>
     </div>
     <label id="pickField">Aposta <select id="pick"></select></label>
+    <label id="manualPickField" hidden>Escreva a aposta <input id="manualPick" maxlength="50" placeholder="Mapa 1: nome do time" autocomplete="off"></label>
     <div class="row">
       <label class="grow">Odd na auge <input id="odd" inputmode="decimal" autocomplete="off" placeholder="1,85"></label>
       <label class="stake">Valor (R$) <input id="stake" inputmode="decimal" autocomplete="off"></label>
@@ -51,10 +51,15 @@
   <p id="saved" aria-live="polite"></p>
 
   <section id="analysis">
-    <h2>Análise</h2>
+    <h2>O que importa neste jogo</h2>
+    <div id="chance" hidden>
+      <div class="sides"><span id="chance1"></span><span id="chanceDraw"></span><span id="chance2"></span></div>
+      <div class="bar" aria-hidden="true"><i id="bar1"></i><i id="barDraw"></i><i id="bar2"></i></div>
+      <p class="hint" id="chanceSource"></p>
+    </div>
     <dl id="analysisLines"></dl>
     <p class="hint" id="analysisNote"></p>
-    <a href="http://127.0.0.1:3000/edge" target="_blank" rel="noreferrer">Abrir a análise completa no /edge</a>
+    <a href="http://127.0.0.1:3000/edge" target="_blank" rel="noreferrer">Abrir os labs completos no /edge</a>
   </section>
 </main>
 

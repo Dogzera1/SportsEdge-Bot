@@ -3,7 +3,7 @@
 const assert = require('assert');
 const L = require('../lib/live-games');
 
-const game = (state, over = {}) => ({ date: '2026-12-28T04:00Z', competitions: [{ altGameNote: over.league,
+const game = (state, over = {}) => ({ id: 7, date: '2026-12-28T04:00Z', competitions: [{ altGameNote: over.league,
   status: { period: over.period, displayClock: over.clock, type: { state, name: over.name || 'STATUS_IN_PROGRESS' } },
   competitors: [{ homeAway: 'away', score: '1', team: { displayName: 'Fora' } },
     { homeAway: 'home', score: '2', team: { displayName: 'Casa ' } }] }] });
@@ -11,8 +11,9 @@ const game = (state, over = {}) => ({ date: '2026-12-28T04:00Z', competitions: [
 module.exports = async function (t) {
   t.test('live-games: only games in progress, home first, with the clock', () => {
     const rows = L.parseTeamGames({ events: [game('pre'), game('post'), game('in', { clock: "67'", league: 'Liga' })] }, 'football');
-    assert.deepStrictEqual(rows, [{ sport: 'football', league: 'Liga', team1: 'Casa', team2: 'Fora', score: '2 x 1',
-      clock: "67'", startAt: '2026-12-28T04:00Z' }]);
+    assert.deepStrictEqual(rows, [{ id: '7', sport: 'football', league: 'Liga', team1: 'Casa', team2: 'Fora', score: '2 x 1',
+      clock: "67'", startAt: '2026-12-28T04:00Z', state: { goals: [2, 1], goalsListed: 0, redCards: 0, minute: 67,
+        halfTime: false, interrupted: false } }]);
   });
   t.test('live-games: half time, quarters, college halves and overtime', () => {
     const clock = (over, opts) => L.parseTeamGames({ events: [game('in', over)] }, 'basket', opts)[0].clock;

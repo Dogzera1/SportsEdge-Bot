@@ -31,7 +31,7 @@ function makeDb({ seenMin = -5 } = {}) {
 }
 const key = (db, id, pick) => A.listSelections(db, id, NOW).selections.find((s) => s.pick === pick).key;
 
-module.exports = function (t) {
+module.exports = async function (t) {
   t.test('auge-assist: lists sports the panel covers, never corners as goals', () => {
     assert.deepStrictEqual(A.listGames(makeDb(), NOW).map((g) => [g.matchupId, g.sport]), [[1, 'cs'], [2, 'football']]);
   });
@@ -102,14 +102,14 @@ module.exports = function (t) {
     const e = db.prepare('SELECT league, start_at, created_at FROM manual_bets').get();
     assert.ok(e.league === 'Cup' && e.start_at === '2026-12-28T11:00:00.000Z' && e.created_at > e.start_at);
   });
-  t.test('auge-assist: bad input answers 400 and records nothing', () => {
+  await t.test('auge-assist: bad input answers 400 and records nothing', async () => {
     const db = makeDb();
     const base = { mode: 'paper', sport: 'cs', team1: 'A', team2: 'B', pick: 'A', odd: 2, stake: 5 };
     for (const bad of [{ odd: 1 }, { odd: 'x' }, { stake: -1 }, { mode: 'x' }, { team1: '' }, { sport: 'xadrez' },
       { matchupId: 1, key: '0|foo||bar' }]) {
-      assert.strictEqual(A.handle(db, 'POST', 'entry', {}, { ...base, ...bad }).status, 400, JSON.stringify(bad));
+      assert.strictEqual((await A.handle(db, 'POST', 'entry', {}, { ...base, ...bad })).status, 400, JSON.stringify(bad));
     }
-    assert.strictEqual(A.handle(db, 'POST', 'settle', {}, { id: 9, result: 'win' }).status, 400);
+    assert.strictEqual((await A.handle(db, 'POST', 'settle', {}, { id: 9, result: 'win' })).status, 400);
     assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM manual_bets').get().n, 0);
   });
 };
