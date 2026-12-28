@@ -4,7 +4,7 @@
 
 const API = 'http://127.0.0.1:3000/auge-assist/';
 const MANUAL = 'manual';
-const SPORT_NAMES = { football: 'Futebol', basket: 'Basquete', tennis: 'Tênis', cs: 'CS2', dota2: 'Dota 2', lol: 'LoL',
+const SPORT_NAMES = { cs: 'CS2', football: 'Futebol', basket: 'Basquete', tennis: 'Tênis', dota2: 'Dota 2', lol: 'LoL',
   valorant: 'Valorant' };
 const ERRORS = { odd_invalida: 'Digite uma odd maior que 1.', valor_invalido: 'Digite um valor maior que zero.',
   placar_invalido: 'Digite o placar dos dois times.', minuto_invalido: 'Digite o minuto do jogo.',
@@ -534,7 +534,8 @@ async function start() {
       const o = el('option', '', `${SPORT_NAMES[s]} (${d.games.filter((g) => g.sport === s).length})`); o.value = s;
       return o;
     }));
-    if (keep) $('sport').value = keep;
+    // The first sport with games opens; an empty CS list would open on "Outro jogo".
+    $('sport').value = keep || d.sports.find((s) => d.games.some((g) => g.sport === s)) || d.sports[0];
     listGames();
     markOnPage();
   } catch { /* the offline message is already on screen */ }
