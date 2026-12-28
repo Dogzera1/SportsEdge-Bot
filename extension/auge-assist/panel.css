@@ -22,7 +22,8 @@ label { display: block; color: var(--muted); font-size: 12px; }
 input:not([type="checkbox"]), select { display: block; width: 100%; min-width: 0; margin-top: 3px; padding: 7px 8px;
   background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; font-size: 14px; }
 .fields { display: grid; gap: 10px; }
-#manual { display: grid; gap: 10px; }
+#manual, #typed { display: grid; gap: 10px; }
+#typed .row { align-items: end; }
 .row { display: flex; gap: 8px; }
 .row > * { min-width: 0; }
 .grow { flex: 1; }

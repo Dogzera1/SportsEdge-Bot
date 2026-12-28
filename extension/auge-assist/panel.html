@@ -29,6 +29,14 @@
         <label class="grow">Time 2 <input id="team2" maxlength="80" autocomplete="off"></label>
       </div>
     </div>
+    <div id="typed" hidden>
+      <div class="row">
+        <label class="grow"><span id="goals1Label"></span> <input id="goals1" inputmode="numeric" maxlength="2" autocomplete="off"></label>
+        <label class="grow"><span id="goals2Label"></span> <input id="goals2" inputmode="numeric" maxlength="2" autocomplete="off"></label>
+        <label class="stake">Minuto <input id="minute" inputmode="numeric" maxlength="3" autocomplete="off" title="No intervalo, use 45"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="red"> Houve expulsão</label>
+    </div>
     <label id="pickField">Aposta <select id="pick"></select></label>
     <label id="manualPickField" hidden>Escreva a aposta <input id="manualPick" maxlength="50" placeholder="Mapa 1: nome do time" autocomplete="off"></label>
     <div class="row">
@@ -66,6 +74,7 @@
 <main id="live" hidden>
   <p class="hint" id="liveNote"></p>
   <div id="liveGames"></div>
+  <button type="button" id="typedGames" class="link" hidden></button>
 </main>
 
 <main id="journal" hidden>

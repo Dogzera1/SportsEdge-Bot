@@ -6,6 +6,7 @@ const MANUAL = 'manual';
 const SPORT_NAMES = { football: 'Futebol', basket: 'Basquete', tennis: 'Tênis', cs: 'CS2', dota2: 'Dota 2', lol: 'LoL',
   valorant: 'Valorant' };
 const ERRORS = { odd_invalida: 'Digite uma odd maior que 1.', valor_invalido: 'Digite um valor maior que zero.',
+  placar_invalido: 'Digite o placar dos dois times.', minuto_invalido: 'Digite o minuto do jogo.',
   time_invalido: 'Preencha os dois times.', selecao_invalida: 'Escolha ou escreva a aposta.',
   jogo_nao_encontrado: 'Este jogo saiu da lista. Escolha outro.', falha_interna: 'O servidor falhou. Tente de novo.' };
 const NO_REFERENCE = { not_on_pinnacle: 'A Pinnacle não lista este jogo.', started: 'O jogo já começou: o preço de antes não vale mais.',
@@ -49,6 +50,15 @@ async function api(route, params, body) {
 
 const liveGame = () => (state.live && state.live.sport === $('sport').value && state.live.team1 === $('team1').value.trim()
   && state.live.team2 === $('team2').value.trim() ? state.live : null);
+// Football that ESPN does not cover: Pinnacle lists the game and the user types the score.
+const isTyped = () => !!state.game?.running;
+const TYPED_STALE_MS = 3 * 60e3;
+const typedState = () => ({ matchup: state.game.matchupId, g1: $('goals1').value.trim(), g2: $('goals2').value.trim(),
+  minute: $('minute').value.trim(), red: $('red').checked ? '1' : '0' });
+const typedReady = () => ['goals1', 'goals2', 'minute'].every((id) => /^\d+$/.test($(id).value.trim()));
+const typedStale = () => isTyped() && Date.now() - state.typedAt > TYPED_STALE_MS;
+/** What tells the server which game in play to price, or null when there is none. */
+const liveSource = () => (isTyped() ? (typedReady() ? typedState() : null) : liveGame()?.id ? { id: liveGame().id } : null);
 const isManual = () => $('game').value === MANUAL;
 // What the analysis and the entry are about, whichever way the game was chosen.
 function pair() {
@@ -72,18 +82,18 @@ function fillPicks(selections) {
 }
 
 // A football game in play has a list of estimated bets; any other bet of an unlisted game is written by hand.
-const hasLivePick = () => !!liveGame()?.id && !!$('pick').value && $('pick').value !== MANUAL;
+const hasLivePick = () => !!liveSource() && !!$('pick').value && $('pick').value !== MANUAL;
 function showPickFields() {
-  const listed = !isManual() || (!!liveGame()?.id && $('pick').options.length > 0);
+  const listed = !(isManual() || isTyped()) || (!!liveSource() && $('pick').options.length > 0);
   $('pickField').hidden = !listed;
-  $('manualPickField').hidden = listed && $('pick').value !== MANUAL;
+  $('manualPickField').hidden = listed ? $('pick').value !== MANUAL : isTyped() && !typedReady();
 }
 
 async function loadLivePicks() {
-  const g = liveGame();
-  if (!g?.id) return;
-  const d = await api('live-selections', { id: g.id }).catch((e) => ({ failed: e.message }));
-  if (liveGame()?.id !== g.id) return;
+  const source = liveSource();
+  if (!source) return;
+  const d = await api('live-selections', source).catch((e) => ({ failed: e.message }));
+  if (JSON.stringify(liveSource()) !== JSON.stringify(source)) return;
   state.liveReason = d.failed || NO_REFERENCE[d.reason] || '';
   if (d.failed || !d.selections.length) $('pick').replaceChildren();
   else {
@@ -108,19 +118,27 @@ function showVerdict(kind, title, prices = '', note = '') {
 let quoteSeq = 0;
 async function quote() {
   const seq = ++quoteSeq;
+  if (isTyped() && !typedReady()) {
+    showVerdict('idle', 'Digite o placar e o minuto', '', 'Copie da auge. No intervalo, use o minuto 45.');
+    return;
+  }
   if (!(typedOdd() > 1)) { showVerdict('idle', 'Digite a odd', '', 'Escolha o jogo e a aposta, e copie a odd que aparece na auge.'); return; }
   const live = hasLivePick();
-  if (isManual() && !live) {
-    showVerdict('no_reference', 'SEM REFERÊNCIA', '', !liveGame() ? NO_REFERENCE.not_on_pinnacle
+  if (typedStale()) {
+    showVerdict('no_reference', 'ATUALIZE O PLACAR', '', 'Ele foi digitado há mais de 3 minutos. Confira gols e minuto na auge.');
+    return;
+  }
+  if ((isManual() || isTyped()) && !live) {
+    showVerdict('no_reference', 'SEM REFERÊNCIA', '', !liveGame() && !isTyped() ? NO_REFERENCE.not_on_pinnacle
       : state.liveReason || 'Só o futebol tem conta ao vivo, e só nas apostas da lista.');
     return;
   }
   if (!live && (!state.game || !$('pick').value)) return;
   try {
-    const q = live ? await api('live-quote', { id: liveGame().id, key: $('pick').value, odd: typedOdd() })
+    const q = live ? await api('live-quote', { ...liveSource(), key: $('pick').value, odd: typedOdd() })
       : await api('quote', { matchup: state.game.matchupId, key: $('pick').value, odd: typedOdd() });
     if (seq !== quoteSeq) return;
-    if (live && q.score) {
+    if (live && q.score && state.live && !isTyped()) {
       const moved = q.score !== state.live.score;
       Object.assign(state.live, { score: q.score, clock: q.clock });
       showLiveHint();
@@ -128,7 +146,7 @@ async function quote() {
     }
     if (q.verdict === 'no_reference') { showVerdict('no_reference', 'SEM REFERÊNCIA', '', NO_REFERENCE[q.reason]); return; }
     const prices = `Odd ${num(typedOdd())} · justa ${num(q.fairOdd)} · ${q.edgePct > 0 ? '+' : ''}${num(q.edgePct, 1)}%`;
-    const age = live ? `Estimativa para ${q.score}, ${q.clock}. Se a auge mostrar outro placar ou tempo, espere.`
+    const age = live ? `Estimativa para ${q.score}, ${q.clock}. ${isTyped() ? 'Mudou algo na auge? Digite de novo.' : 'Se a auge mostrar outro placar ou tempo, espere.'}`
       : `Pinnacle conferida há ${q.ageMin} min.`;
     if (state.limitHit) showVerdict('below_fair', 'LIMITE DO DIA ATINGIDO', prices, `Você já perdeu ${brl(state.limitBrl)} hoje. Volte amanhã.`);
     else if (q.verdict === 'below_fair') showVerdict('below_fair', 'NÃO APOSTAR', prices, `A auge paga menos que o justo. ${age}`);
@@ -188,13 +206,20 @@ async function chooseGame() {
   showLiveHint();
   $('pick').replaceChildren();
   state.liveReason = '';
+  $('typed').hidden = !isTyped();
+  for (const id of ['goals1', 'goals2', 'minute']) $(id).value = '';
+  $('red').checked = false;
+  if (isTyped()) {
+    $('goals1Label').textContent = `Gols: ${state.game.team1}`;
+    $('goals2Label').textContent = `Gols: ${state.game.team2}`;
+  }
   showPickFields();
   loadLivePicks();
   $('saved').textContent = '';
   state.game = isManual() ? null : state.games.find((g) => String(g.matchupId) === $('game').value) || null;
   loadAnalysis();
   quote();
-  if (!state.game) return;
+  if (!state.game || isTyped()) return;
   const d = await api('selections', { matchup: state.game.matchupId }).catch((e) => ({ error: e.message }));
   if (seq !== gameSeq) return;
   if (d.error) { showVerdict('no_reference', 'SEM REFERÊNCIA', '', d.error); return; }
@@ -245,6 +270,9 @@ async function loadLive() {
   const time = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   $('liveNote').textContent = `${d.games.length ? 'Toque num jogo para ver a análise e anotar.' : 'Nenhum jogo ao vivo nas fontes de placar.'}`
     + ` Atualizado às ${time}.${d.failed.length ? ` Sem resposta: ${d.failed.join(', ')}.` : ''}`;
+  const running = state.games.filter((g) => g.running && !d.games.some((x) => x.sport === 'football' && x.team1 === g.team1)).length;
+  $('typedGames').hidden = !running;
+  $('typedGames').textContent = `Mais ${running} ${running === 1 ? 'jogo' : 'jogos'} de futebol com placar digitado`;
   // The score of the open game moves on too.
   const open = liveGame();
   if (open) state.live = d.games.find((g) => g.sport === open.sport && g.team1 === open.team1 && g.team2 === open.team2) || open;
@@ -258,7 +286,7 @@ function listGames() {
   const found = state.games.filter((g) => g.sport === $('sport').value
     && (!text || `${g.team1} ${g.team2} ${g.league}`.toLowerCase().includes(text)));
   const options = found.map((g) => {
-    const o = el('option', '', `${when(g.startAt)} · ${g.team1} x ${g.team2}`); o.value = g.matchupId; o.title = g.league;
+    const o = el('option', '', `${g.running ? 'Em andamento' : when(g.startAt)} · ${g.team1} x ${g.team2}`); o.value = g.matchupId; o.title = g.league;
     return o;
   });
   const manual = el('option', '', 'Outro jogo (fora da lista)'); manual.value = MANUAL;
@@ -270,7 +298,7 @@ function listGames() {
 // The score goes into the text of a live bet: later it is the only record of the moment the odd was seen.
 function manualPick() {
   const text = $('manualPick').value.trim();
-  const g = liveGame();
+  const g = isTyped() && typedReady() ? { score: `${$('goals1').value} x ${$('goals2').value}`, clock: `${$('minute').value}'` } : liveGame();
   return g && text ? `${text} (${[g.score, g.clock].filter(Boolean).join(', ')})` : text;
 }
 
@@ -280,8 +308,10 @@ async function save(mode) {
   buttons.forEach((b) => { b.disabled = true; });
   try {
     if (!p) throw new Error(ERRORS.time_invalido);
+    if (typedStale()) throw new Error('Atualize o placar e o minuto antes de anotar.');
     const common = { mode, odd: $('odd').value, stake: $('stake').value, boost: $('boost').checked };
-    const e = await api('entry', null, hasLivePick() ? { ...common, liveId: liveGame().id, key: $('pick').value } : isManual()
+    const e = await api('entry', null, hasLivePick()
+      ? { ...common, ...(isTyped() ? { typed: typedState() } : { liveId: liveGame().id }), key: $('pick').value } : isManual() || isTyped()
       ? { ...common, sport: p.sport, team1: p.team1, team2: p.team2, league: p.league, startAt: p.startAt, pick: manualPick() }
       : { ...common, matchupId: p.matchupId, key: $('pick').value });
     $('saved').textContent = `${mode === 'real' ? 'Aposta feita' : 'Aposta no papel'} anotada (nº ${e.id}). Marque o resultado em Anotações.`;
@@ -371,12 +401,23 @@ async function start() {
   } catch { /* the offline message is already on screen */ }
 }
 
-let typing;
-const soon = (fn) => () => { clearTimeout(typing); typing = setTimeout(fn, 300); };
+// A timer per field: moving on to the odd must not cancel the score just typed.
+const soon = (fn) => { let timer; return () => { clearTimeout(timer); timer = setTimeout(fn, 300); }; };
 // Emptied first, so the new sport opens on its first game instead of keeping "Outro jogo" from the last one.
 $('sport').addEventListener('change', () => { state.game = null; $('game').replaceChildren(); listGames(); });
 $('search').addEventListener('input', soon(listGames));
 $('game').addEventListener('change', chooseGame);
+$('typedGames').addEventListener('click', () => {
+  $('sport').value = 'football';
+  $('search').value = '';
+  state.game = null;
+  $('game').replaceChildren();
+  listGames();
+  showTab('check');
+});
+const typedChanged = () => { state.typedAt = Date.now(); if (typedReady()) loadLivePicks(); else { $('pick').replaceChildren(); quote(); } };
+for (const id of ['goals1', 'goals2', 'minute']) $(id).addEventListener('input', soon(typedChanged));
+$('red').addEventListener('change', typedChanged);
 $('pick').addEventListener('change', () => { showPickFields(); quote(); });
 $('odd').addEventListener('input', soon(quote));
 for (const id of ['team1', 'team2']) $(id).addEventListener('change', () => { showLiveHint(); showPickFields(); loadAnalysis(); quote(); });

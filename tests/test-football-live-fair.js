@@ -62,6 +62,34 @@ module.exports = async function (t) {
     assert.strictEqual(F.liveSelections(makeDb(), game([0, 0], 20, {}, { league: 'Liga Women' })).reason, 'not_on_pinnacle');
     assert.strictEqual(F.liveSelections(makeDb({ league: 'Liga Women' }), game([0, 0], 20)).reason, 'not_on_pinnacle');
   });
+  t.test('live-fair: a game without a 1X2 price starts from its handicap', () => {
+    const db = makeDb();
+    const withResult = F.closingStrength(db, game([0, 0], 1));
+    db.exec("DELETE FROM pinnacle_odds WHERE type = 'moneyline'");
+    assert.strictEqual(F.closingStrength(db, game([0, 0], 1)).reason, 'no_price');
+    const add = db.prepare("INSERT INTO pinnacle_odds VALUES (2, 0, 'spread', ?, ?, ?, '2026-12-28T14:00:00Z', NULL)");
+    add.run(-0.5, 'home', 1.86); add.run(0.5, 'away', 2.04);
+    const s = F.closingStrength(db, game([0, 0], 1));
+    assert.ok(s.home > s.away && Math.abs(s.home - withResult.home) < 0.15, JSON.stringify([s, withResult]));
+  });
+  await t.test('live-fair: a typed score prices a running game, and only one Pinnacle priced before the start', async () => {
+    const db = makeDb();
+    db.prepare("INSERT INTO pinnacle_events VALUES (3, 'football', 'Liga', 'Casa FC', 'Fora FC', ?, ?)").run(START, START);
+    const now = Date.parse(START) + 40 * 60e3;
+    assert.deepStrictEqual(A.runningGames(db, now).map((g) => g.matchupId), [2]);
+    assert.deepStrictEqual(A.runningGames(db, now + 3 * 3600e3), []);
+    const typed = { matchup: '2', g1: '0', g2: '2', minute: '34' };
+    const g = A.typedGame(db, typed, now);
+    assert.ok(chance(F.liveSelections(db, g), 'Vencedor', 'Fora FC') > 0.7);
+    assert.strictEqual(F.liveSelections(db, A.typedGame(db, { ...typed, red: '1' }, now)).reason, 'red_card');
+    const key = 'live|moneyline||team2';
+    A.addEntry(db, { mode: 'paper', typed, key, odd: 1.04, stake: 5 }, now, g);
+    const e = db.prepare('SELECT pick, verdict, matchup_id FROM manual_bets').get();
+    assert.deepStrictEqual(e, { pick: "Vencedor: Fora FC (0 x 2, 34')", verdict: 'below_fair', matchup_id: null });
+    for (const bad of [{ g1: '' }, { g2: '-1' }, { minute: 'x' }]) {
+      assert.throws(() => A.typedGame(db, { ...typed, ...bad }, now), (e) => e.badInput);
+    }
+  });
   await t.test('live-fair: an entry keeps the estimate and the score, and never gets the pre-match close', async () => {
     const db = makeDb();
     const feed = { footballGame: async () => game([1, 0], 60) };

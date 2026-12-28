@@ -110,6 +110,10 @@ gols medida em 7.227 jogos de ago-nov; teste em 512 jogos de 13 a 27/12. Chances
 82% das vezes. Sem estimativa com expulsão, nos acréscimos finais ou com placar em dúvida. O teste foi contra
 resultados, não contra odds ao vivo: não prova lucro. Vale só para papel.
 
+Jogos que a ESPN não cobre: a lista traz os que a Pinnacle precificou antes do início e o user digita placar, minuto e
+expulsão; após 3 min sem atualizar, o painel para de julgar. Sem 1X2 na Pinnacle, parte do handicap (mesmo erro em 436
+jogos: 0,6981 contra 0,6977 aos 60').
+
 ## Etapas
 
 | # | Entrega | Como saber que terminou |
