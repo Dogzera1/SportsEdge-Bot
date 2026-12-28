@@ -9,6 +9,7 @@
 <body>
 <nav>
   <button type="button" id="tabCheck" aria-pressed="true">Conferir odd</button>
+  <button type="button" id="tabLive" aria-pressed="false">Ao vivo</button>
   <button type="button" id="tabJournal" aria-pressed="false">Anotações</button>
 </nav>
 <p id="offline" class="alert" hidden>O servidor local não respondeu. Ligue o SportsEdge e
@@ -22,12 +23,12 @@
     </div>
     <label>Jogo <select id="game"></select></label>
     <div id="manual" hidden>
-      <p class="hint">Jogo que a Pinnacle não lista: dá para ver a análise e anotar, mas não há preço justo.</p>
+      <p class="hint" id="manualHint">Jogo que a Pinnacle não lista: dá para ver a análise e anotar, mas não há preço justo.</p>
       <div class="row">
         <label class="grow">Time 1 <input id="team1" maxlength="80" autocomplete="off"></label>
         <label class="grow">Time 2 <input id="team2" maxlength="80" autocomplete="off"></label>
       </div>
-      <label>Aposta <input id="manualPick" maxlength="80" placeholder="Mapa 1: nome do time" autocomplete="off"></label>
+      <label>Aposta <input id="manualPick" maxlength="50" placeholder="Mapa 1: nome do time" autocomplete="off"></label>
     </div>
     <label id="pickField">Aposta <select id="pick"></select></label>
     <div class="row">
@@ -55,6 +56,11 @@
     <p class="hint" id="analysisNote"></p>
     <a href="http://127.0.0.1:3000/edge" target="_blank" rel="noreferrer">Abrir a análise completa no /edge</a>
   </section>
+</main>
+
+<main id="live" hidden>
+  <p class="hint" id="liveNote"></p>
+  <div id="liveGames"></div>
 </main>
 
 <main id="journal" hidden>

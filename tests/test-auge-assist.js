@@ -95,6 +95,13 @@ module.exports = function (t) {
     lose('real', Date.parse('2026-12-28T03:01:00Z'));
     assert.strictEqual(A.journal(db, NOW).limitHit, true);
   });
+  t.test('auge-assist: an entry of a live game keeps the league and the start', () => {
+    const db = makeDb();
+    A.addEntry(db, { mode: 'paper', sport: 'cs', league: 'Cup', startAt: '2026-12-28T11:00Z', team1: 'A', team2: 'B',
+      pick: 'A (ao vivo 1 x 0)', odd: 2, stake: 5 }, NOW);
+    const e = db.prepare('SELECT league, start_at, created_at FROM manual_bets').get();
+    assert.ok(e.league === 'Cup' && e.start_at === '2026-12-28T11:00:00.000Z' && e.created_at > e.start_at);
+  });
   t.test('auge-assist: bad input answers 400 and records nothing', () => {
     const db = makeDb();
     const base = { mode: 'paper', sport: 'cs', team1: 'A', team2: 'B', pick: 'A', odd: 2, stake: 5 };

@@ -23,7 +23,9 @@ const el = (tag, cls, text) => {
 };
 const typedOdd = () => Number($('odd').value.trim().replace(',', '.'));
 
-const state = { games: [], selections: [], game: null, limitHit: false, limitBrl: 0 };
+const MANUAL_HINT = $('manualHint').textContent;
+// live: the game opened from the "Ao vivo" tab, while its two names stay as they came.
+const state = { games: [], game: null, live: null, limitHit: false, limitBrl: 0 };
 
 async function api(route, params, body) {
   const url = new URL(API + route);
@@ -41,12 +43,15 @@ async function api(route, params, body) {
   return d;
 }
 
+const liveGame = () => (state.live && state.live.sport === $('sport').value && state.live.team1 === $('team1').value.trim()
+  && state.live.team2 === $('team2').value.trim() ? state.live : null);
 const isManual = () => $('game').value === MANUAL;
 // What the analysis and the entry are about, whichever way the game was chosen.
 function pair() {
   if (!isManual()) return state.game;
   const team1 = $('team1').value.trim(), team2 = $('team2').value.trim();
-  return team1 && team2 ? { sport: $('sport').value, team1, team2, league: '' } : null;
+  if (!team1 || !team2) return null;
+  return liveGame() || { sport: $('sport').value, team1, team2, league: '' };
 }
 
 function showVerdict(kind, title, prices = '', note = '') {
@@ -61,7 +66,11 @@ let quoteSeq = 0;
 async function quote() {
   const seq = ++quoteSeq;
   if (!(typedOdd() > 1)) { showVerdict('idle', 'Digite a odd', '', 'Escolha o jogo e a aposta, e copie a odd que aparece na auge.'); return; }
-  if (isManual()) { showVerdict('no_reference', 'SEM REFERÊNCIA', '', NO_REFERENCE.not_on_pinnacle); return; }
+  if (isManual()) {
+    showVerdict('no_reference', 'SEM REFERÊNCIA', '', liveGame()
+      ? 'Jogo ao vivo: a Pinnacle chega com até 15 min de atraso e não serve para julgar esta odd.' : NO_REFERENCE.not_on_pinnacle);
+    return;
+  }
   if (!state.game || !$('pick').value) return;
   try {
     const q = await api('quote', { matchup: state.game.matchupId, key: $('pick').value, odd: typedOdd() });
@@ -99,6 +108,7 @@ let gameSeq = 0;
 async function chooseGame() {
   const seq = ++gameSeq;
   $('manual').hidden = !isManual();
+  showLiveHint();
   $('pickField').hidden = isManual();
   $('pick').replaceChildren();
   $('saved').textContent = '';
@@ -120,6 +130,54 @@ async function chooseGame() {
   else quote();
 }
 
+function showLiveHint() {
+  const g = liveGame();
+  $('manualHint').textContent = g ? `Ao vivo: ${[g.score, g.clock].filter(Boolean).join(' · ')}` : MANUAL_HINT;
+}
+
+function openLive(g) {
+  state.live = g;
+  state.game = null;
+  $('sport').value = g.sport;
+  $('search').value = '';
+  listGames();
+  $('game').value = MANUAL;
+  $('team1').value = g.team1;
+  $('team2').value = g.team2;
+  $('manualPick').value = '';
+  $('odd').value = '';
+  chooseGame();
+  showTab('check');
+  $('manualPick').focus();
+}
+
+function liveRow(g) {
+  const b = el('button'); b.type = 'button';
+  b.append(el('span', '', `${g.team1} x ${g.team2}`), el('span', 'score', g.score), el('span', 'meta', g.league),
+    el('span', 'meta', g.clock));
+  b.addEventListener('click', () => openLive(g));
+  return b;
+}
+
+async function loadLive() {
+  if (!$('liveGames').childElementCount) $('liveNote').textContent = 'Buscando jogos…';
+  let d;
+  try { d = await api('live'); } catch (e) { $('liveNote').textContent = e.message; return; }
+  const sections = [];
+  for (const [sport, name] of Object.entries(SPORT_NAMES)) {
+    const games = d.games.filter((g) => g.sport === sport);
+    if (games.length) sections.push(el('h2', '', `${name} (${games.length})`), ...games.map(liveRow));
+  }
+  $('liveGames').replaceChildren(...sections);
+  const time = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  $('liveNote').textContent = `${d.games.length ? 'Toque num jogo para ver a análise e anotar.' : 'Nenhum jogo ao vivo nas fontes de placar.'}`
+    + ` Atualizado às ${time}.${d.failed.length ? ` Sem resposta: ${d.failed.join(', ')}.` : ''}`;
+  // The score of the open game moves on too.
+  const open = liveGame();
+  if (open) state.live = d.games.find((g) => g.sport === open.sport && g.team1 === open.team1 && g.team2 === open.team2) || open;
+  showLiveHint();
+}
+
 function listGames() {
   const text = $('search').value.trim().toLowerCase();
   const keep = $('game').value;
@@ -135,6 +193,13 @@ function listGames() {
   if ($('game').value !== keep || !state.game) chooseGame();
 }
 
+// The score goes into the text of a live bet: later it is the only record of the moment the odd was seen.
+function manualPick() {
+  const text = $('manualPick').value.trim();
+  const g = liveGame();
+  return g && text ? `${text} (${[g.score, g.clock].filter(Boolean).join(', ')})` : text;
+}
+
 async function save(mode) {
   const p = pair();
   const buttons = [$('savePaper'), $('saveReal')];
@@ -143,7 +208,7 @@ async function save(mode) {
     if (!p) throw new Error(ERRORS.time_invalido);
     const common = { mode, odd: $('odd').value, stake: $('stake').value, boost: $('boost').checked };
     const e = await api('entry', null, isManual()
-      ? { ...common, sport: p.sport, team1: p.team1, team2: p.team2, pick: $('manualPick').value }
+      ? { ...common, sport: p.sport, team1: p.team1, team2: p.team2, league: p.league, startAt: p.startAt, pick: manualPick() }
       : { ...common, matchupId: p.matchupId, key: $('pick').value });
     $('saved').textContent = `${mode === 'real' ? 'Aposta feita' : 'Aposta no papel'} anotada (nº ${e.id}). Marque o resultado em Anotações.`;
     $('odd').value = '';
@@ -208,12 +273,13 @@ async function loadJournal() {
   $('entries').replaceChildren(...(d.entries.length ? d.entries.map(entryItem) : [el('li', 'meta', 'Nenhuma aposta anotada ainda.')]));
 }
 
-function showTab(journal) {
-  $('check').hidden = journal;
-  $('journal').hidden = !journal;
-  $('tabCheck').setAttribute('aria-pressed', String(!journal));
-  $('tabJournal').setAttribute('aria-pressed', String(journal));
-  if (journal) loadJournal(); else quote();
+const TABS = { check: ['tabCheck', () => quote()], live: ['tabLive', () => loadLive()], journal: ['tabJournal', () => loadJournal()] };
+function showTab(open) {
+  for (const [name, [button]] of Object.entries(TABS)) {
+    $(name).hidden = name !== open;
+    $(button).setAttribute('aria-pressed', String(name === open));
+  }
+  TABS[open][1]();
 }
 
 async function start() {
@@ -239,12 +305,12 @@ $('search').addEventListener('input', soon(listGames));
 $('game').addEventListener('change', chooseGame);
 $('pick').addEventListener('change', quote);
 $('odd').addEventListener('input', soon(quote));
-for (const id of ['team1', 'team2']) $(id).addEventListener('change', loadAnalysis);
+for (const id of ['team1', 'team2']) $(id).addEventListener('change', () => { showLiveHint(); loadAnalysis(); quote(); });
 $('savePaper').addEventListener('click', () => save('paper'));
 $('saveReal').addEventListener('click', () => save('real'));
-$('tabCheck').addEventListener('click', () => showTab(false));
-$('tabJournal').addEventListener('click', () => showTab(true));
+for (const [name, [button]] of Object.entries(TABS)) $(button).addEventListener('click', () => showTab(name));
 $('retry').addEventListener('click', start);
 // The panel stays open for hours: keep the list and the price age current.
+setInterval(() => { if (!$('live').hidden || liveGame()) loadLive(); }, 60000);
 setInterval(() => { api('games').then((d) => { state.games = d.games; }).catch(() => {}); if (!$('check').hidden) quote(); }, 60000);
 start();

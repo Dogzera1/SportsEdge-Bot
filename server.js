@@ -28929,8 +28929,13 @@ ROI realizado usa <code>profit_reais</code> se presente, senão <code>stake × (
   // Chrome side panel (extension/auge-assist): price check of a typed odd, /edge analyses and the manual journal.
   if (p.startsWith('/auge-assist/')) {
     if (!requireLoopbackOrAdmin(req, res)) return;
-    const reply = (body) => {
+    const reply = async (body) => {
       try {
+        if (p === '/auge-assist/live') {
+          const live = await require('./lib/live-games').liveGames({ serverBase: `http://127.0.0.1:${PORT}` });
+          sendJson(res, { ok: true, ...live });
+          return;
+        }
         const r = require('./lib/auge-assist').handle(db, req.method, p.slice('/auge-assist/'.length), parsed.query, body);
         sendJson(res, r.body, r.status);
       } catch (e) {
