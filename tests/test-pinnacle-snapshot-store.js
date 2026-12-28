@@ -145,6 +145,9 @@ module.exports = async function (t) {
     const c1 = [], c2 = [];
     const r1 = await s.collectPinnacleSnapshot(db, { fetchJson: soccer(c1), nowMs: NOW });
     await s.collectPinnacleSnapshot(db, { fetchJson: soccer(c2), nowMs: NOW + 900000 });
+    // The metadata is not read again, but the matchup was seen again.
+    const seen = db.prepare('SELECT last_seen_at FROM pinnacle_events WHERE matchup_id = 7').get().last_seen_at;
+    t.assert(seen === new Date(NOW + 900000).toISOString(), `last_seen_at ${seen}`);
     t.assert(r1.inserted === 3 && c1.includes('/0.1/matchups/7') && !c2.includes('/0.1/matchups/7'),
       `${r1.inserted} ${c1.join(',')} | ${c2.join(',')}`);
     t.assert(db.prepare('SELECT sport FROM pinnacle_events WHERE matchup_id = 7').get().sport === 'football', 'sport');
