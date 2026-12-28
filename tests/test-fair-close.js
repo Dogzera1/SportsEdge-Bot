@@ -2,7 +2,7 @@
 // lib/fair-close: de-vigged Pinnacle closing probability of a pick (measurement only; no money path).
 
 const Database = require('better-sqlite3');
-const { fairClose, clvFairPct, pickFromTip, pickFromMarketTip } = require('../lib/fair-close');
+const { fairClose, clvFairPct, pickFromTip, pickFromMarketTip, resolveMatchup } = require('../lib/fair-close');
 
 const START = '2026-12-20T18:00:00Z';
 function makeDb() {
@@ -96,5 +96,14 @@ module.exports = function (t) {
     const tip = pickFromTip({ market_type: 'ML', sport: 'cs', participant1: 'A', participant2: 'B', tip_participant: 'A',
       is_live: 0, match_start_at: START, sent_at: '2026-12-20 17:59:00' });
     t.assert(mt.isLive === true && tip.isLive === false, `${mt.isLive} ${tip.isLive}`);
+  });
+  t.test('a match found by name is never its corners listing', () => {
+    const db = new Database(':memory:');
+    db.exec('CREATE TABLE pinnacle_events (matchup_id INTEGER, sport TEXT, league TEXT, home TEXT, away TEXT, start_at TEXT)');
+    const add = db.prepare("INSERT INTO pinnacle_events VALUES (?, 'football', 'L', ?, ?, ?)");
+    add.run(1, 'Home FC (Corners)', 'Away FC (Corners)', START);
+    add.run(2, 'Home FC', 'Away FC', START);
+    const mu = resolveMatchup(db, { sport: 'football', team1: 'Home FC', team2: 'Away FC', startAt: START });
+    t.assert(mu.matchupId === 2, `matchup ${mu.matchupId}`);
   });
 };
