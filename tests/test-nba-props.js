@@ -9,6 +9,7 @@ const { fairClose, pickFromMarketTip } = require('../lib/fair-close');
 const { settleShadowTips } = require('../lib/market-tips-shadow');
 const { mtShadowText } = require('../lib/shadow-dm');
 const { collectPinnacleSnapshot } = require('../lib/pinnacle-snapshot-store');
+const { captureMarketTipsClv } = require('../lib/clv-capture');
 
 const NOW = Date.now();
 const HOUR = 3600e3;
@@ -75,10 +76,11 @@ function snapshot(db, list, markets, nowMs = NOW) {
   } });
 }
 const tipsOf = (db) => db.prepare('SELECT * FROM market_tips_shadow ORDER BY id').all();
-async function withLine(points, list = [game, prop(5, 'Nikola Jokic', 'Points')]) {
+// Even odds without margin: at Pinnacle's usual margin nothing under the raw cap reaches the minimum EV.
+async function withLine(points, list = [game, prop(5, 'Nikola Jokic', 'Points')], over = 100, under = 100) {
   const db = freshDb();
   seedSeason(db);
-  await snapshot(db, list, [priced(5, points)]);
+  await snapshot(db, list, [priced(5, points, over, under)]);
   return db;
 }
 
@@ -124,6 +126,36 @@ module.exports = async function (t) {
     t.assert(await run(none, NOW, [traded, prop(5, 'Nikola Jokic', 'Points')]) === 0, 'plays for another team');
   });
 
+  await t.test('nba-props: the EV mixes 30% model with 70% Pinnacle, and the raw model is kept', async () => {
+    const db = await withLine(27.5);
+    props.emitShadowTips(db, none, NOW);
+    const [r] = tipsOf(db);
+    db.close();
+    t.assert(Math.abs(r.p_model - (0.3 * r.model_p_raw + 0.7 * r.p_implied)) < 2e-4 && r.model_p_raw > r.p_model,
+      JSON.stringify(r));
+    t.assert(Math.abs(r.ev_pct - (r.p_model * r.odd - 1) * 100) < 0.05, `ev ${r.ev_pct}`);
+  });
+
+  await t.test("nba-props: a model edge alone is no tip at Pinnacle's usual margin", async () => {
+    const db = await withLine(27.5, undefined, -110, -110);
+    const n = props.findTips(db, none, NOW).length;
+    db.close();
+    t.assert(n === 0, `${n} tip(s)`);
+  });
+
+  await t.test('nba-props: the CLV capture stores the close of a player tip', async () => {
+    const db = await withLine(27.5);
+    props.emitShadowTips(db, none, NOW);
+    db.exec("UPDATE market_tips_shadow SET created_at = datetime('now', '-10 minutes')");
+    await snapshot(db, [game, prop(5, 'Nikola Jokic', 'Points')], [priced(5, 27.5, -130, 110)], NOW + 60e3);
+    // currentOdd reads the odds up to now: put the move in the past.
+    db.prepare('UPDATE pinnacle_odds SET captured_at = ?').run(iso(NOW - 1000));
+    await captureMarketTipsClv(db, async () => null);
+    const [r] = tipsOf(db);
+    db.close();
+    t.assert(r.close_odd < 1.9 && r.clv_pct > 5, JSON.stringify({ close: r.close_odd, clv: r.clv_pct }));
+  });
+
   await t.test('nba-props: settles from the box score; not playing is void; other games do not count', () => {
     const db = freshDb();
     const start = NOW - 5 * HOUR;
@@ -157,7 +189,7 @@ module.exports = async function (t) {
     const [r] = tipsOf(db), after = props.currentOdd(db, r, START);
     const f = fairClose(db, { ...pickFromMarketTip(r) });
     db.close();
-    t.assert(Math.abs(before - 1.909) < 0.01, `unmoved ${before}`);
+    t.assert(Math.abs(before - 2) < 0.01, `unmoved ${before}`);
     t.assert(after < 1.7 && f.ok && f.pFair > 0.6 && f.pFair < 0.72, JSON.stringify({ after, f }));
   });
 
@@ -190,7 +222,7 @@ module.exports = async function (t) {
     const [f] = props.findTips(db, none, NOW);
     db.close();
     const text = mtShadowText({ sport: 'nba_props', match: f.match, tip: f.tip, stakeUnits: 1 });
-    t.assert(/JOGADOR NBA/.test(text) && /Mais de 27\.5 pontos @ 1\.909 \(Pinnacle\)/.test(text)
+    t.assert(/JOGADOR NBA/.test(text) && /Mais de 27\.5 pontos @ 2 \(Pinnacle\)/.test(text)
       && text.includes(`Odd mínima: *${f.tip.minOdd.toFixed(2)}*`), text);
   });
 };
