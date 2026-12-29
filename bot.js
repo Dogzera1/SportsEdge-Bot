@@ -5289,7 +5289,7 @@ async function _settleCompletedTipsInner() {
 const _SETTLE_NOTIFY_SPORT_PREF = {
   lol: 'esports', dota2: 'cs', esports: 'esports',
   cs: 'cs', cs2: 'cs', valorant: 'valorant',
-  tennis: 'tennis', football: 'football', football_women: 'football', basket: 'basket',
+  tennis: 'tennis', football: 'football', football_women: 'football', basket: 'basket', nba_props: 'basket',
   mma: 'mma', darts: 'darts', snooker: 'snooker',
   tt: 'tabletennis', tabletennis: 'tabletennis',
 };
@@ -30859,6 +30859,8 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   setTimeout(_wrapCron('cashout_monitor', runCashoutMonitor), 90 * 1000); // primeiro check 90s pós-boot
   // AZULAO tips inside the paper rule → DM to the admins (lib/tipster-watch). Information only, places no bet.
   setInterval(_wrapCron('tipster_watch', () => require('./lib/tipster-watch').tick()), 60 * 1000);
+  // NBA player points/rebounds: box scores, settle and shadow tips from the lines the Pinnacle snapshot stored.
+  setInterval(_wrapCron('nba_props', () => (isMemCritical() ? null : require('./lib/nba-props').tick(db))), 15 * 60 * 1000);
   // Claude's blind NBA forecasts, logged for the market-blend test (npm run nba-read). Feeds no tip, EV or stake.
   setInterval(_wrapCron('nba_read', () => new Promise((resolve, reject) => {
     require('child_process').execFile(process.execPath, ['scripts/nba-read.js', '--collect'],

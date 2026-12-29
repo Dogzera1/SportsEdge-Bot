@@ -3986,6 +3986,34 @@ const migrations = [
       `);
     },
   },
+  {
+    id: '152_nba_player_props',
+    up(db) {
+      // Player props sit in pinnacle_events as sport 'nba_props' (home = player, away = stat); parent_id is their game.
+      addColumnIfMissing(db, 'pinnacle_events', 'parent_id', 'parent_id INTEGER');
+      // One row per player per finished game (ESPN box score); minutes = 0 when he did not play.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS nba_player_games (
+          event_id TEXT NOT NULL,
+          athlete_id TEXT NOT NULL,
+          player TEXT NOT NULL,
+          team TEXT NOT NULL,
+          opp TEXT NOT NULL,
+          is_home INTEGER NOT NULL,
+          start_at TEXT NOT NULL,
+          season INTEGER NOT NULL,
+          starter INTEGER NOT NULL,
+          minutes REAL NOT NULL,
+          pts INTEGER NOT NULL,
+          reb INTEGER NOT NULL,
+          ast INTEGER NOT NULL,
+          tpm INTEGER NOT NULL,
+          PRIMARY KEY (event_id, athlete_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_nba_player_games_start ON nba_player_games(start_at);
+      `);
+    },
+  },
 ];
 
 // Migrations run in DECLARATION order, not ID order: on a DB with pending migrations an out-of-order
