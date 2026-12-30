@@ -1563,6 +1563,9 @@ const POLICY_REJECTIONS = new Set([
   'odds_bucket_block', // bucket de odd bloqueado via ODDS_BUCKET_BLOCK (leak confirmado em backtest)
   'ml_prefilter_edge',
   'segment_gate',
+  'model_weight_zero',      // modelo ancorado 100% no preço da casa: não pode achar valor
+  'no_result_source_league', // liga sem fonte de resultado
+  'no_result_source_tier',
   'ai_no_edge',        // IA decidiu não entrar — decisão válida
   'ia_no_edge',        // alias PT usado no MMA (bot.js:10811) — mesma semântica
   'boxing_disabled',   // MMA_ALLOW_BOXING=false é default permanente (sem boxing Elo)
@@ -2203,9 +2206,13 @@ function serverGet(path, sport, extraHeaders) {
 
 // ── Odds freshness validation ──
 // Live: odds > 2min são stale (mercado muda a cada jogada)
-// Pregame: odds > 10min são stale (linhas movem mais devagar)
+// Pregame: 20min. A idade conta desde a cópia da CDN da Pinnacle, que chega com até 15min (lib/pinnacle), mais
+// o nosso cache de 3min: com 10min, metade das leituras do tênis caía como velha.
 const ODDS_MAX_AGE_LIVE_MS = parseInt(process.env.ODDS_MAX_AGE_LIVE_SEC || '120', 10) * 1000;   // 2min
-const ODDS_MAX_AGE_PRE_MS  = parseInt(process.env.ODDS_MAX_AGE_PRE_SEC  || '600', 10) * 1000;   // 10min
+const ODDS_MAX_AGE_PRE_MS  = parseInt(process.env.ODDS_MAX_AGE_PRE_SEC  || '1200', 10) * 1000;   // 20min
+
+// Weak shadow rows (EV near 0) held the match's only slot, frozen at the first entry, and kept a real one out.
+const MT_SHADOW_MIN_EV_DEFAULT = '3';
 
 // Per-sport override — sports com poll cycle lento (football 60min idle) precisam
 // tolerar odds mais velhas. Sem override, 50min de cada hora marca stale.
@@ -5911,6 +5918,10 @@ function isTennisLeagueUnsettleable(match) {
   return process.env.TENNIS_UNSETTLEABLE_TIERS_ENABLED !== 'true'
     && tennisResultSourceMissing(match.league || match.tournament, match.team1, match.team2);
 }
+
+// Every market the football model prices: 1X2, lib/football-mt-scanner and lib/football-1h-model.
+const FOOTBALL_MODEL_MARKETS = ['ml', 'totals', 'home_total', 'away_total', 'btts', 'handicap', 'doubleChance',
+  '1h_ml', '1h_totals', '1h_btts'];
 
 function isFootballLeagueUnsettleable(league) {
   if (process.env.FOOTBALL_UNSETTLEABLE_LEAGUES_ENABLED === 'true') return false;
@@ -11076,10 +11087,10 @@ async function autoAnalyzeMatch(token, match) {
               const { scanMarkets } = require('./lib/odds-markets-scanner');
               const lolMarketsLib = require('./lib/lol-markets');
               const minEv = parseFloat(process.env.LOL_MARKET_SCAN_MIN_EV ?? '4');
-              // 2026-05-04: shadow puro — captura tips com EV ≥ shadowMinEv (default 0)
+              // 2026-05-04: shadow puro — captura tips com EV ≥ shadowMinEv (default 3)
               // sem aplicar oddOk + maxPerMatch. Permite calibration data não enviesada.
-              // Override: LOL_SHADOW_MIN_EV=N (default 0). Setar 999 desativa split mode.
-              const shadowMinEv = parseFloat(process.env.LOL_SHADOW_MIN_EV ?? '0');
+              // Override: LOL_SHADOW_MIN_EV=N (default 3). Setar 999 desativa split mode.
+              const shadowMinEv = parseFloat(process.env.LOL_SHADOW_MIN_EV ?? MT_SHADOW_MIN_EV_DEFAULT);
               // Odd cap LoL: shadow mostrou leak severo em >2.0; resolveMtOdd
               // prefere env > DB auto > default. Auto-guard cron (12h) atualiza
               // o DB conforme regime atual.
@@ -17383,8 +17394,8 @@ async function _pollDotaInner(runOnce = false) {
           if (markets && ((markets.handicaps?.length || 0) + (markets.totals?.length || 0)) > 0) {
             const { scanMarkets } = require('./lib/odds-markets-scanner');
             const minEv = parseFloat(process.env.DOTA_MARKET_SCAN_MIN_EV ?? '4');
-            // 2026-05-04: shadow puro — captura tips com EV ≥ shadowMinEv (default 0).
-            const shadowMinEv = parseFloat(process.env.DOTA_SHADOW_MIN_EV ?? '0');
+            // 2026-05-04: shadow puro — captura tips com EV ≥ shadowMinEv (default 3).
+            const shadowMinEv = parseFloat(process.env.DOTA_SHADOW_MIN_EV ?? MT_SHADOW_MIN_EV_DEFAULT);
             // Auto-guard preenche min/max odd quando shadow ROI per-bucket
             // identificar leak. Sem default — Dota ainda sem sample suficiente.
             const { minOdd: minOddDota, maxOdd: maxOddDota } = _resolveMtOddBounds('dota2');
@@ -19787,9 +19798,9 @@ async function pollTennis(runOnce = false) {
                 const tnBestOfForScan = require('./lib/tennis-format').tennisBestOf(match.league);
                 // Auto-guard wired: env > DB auto > default 1.50 (shadow leak <1.5).
                 const { minOdd: minOddTn, maxOdd: maxOddTn } = _resolveMtOddBounds('tennis', { defaultMinOdd: 1.50 });
-                // 2026-05-04: shadow puro — captura tips com EV ≥ shadowMinEv (default 0)
+                // 2026-05-04: shadow puro — captura tips com EV ≥ shadowMinEv (default 3)
                 // sem oddOk + sem maxEv. Override: TENNIS_SHADOW_MIN_EV.
-                const _tnShadowMinEv = parseFloat(process.env.TENNIS_SHADOW_MIN_EV ?? '0');
+                const _tnShadowMinEv = parseFloat(process.env.TENNIS_SHADOW_MIN_EV ?? MT_SHADOW_MIN_EV_DEFAULT);
                 const _scanResultTn = scanTennisMarkets({
                   markov: tennisModelResult._markovMarkets,
                   aces: tennisModelResult._markovAces,
@@ -21080,6 +21091,12 @@ async function pollFootball(runOnce = false) {
           analyzedFootball.set(key, { ts: now, tipSent: false, noEdge: true });
           continue;
         }
+        // Same price in, same price out: the analysis could only answer "no edge". Runs again if a weight is set.
+        if (require('./lib/edge-shrink').modelHasNoWeight('football', FOOTBALL_MODEL_MARKETS)) {
+          logRejection('football', `${match.team1} vs ${match.team2}`, 'model_weight_zero', {});
+          analyzedFootball.set(key, { ts: now, tipSent: false, noEdge: true });
+          continue;
+        }
         const o = match.odds;
         if (!o?.h || !o?.d || !o?.a) continue;
         const isFbLive = match.status === 'live';
@@ -21536,9 +21553,9 @@ async function pollFootball(runOnce = false) {
                   log('DEBUG', 'FB-MT-BR', `merge falhou: ${e.message}`);
                 }
               }
-              // 2026-05-04: shadow puro — captura tips com EV ≥ shadowMinEv (default 0)
+              // 2026-05-04: shadow puro — captura tips com EV ≥ shadowMinEv (default 3)
               // sem oddOk + sem maxEv. Override: FOOTBALL_SHADOW_MIN_EV.
-              const _fbShadowMinEv = parseFloat(process.env.FOOTBALL_SHADOW_MIN_EV ?? '0');
+              const _fbShadowMinEv = parseFloat(process.env.FOOTBALL_SHADOW_MIN_EV ?? MT_SHADOW_MIN_EV_DEFAULT);
               const _scanResultFb = scanFootballMarkets({
                 pinMarkets: pinMktWithBtts,
                 trainedMarkets: mtMarkets,
@@ -23126,7 +23143,7 @@ async function pollCs(runOnce = false) {
             if (markets && ((markets.handicaps?.length || 0) + (markets.totals?.length || 0)) > 0) {
               const { scanMarkets } = require('./lib/odds-markets-scanner');
               const minEv = parseFloat(process.env.CS_MARKET_SCAN_MIN_EV ?? '4');
-              const shadowMinEv = parseFloat(process.env.CS_SHADOW_MIN_EV ?? '0');
+              const shadowMinEv = parseFloat(process.env.CS_SHADOW_MIN_EV ?? MT_SHADOW_MIN_EV_DEFAULT);
               const { minOdd: minOddCs, maxOdd: maxOddCs } = _resolveMtOddBounds('cs2');
               // 2026-05-12: live-aware pricing quando isLiveCs E score parcial.
               // cs-live-pricing filtra dist condicional a (score1, score2).
@@ -24187,7 +24204,7 @@ async function pollValorant(runOnce = false) {
             if (markets && ((markets.handicaps?.length || 0) + (markets.totals?.length || 0)) > 0) {
               const { scanMarkets } = require('./lib/odds-markets-scanner');
               const minEv = parseFloat(process.env.VAL_MARKET_SCAN_MIN_EV ?? '5');
-              const shadowMinEv = parseFloat(process.env.VAL_SHADOW_MIN_EV ?? '0');
+              const shadowMinEv = parseFloat(process.env.VAL_SHADOW_MIN_EV ?? MT_SHADOW_MIN_EV_DEFAULT);
               const { minOdd: minOddVal, maxOdd: maxOddVal } = _resolveMtOddBounds('valorant');
               // 2026-05-12: live-aware pricing quando isLiveVal E score parcial.
               // cs-live-pricing é sport-agnostic (Markov maps independence).

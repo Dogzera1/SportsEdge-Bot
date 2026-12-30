@@ -2,9 +2,16 @@
 // Unit tests for lib/edge-shrink (money-affecting: anchors model→fair before EV).
 // Runner convention: module.exports = function(t) { t.test(name, fn); t.assert(cond,msg) }
 
-const { applyEdgeShrink, resolveShrink, backtestShrink, backtestShrinkHoldout } = require('../lib/edge-shrink');
+const { applyEdgeShrink, resolveShrink, modelHasNoWeight, backtestShrink, backtestShrinkHoldout } = require('../lib/edge-shrink');
 
 module.exports = function (t) {
+  t.test('modelHasNoWeight: only when every market is fully anchored', () => {
+    const off = { FOOTBALL_ML_EDGE_SHRINK: '0', FOOTBALL_MT_EDGE_SHRINK: '0' };
+    t.assert(modelHasNoWeight('football', ['ml', 'totals', 'handicap'], off));
+    t.assert(!modelHasNoWeight('football', ['ml', 'totals'], { ...off, FOOTBALL_MT_EDGE_SHRINK: '0.2' }));
+    t.assert(!modelHasNoWeight('football', ['ml', 'totals'], {}));
+  });
+
   // ── applyEdgeShrink ──────────────────────────────────────────────
   t.test('applyEdgeShrink shrink=1 → trust model (no-op)', () => {
     t.assert(applyEdgeShrink(0.70, 0.55, 1) === 0.70);

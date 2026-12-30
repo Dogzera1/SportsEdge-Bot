@@ -14,6 +14,12 @@ module.exports = function (t) {
       t.assert(tennisResultSourceMissing(lg, 'A', 'B'), lg);
     }
   });
+  t.test('exhibitions and team ties have none; United Cup singles do', () => {
+    for (const lg of ['Exhibition Six Kings Slam', 'United Cup - Tie Winner']) {
+      t.assert(tennisResultSourceMissing(lg, 'A', 'B'), lg);
+    }
+    t.assert(!tennisResultSourceMissing('United Cup Women Singles - Round Robin', 'A', 'B'), 'United Cup singles');
+  });
   t.test('doubles listed under a singles league name have none', () => {
     t.assert(tennisResultSourceMissing('WTA 125k Limoges', 'Jenny Lim / Amandine Monnot', 'Madeleine Brooks / Lara Salden'),
       'doubles by team name');
