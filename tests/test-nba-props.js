@@ -229,7 +229,7 @@ module.exports = async function (t) {
       && JSON.parse(r.meta_json).book === 'SuperBT' && !JSON.parse(r.meta_json).auge && r.match_id_ref === 'pin_prop_5',
     JSON.stringify(r));
     const text = mtShadowText(sent[0]);
-    t.assert(/Mais de 27\.5 pontos @ 1\.9 \(SuperBT\)/.test(text) && /Odd mínima: \*1\.\d\d\*/.test(text), text);
+    t.assert(/Mais de 27\.5 pontos @ 1\.9\n/.test(text) && /Casa: \*SuperBT\*/.test(text) && /Odd mínima: \*1\.\d\d\*/.test(text), text);
   });
 
   await t.test('nba-props: a player Pinnacle does not list can still be a tip at SuperBT', () => {
@@ -296,12 +296,12 @@ module.exports = async function (t) {
     t.assert(parseBoxScore({ id: '9' }, {}).length === 0, 'no box score yet');
   });
 
-  await t.test('nba-props: the DM names the player, the Pinnacle odd and the minimum odd', async () => {
+  await t.test('nba-props: the DM names the player, the odd and the minimum odd', async () => {
     const db = await withLine(27.5);
     const [f] = props.findTips(db, none, NOW);
     db.close();
     const text = mtShadowText({ sport: 'nba_props', match: f.match, tip: f.tip, stakeUnits: 1 });
-    t.assert(/JOGADOR NBA/.test(text) && /Mais de 27\.5 pontos @ 2 \(Pinnacle\)/.test(text)
+    t.assert(/JOGADOR NBA/.test(text) && /Mais de 27\.5 pontos @ 2\n/.test(text)
       && text.includes(`Odd mínima: *${f.tip.minOdd.toFixed(2)}*`), text);
   });
 };

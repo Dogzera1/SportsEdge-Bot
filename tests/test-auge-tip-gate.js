@@ -45,7 +45,7 @@ module.exports = function (t) {
     t.assert(r.odd === 1.95 && Math.abs(r.ev_pct - 7.25) < 1e-6 && r.auge.pickable === true && r.auge.ref_odd === 2,
       JSON.stringify(r));
     const text = mtShadowText(sent[0]);
-    t.assert(sent.length === 1 && /@ 1.95 na auge/.test(text) && /mínima 1\.8[78]/.test(text), text);
+    t.assert(sent.length === 1 && /@ 1.95 \(/.test(text) && /Casa: \*auge\*/.test(text) && /mínima 1\.8[78]/.test(text), text);
   });
 
   t.test('auge gate: a line auge does not have, or pays badly, is kept for study and not sent', () => {

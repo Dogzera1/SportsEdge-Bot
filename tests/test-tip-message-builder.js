@@ -228,9 +228,9 @@ module.exports = function runTests(t) {
     t.assert(out.includes('@ *1.78*') && out.includes('EV: *+3.1%*') && out.includes('Pinnacle 1.85'), out);
   });
 
-  t.test('replaceDmPrice: untouched when the tip was not re-priced', () => {
+  t.test('replaceDmPrice: odd and EV untouched when the tip was not re-priced', () => {
     const { replaceDmPrice } = require('../lib/tip-message-builder');
     const msg = 'Aposta: *Nadal* @ *1.85*';
-    t.assert(replaceDmPrice(msg, { tipId: 1, stake: '1u' }) === msg, 'changed');
+    t.assert(replaceDmPrice(msg, { tipId: 1, stake: '1u' }).startsWith(msg), 'changed');
   });
 };
