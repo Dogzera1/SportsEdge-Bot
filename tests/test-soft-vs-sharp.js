@@ -2,7 +2,7 @@
 // Unit tests for lib/soft-vs-sharp (money-affecting: picks the soft book/price of a tip).
 // Runner convention: module.exports = function(t) { t.test(name, fn); t.assert(cond,msg) }
 
-const { pickSoftVsSharp, timingBlock, sharpMove } = require('../lib/soft-vs-sharp');
+const { pickSoftVsSharp, refusalReason, timingBlock, sharpMove } = require('../lib/soft-vs-sharp');
 
 const NOW = Date.parse('2026-05-30T12:00:00Z');
 const iso = (minAgo) => new Date(NOW - minAgo * 60000).toISOString();
@@ -99,6 +99,14 @@ module.exports = function (t) {
     const t2 = run(books, { tier: 'tier2' });
     t.assert(!t2.ok && t2.rejected.gap_too_wide === 1, JSON.stringify(t2));
     t.assert(run(books, { tier: 'tier1' }).ok, 'tier1 uncapped');
+  });
+  t.test('refusalReason: wide gap, old price and bad anchor are recorded; a plain low price is not', () => {
+    const at = (odd, min) => run([{ bookmaker: 'auge', odd, _capturedAt: iso(min) }], { tier: 'tier2' });
+    t.assert(refusalReason(at(2.5, 1)) === 'gap_too_wide', 'gap');
+    t.assert(refusalReason(at(2.2, 60)) === 'soft_stale', 'stale');
+    t.assert(refusalReason(at(1.9, 1)) === null && refusalReason(run([])) === null, 'normal cases');
+    t.assert(refusalReason({ ok: false, reason: 'sharp_stale' }) === 'sharp_stale', 'anchor');
+    t.assert(refusalReason(at(2.2, 1)) === null, 'accepted');
   });
   t.test('gap within the cap still emits', () => {
     t.assert(run([{ bookmaker: 'auge', odd: 2.2, _capturedAt: iso(1) }], { tier: 'tier3' }).ok, '12.8% gap');

@@ -29950,17 +29950,25 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       if (sport === 'football' && isFootballLeagueUnsettleable(match.league)) return;
       if (sport === 'tennis' && isTennisLeagueUnsettleable(match)) return;
       const svs = require('./lib/soft-vs-sharp');
+      // Straight to the audit table: logRejection would count these intended gates in the "pipeline stuck" alert.
+      const refuse = (reason, extra = {}) => {
+        if (reason) require('./lib/ml-rejected-audit').recordRejection(db, sport,
+          `${match.team1} vs ${match.team2}`, `svs_${reason}`, { side, league: match.league, ...extra });
+      };
       const tier = require('./lib/league-tier').getLeagueTierKey(sport, match.league);
       // Cheap screen on the cached anchor first; the decision below uses a fresh Pinnacle read.
-      if (!svs.pickSoftVsSharp({ sport, tier, pinOdds, sideIdx, legs, pinFetchedAt, books: allBooksSide }).ok) return;
-      if (svs.timingBlock(sport, Date.parse(match.time) - Date.now())) return;
+      const screen = svs.pickSoftVsSharp({ sport, tier, pinOdds, sideIdx, legs, pinFetchedAt, books: allBooksSide });
+      if (!screen.ok) return refuse(svs.refusalReason(screen));
+      const seen = { odd: screen.odd, ev: screen.evPct };
+      const badTiming = svs.timingBlock(sport, Date.parse(match.time) - Date.now());
+      if (badTiming) return refuse(badTiming, seen);
       // Anchor read now (the cached one can be 10 min old while lines move) and its value 30 min ago:
       // a soft price above a Pinnacle line that is moving away from the pick is adverse selection.
       const idMatch = String(match.id || '').match(/(?:^|_)pin_(?:[a-z]+_)?(\d+)$/);
-      if (!idMatch) return;
+      if (!idMatch) return refuse('no_matchup_id', seen);
       const matchupId = Number(idMatch[1]);
       const freshRead = await _svsFreshPinnacle(matchupId, legs);
-      if (!freshRead) return;
+      if (!freshRead) return refuse('no_fresh_pinnacle', seen);
       let freshPin = freshRead.odds;
       let pinBefore = _svsPinnacleAt(matchupId, legs, new Date(Date.now() - svs.MOVE_LOOKBACK_MS).toISOString());
       // Feed team1 is normally Pinnacle's home; if the fresh pair fits the cached one reversed, the feed is flipped.
@@ -29975,9 +29983,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       const verdict = svs.pickSoftVsSharp({ sport, tier, pinOdds: freshPin, sideIdx, legs,
         pinFetchedAt: freshRead.pricedAtMs,
         books: allBooksSide });
-      if (!verdict.ok) return;
+      if (!verdict.ok) return refuse(svs.refusalReason(verdict) || 'ev_gone_on_fresh_pinnacle', seen);
       const move = svs.sharpMove({ before: pinBefore, now: freshPin, sideIdx });
-      if (!move.ok) return;
+      if (!move.ok) return refuse(move.reason, { ...seen, movePp: move.movePp });
 
       const baseMid = String(match.id || `${match.team1}_${match.team2}_${String(match.time || '').slice(0, 10)}`)
         .replace(/[^\w-]/g, '_');
