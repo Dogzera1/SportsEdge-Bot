@@ -288,6 +288,19 @@ module.exports = async function runTests(t) {
       t.assert(r2.body.skipped === true && r2.body.reason === 'shadow_dedup_same_pick', JSON.stringify(r2.body));
     });
 
+    await t.test('one shadow tip per match: another market is skipped pre-match and accepted live', async () => {
+      const stamp = Date.now();
+      const body = (o) => ({ matchId: `test_lock_${stamp}`, eventName: 'Lock League', p1: 'LockA', p2: 'LockB',
+        tipParticipant: 'LockA', odds: 1.85, ev: 8.5, isShadow: 1, ...o });
+      const r1 = await httpJson(port, 'POST', '/record-tip?sport=dota2', body({}), AUTH);
+      t.assert(r1.body.tipId, `first should record, got ${JSON.stringify(r1.body)}`);
+      const map = { matchId: `test_lock_${stamp}_MAP1`, tipParticipant: 'LockB', market_type: 'MAP1_WINNER' };
+      const r2 = await httpJson(port, 'POST', '/record-tip?sport=dota2', body(map), AUTH);
+      t.assert(r2.body.skipped === true && r2.body.reason === 'one_tip_per_match', JSON.stringify(r2.body));
+      const r3 = await httpJson(port, 'POST', '/record-tip?sport=dota2', body({ ...map, isLive: 1 }), AUTH);
+      t.assert(r3.body.tipId, `live should record, got ${JSON.stringify(r3.body)}`);
+    });
+
     // ─── Test 7d: temporal_gate_post_match — match já resolved > slack ──
     // server.js L24003-24018: query match_results WHERE match_id = ?; se
     // resolved_at > 60s no passado → skip reason=temporal_gate_post_match.

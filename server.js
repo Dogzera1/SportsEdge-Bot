@@ -23853,6 +23853,18 @@ load();
             return;
           }
         }
+        // `::mt::` is the /record-tip copy of a tip already in market_tips_shadow: it would be refused by itself.
+        if (_isShadowTip && !t.isLive && !String(matchId).includes('::mt::')) {
+          const { findOpenMatchTip, noteRefused } = require('./lib/match-tip-lock');
+          const _cand = { sport, matchId, team1: p1, team2: p2, startAt: t.matchStartAt };
+          const _openTip = findOpenMatchTip(db, _cand);
+          if (_openTip) {
+            noteRefused(db, _cand, _openTip, { market: String(t.market_type || 'ML').toUpperCase(),
+              side: tipParticipant, odd: oddsN, ev: evNFinal, pModel: parseFiniteNumber(t.modelPPick) });
+            _emitSkip('one_tip_per_match', { existing: `${_openTip.src}#${_openTip.id}` });
+            return;
+          }
+        }
         // existingCross: real-vs-real only (is_shadow=0), so old shadow tips never block a real one
         // after a shadow→real promotion.
         const existingCross = !_bypassFiltersForShadow ? db.prepare(

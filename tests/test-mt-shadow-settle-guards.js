@@ -25,6 +25,9 @@ function seedDb() {
       match_id TEXT, game TEXT, team1 TEXT, team2 TEXT, winner TEXT, final_score TEXT,
       league TEXT, resolved_at TEXT, result_meta_json TEXT);
     CREATE TABLE oracleselixir_games (date TEXT, teamname TEXT);
+    CREATE TABLE tips (id INTEGER PRIMARY KEY, sport TEXT, match_id TEXT, participant1 TEXT, participant2 TEXT,
+      market_type TEXT, tip_participant TEXT, match_start_at TEXT, sent_at TEXT, result TEXT, is_live INTEGER,
+      is_shadow INTEGER, archived INTEGER);
   `);
   return db;
 }

@@ -26,7 +26,9 @@ function seedDb() {
     CREATE TABLE match_results (match_id TEXT, game TEXT, team1 TEXT, team2 TEXT, winner TEXT, final_score TEXT,
       league TEXT, resolved_at TEXT, result_meta_json TEXT);
     CREATE TABLE oracleselixir_games (date TEXT, teamname TEXT);
-    CREATE TABLE tips (id INTEGER PRIMARY KEY, sport TEXT);
+    CREATE TABLE tips (id INTEGER PRIMARY KEY, sport TEXT, match_id TEXT, participant1 TEXT, participant2 TEXT,
+      market_type TEXT, tip_participant TEXT, match_start_at TEXT, sent_at TEXT, result TEXT, is_live INTEGER,
+      is_shadow INTEGER, archived INTEGER);
     CREATE TABLE betby_events (brand TEXT, event_id TEXT, sport TEXT, category TEXT, tournament TEXT, type TEXT,
       scheduled_at TEXT, home TEXT, away TEXT, last_seen_at TEXT);
     CREATE TABLE betby_odds (brand TEXT, event_id TEXT, market_id TEXT, specifier TEXT, outcome_id TEXT, odd REAL,
@@ -120,7 +122,7 @@ module.exports = async function runTests(t) {
     db.close();
   });
 
-  await t.test('svs-lines: hockey handicap is priced on regulation time and does not take the winner tip place', () => {
+  await t.test('svs-lines: hockey handicap is priced on regulation time and goes before the winner of the same game', () => {
     const now = Date.now(), db = seedDb(), start = iso(now + 5 * HOUR);
     db.prepare("INSERT INTO betby_events VALUES ('auge','77','Hóquei no gelo','Finlândia','Liiga','match',?,?,?,?)")
       .run(start, 'Tappara', 'Ilves', iso(now));
@@ -136,8 +138,11 @@ module.exports = async function runTests(t) {
     t.assert(rowsOf(db).map((r) => r.sport).join() === 'hockey_svs', 'no regulation price at Pinnacle, no handicap tip');
     addReg('home', -1.5, 1.95); addReg('away', 1.5, 1.95);
     emit(db, now + 60e3);
-    const r = rowsOf(db)[1];
-    t.assert(rowsOf(db).length === 2 && r.sport === 'hockey_reg_svs' && r.market === 'handicap' && r.side === 'away'
+    t.assert(rowsOf(db).length === 1, 'the winner tip already holds the game');
+    db.exec('DELETE FROM market_tips_shadow');
+    emit(db, now + 60e3);
+    const r = rowsOf(db)[0];
+    t.assert(rowsOf(db).length === 1 && r.sport === 'hockey_reg_svs' && r.market === 'handicap' && r.side === 'away'
       && r.line === -1.5 && /Ilves \+1.5 .*sem prorrogação/.test(r.label), JSON.stringify(r));
     const close = fairClose(db, pickFromMarketTip({ ...r, match_start_at: start, created_at: sqlTs(now) }));
     t.assert(close.ok && Math.abs(close.pFair - 0.5) < 1e-6, JSON.stringify(close));
