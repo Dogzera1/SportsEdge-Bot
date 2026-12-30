@@ -1,0 +1,134 @@
+'use strict';
+
+// lib/football-svs-lines: totals and handicaps auge pays above Pinnacle's fair price; shadow only.
+const Database = require('better-sqlite3');
+const svs = require('../lib/football-svs-lines');
+const { settleShadowTips } = require('../lib/market-tips-shadow');
+const { pickFromMarketTip, fairClose } = require('../lib/fair-close');
+
+const HOUR = 3600e3;
+const iso = (ms) => new Date(ms).toISOString();
+const sqlTs = (ms) => iso(ms).slice(0, 19).replace('T', ' ');
+const ENV = { SOFT_VS_SHARP_ENABLED: 'true', SOFT_VS_SHARP_BOOKS: 'auge' };
+
+function seedDb() {
+  global._mtStuckSkip = new Map();
+  const db = new Database(':memory:');
+  db.exec(`
+    CREATE TABLE market_tips_shadow (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, sport TEXT, match_key TEXT, team1 TEXT, team2 TEXT,
+      league TEXT, best_of INTEGER, market TEXT, line REAL, side TEXT, label TEXT, p_model REAL,
+      p_implied REAL, odd REAL, ev_pct REAL, stake_units REAL, created_at TEXT DEFAULT (datetime('now')),
+      settled_at TEXT, result TEXT, profit_units REAL, meta_json TEXT, admin_dm_sent_at TEXT, close_odd REAL,
+      clv_pct REAL, close_captured_at TEXT, is_live INTEGER, model_version TEXT, regime_tag TEXT,
+      would_be_rejected_by TEXT, match_id_ref TEXT, archived INTEGER, gate_state TEXT,
+      match_start_at TEXT, model_p_raw REAL, clv_history TEXT);
+    CREATE TABLE match_results (match_id TEXT, game TEXT, team1 TEXT, team2 TEXT, winner TEXT, final_score TEXT,
+      league TEXT, resolved_at TEXT, result_meta_json TEXT);
+    CREATE TABLE oracleselixir_games (date TEXT, teamname TEXT);
+    CREATE TABLE tips (id INTEGER PRIMARY KEY, sport TEXT);
+    CREATE TABLE betby_events (brand TEXT, event_id TEXT, sport TEXT, category TEXT, tournament TEXT, type TEXT,
+      scheduled_at TEXT, home TEXT, away TEXT, last_seen_at TEXT);
+    CREATE TABLE betby_odds (brand TEXT, event_id TEXT, market_id TEXT, specifier TEXT, outcome_id TEXT, odd REAL,
+      captured_at TEXT);
+    CREATE TABLE pinnacle_events (matchup_id INTEGER, sport TEXT, league TEXT, home TEXT, away TEXT, start_at TEXT,
+      last_seen_at TEXT);
+    CREATE TABLE pinnacle_odds (matchup_id INTEGER, period INTEGER, type TEXT, line REAL, side TEXT, odd REAL,
+      captured_at TEXT);`);
+  return db;
+}
+
+function addGame(db, now, { league = 'England - Championship', tournament = 'Championship', seenMs = now } = {}) {
+  const start = iso(now + 5 * HOUR);
+  db.prepare("INSERT INTO betby_events VALUES ('auge', '77', 'Futebol', 'Inglaterra', ?, 'match', ?, ?, ?, ?)")
+    .run(tournament, start, 'Millwall', 'Watford', iso(now));
+  db.prepare("INSERT INTO pinnacle_events VALUES (9, 'football', ?, 'Millwall', 'Watford', ?, ?)")
+    .run(league, start, iso(seenMs));
+}
+const addAuge = (db, now, market, spec, outcome, odd) => db.prepare(
+  "INSERT INTO betby_odds VALUES ('auge', '77', ?, ?, ?, ?, ?)").run(market, spec, outcome, odd, iso(now - 60e3));
+const addPin = (db, now, type, side, line, odd) => db.prepare('INSERT INTO pinnacle_odds VALUES (9, 0, ?, ?, ?, ?, ?)')
+  .run(type, line, side, odd, iso(now - 120e3));
+
+function emit(db, now) {
+  const before = { ...process.env };
+  Object.assign(process.env, ENV, { FOOTBALL_SHADOW: 'false' });
+  try { return svs.emitShadowTips(db, now); } finally {
+    for (const k of [...Object.keys(ENV), 'FOOTBALL_SHADOW']) {
+      if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k];
+    }
+  }
+}
+const rowsOf = (db) => db.prepare('SELECT * FROM market_tips_shadow').all();
+
+module.exports = async function runTests(t) {
+  await t.test('football-svs-lines: a total above the fair price is recorded once, in shadow only', () => {
+    const now = Date.now(), db = seedDb();
+    addGame(db, now);
+    addPin(db, now, 'total', 'over', 2.5, 1.95); addPin(db, now, 'total', 'under', 2.5, 1.95); // fair 2.00
+    addAuge(db, now, '18', 'total=2.5', '12', 2.12); addAuge(db, now, '18', 'total=2.5', '13', 1.7);
+    const n = [emit(db, now), emit(db, now + 60e3)], [r] = rowsOf(db);
+    t.assert(n.join() === '1,0' && rowsOf(db).length === 1, n.join());
+    t.assert(db.prepare('SELECT COUNT(*) n FROM tips').get().n === 0, 'never in tips');
+    t.assert(r.sport === 'football_svs' && r.market === 'totals' && r.side === 'over' && r.line === 2.5
+      && Math.abs(r.ev_pct - 6) < 0.05, JSON.stringify(r));
+    t.assert(svs.currentOdd(db, r) === 2.12, 'closing price is read at auge');
+    db.close();
+  });
+
+  await t.test('football-svs-lines: away handicap keeps the home line; close and settle follow the away side', () => {
+    const now = Date.now(), db = seedDb();
+    addGame(db, now);
+    addPin(db, now, 'spread', 'home', -0.5, 1.95); addPin(db, now, 'spread', 'away', 0.5, 1.95);
+    addAuge(db, now, '16', 'hcp=-0.5', '1714', 1.7); addAuge(db, now, '16', 'hcp=-0.5', '1715', 2.12);
+    emit(db, now);
+    const [r] = rowsOf(db);
+    t.assert(r.market === 'handicap' && r.side === 'away' && r.line === -0.5
+      && /Watford \+0.5/.test(r.label), JSON.stringify(r));
+    const close = fairClose(db, pickFromMarketTip({ ...r, match_start_at: iso(now + 5 * HOUR),
+      created_at: sqlTs(now) }));
+    t.assert(close.ok && Math.abs(close.pFair - 0.5) < 1e-6, JSON.stringify(close));
+    db.prepare('UPDATE market_tips_shadow SET created_at = ?, match_start_at = ?')
+      .run(sqlTs(now - 6 * HOUR), iso(now - 3 * HOUR));
+    db.prepare("INSERT INTO match_results VALUES "
+      + "('x', 'football', 'Millwall', 'Watford', 'Draw', '1-1', 'eng.2', ?, NULL)")
+      .run(sqlTs(now - HOUR));
+    settleShadowTips(db);
+    t.assert(rowsOf(db)[0].result === 'win', `a draw covers +0.5: ${rowsOf(db)[0].result}`);
+    db.close();
+  });
+
+  await t.test('football-svs-lines: quarter, dropped, stale and mixed-team-kind lines are skipped', () => {
+    const cases = {
+      quarter: (db, now) => { addGame(db, now); addPin(db, now, 'total', 'over', 2.25, 1.95);
+        addPin(db, now, 'total', 'under', 2.25, 1.95); addAuge(db, now, '18', 'total=2.25', '12', 2.12); },
+      dropped: (db, now) => { addGame(db, now); addPin(db, now, 'total', 'over', 2.5, 1.95);
+        addPin(db, now, 'total', 'under', 2.5, null); addAuge(db, now, '18', 'total=2.5', '12', 2.12); },
+      stale: (db, now) => { addGame(db, now, { seenMs: now - 40 * 60e3 }); addPin(db, now, 'total', 'over', 2.5, 1.95);
+        addPin(db, now, 'total', 'under', 2.5, 1.95); addAuge(db, now, '18', 'total=2.5', '12', 2.12); },
+      women: (db, now) => { addGame(db, now, { tournament: 'Championship, Feminino' });
+        addPin(db, now, 'total', 'over', 2.5, 1.95); addPin(db, now, 'total', 'under', 2.5, 1.95);
+        addAuge(db, now, '18', 'total=2.5', '12', 2.12); },
+    };
+    for (const [name, seed] of Object.entries(cases)) {
+      const now = Date.now(), db = seedDb();
+      seed(db, now);
+      t.assert(emit(db, now) === 0, name);
+      db.close();
+    }
+  });
+
+  await t.test('football-svs-lines: without a result source the tip is voided, never paid with a namesake game', () => {
+    const now = Date.now(), db = seedDb();
+    const add = (startMs) => db.prepare(`INSERT INTO market_tips_shadow (sport, team1, team2, league, market, side,
+      line, odd, stake_units, created_at, match_start_at) VALUES ('football_svs', 'Gil Vicente', 'Benfica',
+      'Portugal - U23 Championship', 'totals', 'over', 2.5, 2, 1, ?, ?)`).run(sqlTs(startMs - HOUR), iso(startMs));
+    add(now - 7 * HOUR); add(now - 2 * HOUR);
+    db.prepare("INSERT INTO match_results VALUES "
+      + "('s', 'football', 'Gil Vicente', 'Benfica', 'Benfica', '0-4', 'por.1', ?, NULL)")
+      .run(sqlTs(now - HOUR));
+    settleShadowTips(db);
+    t.assert(rowsOf(db).map((r) => r.result).join() === 'void,', JSON.stringify(rowsOf(db).map((r) => r.result)));
+    db.close();
+  });
+};
