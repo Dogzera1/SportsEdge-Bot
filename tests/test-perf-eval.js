@@ -3,6 +3,7 @@
 
 const { summarize, bootstrapMean, oddBucket, segmentKey, diffBaseline, evaluate,
   loadRows } = require('../lib/perf-eval');
+const { vetoReport } = require('../lib/tip-veto');
 
 const row = (won, odd = 2.0, extra = {}) => ({ source: 'mt', kind: 'model', sport: 'cs', market: 'total', side: 'under',
   odd, p: 0.55, won, live: false, clvFair: null, ...extra });
@@ -40,12 +41,31 @@ module.exports = function (t) {
   });
   t.test('window: a tip later on the first day is in, one before the start is out', () => {
     const db = new (require('better-sqlite3'))(':memory:');
-    db.exec(`CREATE TABLE tips (id, sport, odds, market_type, result, archived, sent_at, model_label);
-      CREATE TABLE market_tips_shadow (id, odd, result, archived, created_at);
-      INSERT INTO tips VALUES (1,'x',2,'ML','win',0,'2026-12-15 01:00:00',''), (2,'x',2,'ML','win',0,'2026-12-15 13:00:00','')`);
+    db.exec(`CREATE TABLE tips (id, sport, odds, market_type, result, archived, sent_at, model_label, tip_context_json);
+      CREATE TABLE market_tips_shadow (id, odd, result, archived, created_at, meta_json);
+      INSERT INTO tips VALUES (1,'x',2,'ML','win',0,'2026-12-15 01:00:00','',NULL),
+        (2,'x',2,'ML','win',0,'2026-12-15 13:00:00','',NULL)`);
     const ids = loadRows(db, { sinceIso: '2026-12-15T02:00:00.000Z' }).map((r) => r.id);
     db.close();
     t.assert(ids.join() === '2', ids.join());
+  });
+  t.test('study-only tips (no price at auge) have their own segments and totals, in both tables', () => {
+    const db = new (require('better-sqlite3'))(':memory:');
+    const study = '{"auge":{"pickable":false,"reason":"ev_below_min"}}', pick = '{"auge":{"pickable":true}}';
+    db.exec(`CREATE TABLE tips (id, sport, odds, market_type, result, archived, sent_at, model_label, tip_context_json);
+      CREATE TABLE market_tips_shadow (id, sport, market, side, odd, result, archived, created_at, model_version, meta_json);
+      INSERT INTO tips VALUES (1,'cs',2,'ML','win',0,'2026-12-31 13:00:00','','${pick}'),
+        (2,'cs',2,'ML','loss',0,'2026-12-31 13:00:00','','${study}'), (3,'cs',2,'ML','win',0,'2026-12-20 13:00:00','',NULL);
+      INSERT INTO market_tips_shadow VALUES (4,'cs','total','over',2,'loss',0,'2026-12-31 13:00:00','','${study}'),
+        (5,'cs','total','over',2,'win',0,'2026-12-31 13:00:00','','${pick}')`);
+    const rows = loadRows(db, { sinceIso: '2026-12-15T00:00:00.000Z' });
+    db.close();
+    const out = evaluate(rows);
+    const n = (k) => out[k]?.n;
+    t.assert(n('TOTAL|tip|model|cs') === 2 && n('TOTAL|tip|model-study|cs') === 1 && n('TOTAL|mt|model|cs') === 1
+      && n('TOTAL|mt|model-study|cs') === 1, Object.keys(out).join(', '));
+    const veto = vetoReport(rows, new Map([['tip:1', 'odd']]));
+    t.assert(veto.rest.n === 2, `the admin never saw the study tips: ${veto.rest.n}`);
   });
   t.test('baseline diff reports ROI change for shared segments only', () => {
     const d = diffBaseline({ a: { n: 30, roi: { mean: 5 }, clv: null, brier: 0.2, verdict: 'unclear' } },

@@ -6,7 +6,7 @@
  *
  * Standard evaluation of settled tips + market tips (lib/perf-eval): per segment n, hit vs mean p, Brier,
  * flat ROI and CLV vs the de-vigged Pinnacle close with 95% intervals, and a verdict. Compares with
- * eval/baseline.json when present; --save-baseline overwrites it. Read-only on the DB.
+ * eval/baseline.json when present. Tips auge did not pay (study only) are in their own "-study" segments; --save-baseline overwrites it. Read-only on the DB.
  */
 
 const fs = require('fs');
@@ -44,6 +44,9 @@ if (flag('json')) {
 const pct = (x, d = 1) => (x == null ? '   -  ' : `${x >= 0 ? '+' : ''}${x.toFixed(d)}`);
 const ci = (m) => (m && m.lo != null ? `[${pct(m.lo, 0)},${pct(m.hi, 0)}]` : '');
 console.log(`Eval since ${sinceIso.slice(0, 10)} — ${rows.length} settled rows${flag('real-only') ? ' (real only)' : ''}`);
+const study = rows.filter((r) => r.study).length;
+console.log(`${study} só de estudo (a auge não pagava), nos segmentos "-study"; tips enviadas antes de 30/12 14:54Z não foram`
+  + ' julgadas na auge e ficam com as outras');
 console.log(`CLV fair coverage: ${Object.entries(reasons).map(([k, v]) => `${k}=${v}`).join(' ')}`);
 const doubtful = rows.filter((r) => r.withdrawalUnknown).length;
 if (doubtful) {

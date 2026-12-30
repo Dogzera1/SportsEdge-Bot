@@ -21,6 +21,8 @@ informs causes; blocks/caps only from real tips, `is_shadow=0 AND archived=0`).
      (`::softvssharp::`, `::livefair::`); the live-fair tips record the alert's minimum odd, so their
      EV is constant by design: judge them by realized ROI and CLV only.
    - `market_tips_shadow` — per sport × market × side.
+   Since 2026-12-30 (`lib/auge-tip-gate.js`) a tip auge did not pay is study only (`$.auge.pickable = false` in
+   `tip_context_json` / `meta_json`): the eval keeps it in `-study` segments; keep it apart when querying too.
    Columns — tips: `odds`, `ev`, `stake_reais`, `profit_reais`, `clv_pct`, `model_p_pick`, `confidence`,
    `is_live`, `sent_at`, `match_start_at`; market_tips_shadow: `market`, `side`, `line`, `odd`, `p_model`,
    `ev_pct`, `stake_units`, `profit_units`, `clv_pct`, `regime_tag`.
