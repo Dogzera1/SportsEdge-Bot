@@ -68,7 +68,7 @@ function formatStakeWithReais(sport, stakeUnits) {
     return `${stakeUnits}${/u$/i.test(String(stakeUnits)) ? '' : 'u'} (R$${reais})`;
   } catch (_) { return `${stakeUnits}u`; }
 }
-const { tipBetButton } = require('./lib/book-deeplink');
+const { tipBetButton, augeCsLiveButton } = require('./lib/book-deeplink');
 
 // Helper central pra semi-auto deeplink. Usa computeLineShop pra escolher book
 // com odd maior entre preferred (PREFERRED_BOOKMAKERS no server). Retorna
@@ -23925,7 +23925,18 @@ const confEmoji = { ALTA: '🟢', MÉDIA: '🟡', BAIXA: '🔴' }[conf] || '🟡
           seed: String(match.id || `${match.team1}|${match.team2}`),
         });
 
-        const _betBtnCs = _buildTipBetButton('cs', match.odds, direction, match, String(stakeAdj), pickOdd);
+        let _betBtnCs = _buildTipBetButton('cs', match.odds, direction, match, String(stakeAdj), pickOdd);
+        if (csMapNum > 0) {
+          const _augeCsLive = augeCsLiveButton();
+          _betBtnCs = {
+            reply_markup: {
+              inline_keyboard: [
+                ...(_betBtnCs?.reply_markup?.inline_keyboard || []),
+                ..._augeCsLive.reply_markup.inline_keyboard,
+              ],
+            },
+          };
+        }
         let _dmOkCs = false;
         for (const [userId, prefs] of subscribedUsers) {
           if (!_shouldDispatchToSubscriber(userId, prefs, 'cs')) continue;
