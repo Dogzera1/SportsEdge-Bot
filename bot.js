@@ -5303,6 +5303,7 @@ const _SETTLE_NOTIFY_SPORT_PREF = {
   lol: 'esports', dota2: 'cs', esports: 'esports',
   cs: 'cs', cs2: 'cs', valorant: 'valorant',
   tennis: 'tennis', football: 'football', football_women: 'football', football_svs: 'football', hockey_svs: 'football',
+  hockey_reg_svs: 'football',
   basket: 'basket', nba_props: 'basket',
   mma: 'mma', darts: 'darts', snooker: 'snooker',
   tt: 'tabletennis', tabletennis: 'tabletennis',

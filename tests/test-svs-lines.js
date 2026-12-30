@@ -120,6 +120,34 @@ module.exports = async function runTests(t) {
     db.close();
   });
 
+  await t.test('svs-lines: hockey handicap is priced on regulation time and does not take the winner tip place', () => {
+    const now = Date.now(), db = seedDb(), start = iso(now + 5 * HOUR);
+    db.prepare("INSERT INTO betby_events VALUES ('auge','77','Hóquei no gelo','Finlândia','Liiga','match',?,?,?,?)")
+      .run(start, 'Tappara', 'Ilves', iso(now));
+    db.prepare("INSERT INTO pinnacle_events VALUES (9, 'hockey', 'Finland - SM Liiga', 'Tappara', 'Ilves', ?, ?)")
+      .run(start, iso(now));
+    const addReg = (side, line, odd) => db.prepare("INSERT INTO pinnacle_odds VALUES (9, 6, 'spread', ?, ?, ?, ?)")
+      .run(line, side, odd, iso(now - 120e3));
+    addPin(db, now, 'moneyline', 'home', null, 1.95); addPin(db, now, 'moneyline', 'away', null, 1.95);
+    addPin(db, now, 'spread', 'home', -1.5, 2.6); addPin(db, now, 'spread', 'away', 1.5, 1.5); // overtime counts
+    addAuge(db, now, '406', '', '5', 2.12); addAuge(db, now, '16', 'hcp=-1.5', '1715', 2.12);
+    addAuge(db, now, '16', 'hcp=-1.5', '1714', 1.7);
+    emit(db, now);
+    t.assert(rowsOf(db).map((r) => r.sport).join() === 'hockey_svs', 'no regulation price at Pinnacle, no handicap tip');
+    addReg('home', -1.5, 1.95); addReg('away', 1.5, 1.95);
+    emit(db, now + 60e3);
+    const r = rowsOf(db)[1];
+    t.assert(rowsOf(db).length === 2 && r.sport === 'hockey_reg_svs' && r.market === 'handicap' && r.side === 'away'
+      && r.line === -1.5 && /Ilves \+1.5 .*sem prorrogação/.test(r.label), JSON.stringify(r));
+    const close = fairClose(db, pickFromMarketTip({ ...r, match_start_at: start, created_at: sqlTs(now) }));
+    t.assert(close.ok && Math.abs(close.pFair - 0.5) < 1e-6, JSON.stringify(close));
+    db.prepare('UPDATE market_tips_shadow SET created_at = ?, match_start_at = ?')
+      .run(sqlTs(now - 9 * HOUR), iso(now - 7 * HOUR));
+    settleShadowTips(db);
+    t.assert(rowsOf(db).every((x) => x.result === 'void'), JSON.stringify(rowsOf(db).map((x) => x.result)));
+    db.close();
+  });
+
   await t.test('svs-lines: quarter, dropped, stale and mixed-team-kind lines are skipped', () => {
     const cases = {
       quarter: (db, now) => { addGame(db, now); addPin(db, now, 'total', 'over', 2.25, 1.95);
