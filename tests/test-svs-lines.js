@@ -215,6 +215,23 @@ module.exports = async function runTests(t) {
       'two auge games for one matchup');
   });
 
+  await t.test('svs-lines: pairAll knows national teams in Portuguese, the Russian junior league and "Fem."', () => {
+    const at = '2026-12-30T18:00:00Z';
+    const pair = ([tournament, home, away], [league, pHome, pAway]) => svs.pairAll(
+      [{ event_id: 1, category: 'X', tournament, home, away, scheduled_at: at }],
+      [{ matchup_id: 1, league, home: pHome, away: pAway, start_at: at }]).map((x) => x[2]).join();
+    const u20 = 'World - U20 Championships', mhl = 'Russia - Junior Hockey League (MHL)';
+    t.assert(pair(['Mundo Sub20', 'Suécia', 'Finlândia'], [u20, 'Sweden', 'Finland']) === 'direct', 'both translated');
+    t.assert(pair(['Mundo Sub20', 'Estados Unidos da América', 'República Checa'],
+      [u20, 'Czech Republic', 'USA']) === 'reversed', 'reversed');
+    t.assert(pair(['Mundo Sub20', 'Suécia', 'Suíça'], [u20, 'Sweden', 'Slovakia']) === '', 'another country');
+    t.assert(pair(['Mundial', 'Suécia', 'Finlândia'], [u20, 'Sweden', 'Finland']) === '', 'senior and U20');
+    t.assert(pair(['MHL', 'Spartak MAH', 'Krasnaya Armiya'], [mhl, 'MHC Spartak Max', 'Krasnaya Armiya']) === 'direct', 'MHL');
+    const cup = ['Taça de Itália A1, Fem.', 'Vero Volley Milano', 'Voleibol Bergamo'];
+    t.assert(pair(cup, ['Italy - Coppa Serie A1 Women', 'Vero Volley Milano', 'Volley Bergamo']) === 'direct', 'women');
+    t.assert(pair(['Taça A1, Fem.', 'Milano', 'Bergamo'], ['Italy - Coppa A1', 'Milano', 'Bergamo']) === '', 'men');
+  });
+
   await t.test('svs-lines: quarter, dropped, stale and mixed-team-kind lines are skipped', () => {
     const cases = {
       quarter: (db, now) => { addGame(db, now); addPin(db, now, 'total', 'over', 2.25, 1.95);
