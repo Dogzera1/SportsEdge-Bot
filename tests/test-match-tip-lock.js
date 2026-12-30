@@ -35,7 +35,7 @@ module.exports = function (t) {
     t.assert(second === false, 'the second is refused');
   });
 
-  t.test('player props have their own limit: one per game, apart from the basketball tips', () => {
+  t.test('player props have their own limit: one per player and game, apart from the basketball tips', () => {
     const db = seedDb();
     const game = { team2: 'Denver Nuggets x LA Clippers', startAt: iso(4) };
     addTip(db, { sport: 'basket', team1: 'Denver Nuggets', team2: 'Los Angeles Clippers', market: 'handicap',
@@ -45,8 +45,10 @@ module.exports = function (t) {
     t.assert(prop() === null, 'a basketball tip does not hold the props');
     addTip(db, { sport: 'nba_props', team1: 'Jamal Murray', team2: game.team2, market: 'player_points',
       created_at: ts(-1), match_start_at: iso(4), match_id_ref: 'pin_prop_1' });
-    t.assert(prop()?.market === 'player_points', 'another player of the same game is refused');
-    t.assert(prop({ team2: 'Phoenix Suns x Utah Jazz' }) === null, 'another game is free');
+    t.assert(prop() === null, 'another player of the same game is free');
+    const same = { team1: 'Jamal Murray' };
+    t.assert(prop(same)?.market === 'player_points', 'the rebounds of the same player are refused');
+    t.assert(prop({ ...same, team2: 'Phoenix Suns x Utah Jazz' }) === null, 'another game is free');
     const r = findOpenMatchTip(db, { sport: 'basket', matchId: 'basket_espn_1', team1: 'Los Angeles Clippers',
       team2: 'Denver Nuggets', startAt: iso(4) });
     t.assert(r && r.sport === 'basket', 'a prop does not hold the basketball tips');
