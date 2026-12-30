@@ -1,8 +1,8 @@
 'use strict';
 
-// lib/football-svs-lines: totals and handicaps auge pays above Pinnacle's fair price; shadow only.
+// lib/svs-lines: lines auge pays above Pinnacle's fair price; shadow only.
 const Database = require('better-sqlite3');
-const svs = require('../lib/football-svs-lines');
+const svs = require('../lib/svs-lines');
 const { settleShadowTips } = require('../lib/market-tips-shadow');
 const { pickFromMarketTip, fairClose } = require('../lib/fair-close');
 
@@ -62,7 +62,7 @@ function emit(db, now) {
 const rowsOf = (db) => db.prepare('SELECT * FROM market_tips_shadow').all();
 
 module.exports = async function runTests(t) {
-  await t.test('football-svs-lines: a total above the fair price is recorded once, in shadow only', () => {
+  await t.test('svs-lines: a total above the fair price is recorded once, in shadow only', () => {
     const now = Date.now(), db = seedDb();
     addGame(db, now);
     addPin(db, now, 'total', 'over', 2.5, 1.95); addPin(db, now, 'total', 'under', 2.5, 1.95); // fair 2.00
@@ -76,7 +76,7 @@ module.exports = async function runTests(t) {
     db.close();
   });
 
-  await t.test('football-svs-lines: away handicap keeps the home line; close and settle follow the away side', () => {
+  await t.test('svs-lines: away handicap keeps the home line; close and settle follow the away side', () => {
     const now = Date.now(), db = seedDb();
     addGame(db, now);
     addPin(db, now, 'spread', 'home', -0.5, 1.95); addPin(db, now, 'spread', 'away', 0.5, 1.95);
@@ -98,7 +98,29 @@ module.exports = async function runTests(t) {
     db.close();
   });
 
-  await t.test('football-svs-lines: quarter, dropped, stale and mixed-team-kind lines are skipped', () => {
+  await t.test('svs-lines: hockey takes the overtime winner market, closes two-way, voids without a score', () => {
+    const now = Date.now(), db = seedDb(), start = iso(now + 5 * HOUR);
+    db.prepare("INSERT INTO betby_events VALUES ('auge','77','Hóquei no gelo','Finlândia','Liiga','match',?,?,?,?)")
+      .run(start, 'Tappara', 'Ilves', iso(now));
+    db.prepare("INSERT INTO pinnacle_events VALUES (9, 'hockey', 'Finland - SM Liiga', 'Tappara', 'Ilves', ?, ?)")
+      .run(start, iso(now));
+    addPin(db, now, 'moneyline', 'home', null, 1.95); addPin(db, now, 'moneyline', 'away', null, 1.95);
+    addAuge(db, now, '1', '', '3', 2.9); addAuge(db, now, '406', '', '5', 2.12); // '1' is regulation time
+    emit(db, now);
+    const [r] = rowsOf(db);
+    t.assert(rowsOf(db).length === 1 && r.sport === 'hockey_svs' && r.market === 'ML' && r.side === 'away'
+      && r.odd === 2.12 && r.line === null, JSON.stringify(r));
+    const close = fairClose(db, pickFromMarketTip({ ...r, match_start_at: start, created_at: sqlTs(now) }));
+    t.assert(close.ok && Math.abs(close.pFair - 0.5) < 1e-6, JSON.stringify(close));
+    t.assert(svs.currentOdd(db, r) === 2.12, 'closing price is read at auge');
+    db.prepare('UPDATE market_tips_shadow SET created_at = ?, match_start_at = ?')
+      .run(sqlTs(now - 9 * HOUR), iso(now - 7 * HOUR));
+    settleShadowTips(db);
+    t.assert(rowsOf(db)[0].result === 'void', String(rowsOf(db)[0].result));
+    db.close();
+  });
+
+  await t.test('svs-lines: quarter, dropped, stale and mixed-team-kind lines are skipped', () => {
     const cases = {
       quarter: (db, now) => { addGame(db, now); addPin(db, now, 'total', 'over', 2.25, 1.95);
         addPin(db, now, 'total', 'under', 2.25, 1.95); addAuge(db, now, '18', 'total=2.25', '12', 2.12); },
@@ -118,7 +140,7 @@ module.exports = async function runTests(t) {
     }
   });
 
-  await t.test('football-svs-lines: without a result source the tip is voided, never paid with a namesake game', () => {
+  await t.test('svs-lines: without a result source the tip is voided, never paid with a namesake game', () => {
     const now = Date.now(), db = seedDb();
     const add = (startMs) => db.prepare(`INSERT INTO market_tips_shadow (sport, team1, team2, league, market, side,
       line, odd, stake_units, created_at, match_start_at) VALUES ('football_svs', 'Gil Vicente', 'Benfica',

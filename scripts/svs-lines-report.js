@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * Review of the football totals/handicaps auge paid above Pinnacle's fair price (lib/football-svs-lines), read-only.
+ * Review of the lines auge paid above Pinnacle's fair price (lib/svs-lines), read-only.
  *
- *   node scripts/football-svs-report.js
+ *   node scripts/svs-lines-report.js
  *
  * `npm run eval` only sees tips with a result, and most of these leagues have none. This counts every tip whose game
  * started: CLV against Pinnacle's fair close, and for the lines Pinnacle dropped before kickoff (no close, the source
@@ -13,11 +13,11 @@ const path = require('path');
 const Database = require('better-sqlite3');
 const { fairClose, clvFairPct, pickFromMarketTip } = require('../lib/fair-close');
 const { bootstrapMean } = require('../lib/perf-eval');
-const { SPORT } = require('../lib/football-svs-lines');
+const { SOURCES } = require('../lib/svs-lines');
 
 const db = new Database(path.join(__dirname, '..', process.env.DB_PATH || 'sportsedge.db'), { readonly: true });
-const rows = db.prepare(`SELECT * FROM market_tips_shadow WHERE sport = ? AND COALESCE(archived, 0) = 0
-  AND julianday(match_start_at) <= julianday('now')`).all(SPORT).map((r) => {
+const rows = db.prepare(`SELECT * FROM market_tips_shadow WHERE sport LIKE '%\\_svs' ESCAPE '\\'
+  AND COALESCE(archived, 0) = 0 AND julianday(match_start_at) <= julianday('now')`).all().map((r) => {
   const close = fairClose(db, pickFromMarketTip(r));
   const meta = JSON.parse(r.meta_json || '{}');
   return { ...r, clvFair: close.ok ? clvFairPct(r.odd, close.pFair) : null, away: meta.pin_move_30m_pp < -1,
@@ -35,12 +35,12 @@ const groups = {
   'Pinnacle se afastando': (r) => r.away, '40-90 min antes': (r) => r.lineup,
 };
 console.log(`${rows.length} tips com jogo iniciado (n < 30 não decide nada)\n`);
-for (const [name, keep] of Object.entries(groups)) {
-  const g = rows.filter(keep);
+for (const [name, keep, sport] of SOURCES.flatMap((s) => Object.entries(groups).map((g) => [...g, s.key]))) {
+  const g = rows.filter((r) => r.sport === sport && keep(r));
   if (!g.length) continue;
   const settled = g.filter((r) => r.result === 'win' || r.result === 'loss');
   const dropped = g.filter((r) => r.clvFair == null);
-  console.log(`${name}: n=${g.length}\n  CLV justo (linha ainda na Pinnacle): ${ci(g.flatMap((r) => r.clvFair ?? []))}`
+  console.log(`${sport} ${name}: n=${g.length}\n  CLV justo (linha ainda na Pinnacle): ${ci(g.flatMap((r) => r.clvFair ?? []))}`
     + `\n  linha retirada pela Pinnacle: ${dropped.length}, odd vs última da auge: `
     + `${ci(dropped.flatMap((r) => r.clv_pct ?? []))}`
     + `\n  ROI 1u (com placar): ${ci(settled.map((r) => (r.result === 'win' ? r.odd - 1 : -1) * 100))}`);

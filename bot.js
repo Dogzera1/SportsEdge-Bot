@@ -636,11 +636,11 @@ require('./lib/betby-odds').onSnapshot((brand, chunks, atMs) => {
   } catch (e) {
     log('WARN', 'FB-WOMEN', `emission failed: ${e.message}`);
   }
-  // Football totals and handicaps auge pays above Pinnacle's fair price, shadow only.
+  // Football and hockey lines auge pays above Pinnacle's fair price, shadow only.
   try {
-    require('./lib/football-svs-lines').emitShadowTips(db, atMs);
+    require('./lib/svs-lines').emitShadowTips(db, atMs);
   } catch (e) {
-    log('WARN', 'FB-SVS-LINES', `emission failed: ${e.message}`);
+    log('WARN', 'SVS-LINES', `emission failed: ${e.message}`);
   }
 });
 
@@ -5302,7 +5302,7 @@ async function _settleCompletedTipsInner() {
 const _SETTLE_NOTIFY_SPORT_PREF = {
   lol: 'esports', dota2: 'cs', esports: 'esports',
   cs: 'cs', cs2: 'cs', valorant: 'valorant',
-  tennis: 'tennis', football: 'football', football_women: 'football', football_svs: 'football',
+  tennis: 'tennis', football: 'football', football_women: 'football', football_svs: 'football', hockey_svs: 'football',
   basket: 'basket', nba_props: 'basket',
   mma: 'mma', darts: 'darts', snooker: 'snooker',
   tt: 'tabletennis', tabletennis: 'tabletennis',
