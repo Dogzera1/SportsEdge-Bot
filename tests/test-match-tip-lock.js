@@ -54,6 +54,25 @@ module.exports = function (t) {
     t.assert(r && r.sport === 'basket', 'a prop does not hold the basketball tips');
   });
 
+  t.test('basketball: the total lives with the winner or the handicap; two sides of one group do not', () => {
+    const db = seedDb();
+    const match = { id: 'basket_espn_5', team1: 'Utah Jazz', team2: 'Phoenix Suns', time: iso(4) };
+    const log = (market, side) => logShadowTip(db, { sport: 'basket', match,
+      tip: { market, line: 5.5, side, odd: 1.9, pModel: 0.56, ev: 6 } });
+    addMl(db, { sport: 'basket', match_id: 'basket_espn_5', p1: 'Utah Jazz', p2: 'Phoenix Suns', market: 'ML' });
+    t.assert(log('handicap', 'team1') === false, 'the winner holds the handicap');
+    t.assert(log('total', 'over') === true, 'the total is free');
+    t.assert(log('total_q1', 'over') === false, 'the total holds the quarter total');
+    const cand = { sport: 'basket', matchId: 'basket_espn_5', team1: 'Utah Jazz', team2: 'Phoenix Suns', startAt: iso(4) };
+    t.assert(findOpenMatchTip(db, cand), 'without a market any open tip holds the game');
+  });
+
+  t.test('football: the goals stay tied to the winner (r = 0.17)', () => {
+    const db = seedDb();
+    addMl(db);
+    t.assert(find(db, { matchId: 'pin_fb_10', market: 'totals' }), 'expected the winner tip to hold the game');
+  });
+
   t.test('the same source id is the same game even when the names are spelled apart', () => {
     const db = seedDb();
     addMl(db, { match_id: 'pin_fb_77::softvssharp::h', p1: 'Noruega', p2: 'Letonia' });

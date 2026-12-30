@@ -23864,7 +23864,7 @@ load();
         // `::mt::` is the /record-tip copy of a tip already in market_tips_shadow: it would be refused by itself.
         if (_isShadowTip && !t.isLive && !String(matchId).includes('::mt::')) {
           const { findOpenMatchTip, noteRefused } = require('./lib/match-tip-lock');
-          const _cand = { sport, matchId, team1: p1, team2: p2, startAt: t.matchStartAt };
+          const _cand = { sport, market: t.market_type || 'ML', matchId, team1: p1, team2: p2, startAt: t.matchStartAt };
           const _openTip = findOpenMatchTip(db, _cand);
           if (_openTip) {
             noteRefused(db, _cand, _openTip, { market: String(t.market_type || 'ML').toUpperCase(),
