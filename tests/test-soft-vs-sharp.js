@@ -108,6 +108,14 @@ module.exports = function (t) {
     t.assert(refusalReason({ ok: false, reason: 'sharp_stale' }) === 'sharp_stale', 'anchor');
     t.assert(refusalReason(at(2.2, 1)) === null, 'accepted');
   });
+  t.test('sharpMaxAgeMin widens the anchor age only: soft price keeps the 15 min limit', () => {
+    const at = (softMin, extra) => run([{ bookmaker: 'auge', odd: 2.2, _capturedAt: iso(softMin) }],
+      { tier: 'tier2', ...extra });
+    t.assert(at(1, { pinFetchedAt: iso(18) }).reason === 'sharp_stale', 'decision: 15 min');
+    t.assert(at(1, { pinFetchedAt: iso(18), sharpMaxAgeMin: 20 }).ok, 'screen: 20 min');
+    t.assert(at(1, { pinFetchedAt: iso(21), sharpMaxAgeMin: 20 }).reason === 'sharp_stale', 'screen still has a limit');
+    t.assert(!at(18, { sharpMaxAgeMin: 20 }).ok, 'old soft price');
+  });
   t.test('gap within the cap still emits', () => {
     t.assert(run([{ bookmaker: 'auge', odd: 2.2, _capturedAt: iso(1) }], { tier: 'tier3' }).ok, '12.8% gap');
   });

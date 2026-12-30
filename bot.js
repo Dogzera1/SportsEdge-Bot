@@ -29969,8 +29969,9 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       };
       const tier = require('./lib/league-tier').getLeagueTierKey(sport, match.league);
       // Cheap screen on the cached anchor first; the decision below uses a fresh Pinnacle read.
-      const screen = svs.pickSoftVsSharp({ sport, tier, pinOdds, sideIdx, legs, pinFetchedAt, books: allBooksSide });
-      if (!screen.ok) return refuse(svs.refusalReason(screen));
+      const screen = svs.pickSoftVsSharp({ sport, tier, pinOdds, sideIdx, legs, pinFetchedAt, books: allBooksSide,
+        sharpMaxAgeMin: svs.SCREEN_SHARP_AGE_MIN });
+      if (!screen.ok) return refuse(svs.refusalReason(screen), { sharpAgeMin: screen.sharpAgeMin });
       const seen = { odd: screen.odd, ev: screen.evPct };
       const badTiming = svs.timingBlock(sport, Date.parse(match.time) - Date.now());
       if (badTiming) return refuse(badTiming, seen);
