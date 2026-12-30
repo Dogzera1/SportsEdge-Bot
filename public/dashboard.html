@@ -219,7 +219,9 @@ const fmtStake = (v) => (v == null ? '<span class="dim">—</span>' : `${+v.toFi
 function shortSource(s) {
   return String(s || '?').split(' (')[0].replace(/^football-/, '').replace(/\+/g, ' ');
 }
-function resultBadge(r) {
+// voidReason: the bot found no score, unlike a line that tied or a game that was called off.
+function resultBadge(r, voidReason) {
+  if (r === 'void' && voidReason) return '<span class="res void" title="não há fonte de placar para este jogo">sem placar</span>';
   if (r === 'win') return '<span class="res win">win</span>';
   if (r === 'loss') return '<span class="res loss">loss</span>';
   if (r === 'void' || r === 'push') return `<span class="res void">${r}</span>`;
@@ -331,7 +333,7 @@ function renderKpis(rows) {
     + `<div class="s">${sub}</div></div>`;
   document.getElementById('kpis').innerHTML = [
     kpi(state.tab === 'tips' ? 'Tips' : 'MT tips', s.n, `${s.matches} partidas`),
-    kpi('Settladas', s.settled, s.voids ? `${s.voids} void` : ''),
+    kpi('Settladas', s.settled, s.voids ? `${s.voids} sem resultado` : ''),
     kpi('W–L', `${s.wins}–${s.losses}`, s.settled ? `${((s.wins / s.settled) * 100).toFixed(0)}% acerto` : ''),
     kpi('ROI', fmtPct(s.roiPct), 'unidade fixa'),
     kpi('Lucro', fmtU(s.profitU), s.stakedU ? `${+s.stakedU.toFixed(2)}u apostadas` : ''),
@@ -429,13 +431,13 @@ function renderList(rows) {
         + `<td class="mkt">${esc(r.market)}</td><td class="n">${fmtOdd(r.odds)}</td><td class="n">${evCell(r)}</td>`
         + `<td class="n">${fmtStake(r.stake)}</td>`
         + `<td class="n">${fmtOdd(r.closeOdds)}</td>`
-        + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
+        + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result, r.raw?.void_reason)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
         + `<td><span class="chip" title="${esc(r.source)}">${esc(shortSource(r.source))}</span></td></tr>`
       : `<tr><td>${fmtWhen(r.at)}</td><td>${fmtWhen(r.startAt)}</td><td>${esc(r.sport)}</td>${gameCell}`
         + `<td class="mkt">${esc(t.label || `${r.market} ${t.line == null ? '' : t.line} ${r.side}`)}</td>`
         + `<td class="n">${fmtOdd(r.odds)}</td><td class="n">${evCell(r)}</td><td class="n">${fmtStake(r.stake)}</td>`
         + `<td class="n">${fmtOdd(r.closeOdds)}</td>`
-        + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
+        + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result, r.raw?.void_reason)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
         + `<td><span class="chip src" title="${esc(r.source)}">${esc(r.source)}</span></td></tr>`;
   }).join('');
   table.innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;

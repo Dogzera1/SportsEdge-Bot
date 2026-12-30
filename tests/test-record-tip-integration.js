@@ -293,6 +293,16 @@ module.exports = async function runTests(t) {
       t.assert(r2.body.skipped === true && r2.body.reason === 'shadow_dedup_same_pick', JSON.stringify(r2.body));
     });
 
+    await t.test('a pre-match tip less than 5 minutes before the start is refused', async () => {
+      const post = (min, o = {}) => httpJson(port, 'POST', '/record-tip?sport=dota2', { matchId: `test_late_${min}`,
+        eventName: 'Late League', p1: `LateA${min}`, p2: `LateB${min}`, tipParticipant: `LateA${min}`, odds: 1.85, ev: 8.5,
+        isShadow: 1, matchStartAt: new Date(Date.now() + min * 60e3).toISOString(), ...o }, AUTH);
+      const late = await post(4);
+      t.assert(late.body.skipped === true && late.body.reason === 'too_close_to_start', JSON.stringify(late.body));
+      t.assert((await post(10)).body.tipId, 'in time');
+      t.assert((await post(-20, { isLive: 1 })).body.tipId, 'live');
+    });
+
     await t.test('one shadow tip per match: another market is skipped pre-match and accepted live', async () => {
       const stamp = Date.now();
       const body = (o) => ({ matchId: `test_lock_${stamp}`, eventName: 'Lock League', p1: 'LockA', p2: 'LockB',

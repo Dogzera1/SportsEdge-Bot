@@ -7,6 +7,7 @@ const { enqueueAutoBet } = require('../lib/auto-bet');
 const { priceTipAtBooks } = require('../lib/auge-tip-gate');
 const { pickFromMarketTip } = require('../lib/fair-close');
 const svs = require('../lib/svs-lines');
+const withStoredPinnacle = require('./pinnacle-stub');
 const { seedDb, ts, iso } = require('./test-mt-shadow-settle-guards').helpers;
 
 const KICK = iso(5), BASE = Date.now();
@@ -53,10 +54,15 @@ const judged = (db, tip = total) => withEnv({ AUGE_PRICED_TIPS: 'true' }, () => 
   logShadowTip(db, { sport: 'basket', match, tip });
   return rows(db)[0];
 });
-const emitLines = (db, books = 'auge,superbt') => withEnv({ SOFT_VS_SHARP_ENABLED: 'true', SOFT_VS_SHARP_BOOKS: books },
-  () => svs.emitShadowTips(db));
+async function emitLines(db, books = 'auge,superbt') {
+  const { SOFT_VS_SHARP_ENABLED = '', SOFT_VS_SHARP_BOOKS = '' } = process.env;
+  Object.assign(process.env, { SOFT_VS_SHARP_ENABLED: 'true', SOFT_VS_SHARP_BOOKS: books });
+  try { return await withStoredPinnacle(db, () => svs.emitShadowTips(db)); } finally {
+    Object.assign(process.env, { SOFT_VS_SHARP_ENABLED, SOFT_VS_SHARP_BOOKS });
+  }
+}
 
-module.exports = function (t) {
+module.exports = async function (t) {
   t.test('superbt: the tip takes the book that pays more', () => {
     const higher = booksDb(); auge(higher, 1.9); superbt(higher, '225', 'Mais de 226,5', '226.5', 1.95);
     const a = judged(higher);
@@ -78,6 +84,13 @@ module.exports = function (t) {
     t.assert(judged(db).meta.auge.pickable === false, 'missing from the last read of the event');
   });
 
+  t.test('a pre-match tip is not recorded less than 5 minutes before the start; a live one is not affected', () => {
+    const log = (hours, isLive) => logShadowTip(seedDb(), { sport: 'basket', isLive,
+      match: { ...match, time: iso(hours) }, tip: { ...total, pricedAtMs: Date.now() } });
+    t.assert(!log(4 / 60, false) && !log(-1, false), 'too late');
+    t.assert(log(6 / 60, false) && log(-1, true), 'in time, and live');
+  });
+
   t.test('superbt: the handicap is read from the picked side, and the winner by team', () => {
     const db = booksDb(); superbt(db, '223', '2 (+4,5)', '-4.5', 1.95); superbt(db, '219', '2', null, 2.2);
     const away = judged(db, { market: 'handicap', line: 4.5, side: 'team2', odd: 2, pModel: 0.55, ev: 10 });
@@ -87,12 +100,12 @@ module.exports = function (t) {
     t.assert(ml.book === 'SuperBT' && ml.odd === 2.2 && Math.abs(ml.ev - 15.5) < 1e-6, JSON.stringify(ml));
   });
 
-  t.test('superbt lines: basketball above the fair price is one tip that names SuperBT, closes and settles', () => {
+  await t.test('superbt lines: basketball above the fair price is one tip that names SuperBT, closes and settles', async () => {
     const db = booksDb();
     pinnacle(db, 'spread', -4.5, 'home', 1.95); pinnacle(db, 'spread', 4.5, 'away', 1.95); // fair 2.00
     superbt(db, '223', '2 (+4,5)', '-4.5', 2.12);
-    t.assert(emitLines(db, 'auge') === 0, 'off while the book is not listed');
-    t.assert(emitLines(db) === 1 && emitLines(db) === 0, 'once');
+    t.assert(await emitLines(db, 'auge') === 0, 'off while the book is not listed');
+    t.assert(await emitLines(db) === 1 && await emitLines(db) === 0, 'once');
     const [r] = rows(db);
     t.assert(r.sport === 'basket_svs' && r.market === 'handicap' && r.side === 'away' && r.line === -4.5 && r.odd === 2.12,
       JSON.stringify(r));
@@ -109,7 +122,7 @@ module.exports = function (t) {
     t.assert(rows(db)[0].result === 'win', JSON.stringify(rows(db)[0]));
   });
 
-  t.test('superbt lines: with the line at both books the tip goes to the one that pays more', () => {
+  await t.test('superbt lines: with the line at both books the tip goes to the one that pays more', async () => {
     const db = booksDb();
     db.prepare("UPDATE betby_events SET sport = 'Hóquei no gelo'").run();
     db.prepare("UPDATE pinnacle_events SET sport = 'hockey', league = 'Finland - SM Liiga'").run();
@@ -117,7 +130,7 @@ module.exports = function (t) {
     superbt(db, '406', '1', null, 2.16);
     db.prepare("UPDATE bookmaker_odds_current SET sport = 'Hóquei no Gelo'").run();
     pinnacle(db, 'moneyline', null, 'home', 1.95); pinnacle(db, 'moneyline', null, 'away', 1.95);
-    t.assert(emitLines(db) === 1, 'one tip');
+    t.assert(await emitLines(db) === 1, 'one tip');
     const [r] = rows(db);
     t.assert(r.sport === 'hockey_svs' && r.odd === 2.16 && r.meta.book === 'SuperBT', JSON.stringify(r));
   });

@@ -637,11 +637,8 @@ require('./lib/betby-odds').onSnapshot((brand, chunks, atMs) => {
     log('WARN', 'FB-WOMEN', `emission failed: ${e.message}`);
   }
   // Lines auge or SuperBT pays above Pinnacle's fair price, shadow only.
-  try {
-    require('./lib/svs-lines').emitShadowTips(db, atMs);
-  } catch (e) {
-    log('WARN', 'SVS-LINES', `emission failed: ${e.message}`);
-  }
+  require('./lib/svs-lines').emitShadowTips(db, atMs)
+    .catch((e) => log('WARN', 'SVS-LINES', `emission failed: ${e.message}`));
 });
 
 // ── Patch Meta Persistência ──

@@ -40,8 +40,8 @@ module.exports = function (t) {
 
   t.test('a zoneless ESPN kickoff (basket/soccer startIso) is stored as UTC', () => {
     const db = seedDb();
-    logShadowTip(db, { sport: 'football', match: { ...match, time: '2026-12-16 01:00' }, tip });
+    logShadowTip(db, { sport: 'football', match: { ...match, time: '2099-12-16 01:00' }, tip });
     const got = db.prepare('SELECT match_start_at FROM market_tips_shadow').get().match_start_at;
-    t.assert(got === '2026-12-16T01:00:00.000Z', `got ${got}`);
+    t.assert(got === '2099-12-16T01:00:00.000Z', `got ${got}`);
   });
 };

@@ -5,6 +5,7 @@ const Database = require('better-sqlite3');
 const svs = require('../lib/svs-lines');
 const { settleShadowTips } = require('../lib/market-tips-shadow');
 const { pickFromMarketTip, fairClose } = require('../lib/fair-close');
+const withStoredPinnacle = require('./pinnacle-stub');
 
 const HOUR = 3600e3;
 const iso = (ms) => new Date(ms).toISOString();
@@ -52,10 +53,10 @@ const addAuge = (db, now, market, spec, outcome, odd) => db.prepare(
 const addPin = (db, now, type, side, line, odd) => db.prepare('INSERT INTO pinnacle_odds VALUES (9, 0, ?, ?, ?, ?, ?)')
   .run(type, line, side, odd, iso(now - 120e3));
 
-function emit(db, now) {
+async function emit(db, now, read) {
   const before = { ...process.env };
   Object.assign(process.env, ENV, { FOOTBALL_SHADOW: 'false' });
-  try { return svs.emitShadowTips(db, now); } finally {
+  try { return await withStoredPinnacle(db, () => svs.emitShadowTips(db, now, read)); } finally {
     for (const k of [...Object.keys(ENV), 'FOOTBALL_SHADOW']) {
       if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k];
     }
@@ -64,12 +65,12 @@ function emit(db, now) {
 const rowsOf = (db) => db.prepare('SELECT * FROM market_tips_shadow').all();
 
 module.exports = async function runTests(t) {
-  await t.test('svs-lines: a total above the fair price is recorded once, in shadow only', () => {
+  await t.test('svs-lines: a total above the fair price is recorded once, in shadow only', async () => {
     const now = Date.now(), db = seedDb();
     addGame(db, now);
     addPin(db, now, 'total', 'over', 2.5, 1.95); addPin(db, now, 'total', 'under', 2.5, 1.95); // fair 2.00
     addAuge(db, now, '18', 'total=2.5', '12', 2.12); addAuge(db, now, '18', 'total=2.5', '13', 1.7);
-    const n = [emit(db, now), emit(db, now + 60e3)], [r] = rowsOf(db);
+    const n = [await emit(db, now), await emit(db, now + 60e3)], [r] = rowsOf(db);
     t.assert(n.join() === '1,0' && rowsOf(db).length === 1, n.join());
     t.assert(db.prepare('SELECT COUNT(*) n FROM tips').get().n === 0, 'never in tips');
     t.assert(r.sport === 'football_svs' && r.market === 'totals' && r.side === 'over' && r.line === 2.5
@@ -78,12 +79,12 @@ module.exports = async function runTests(t) {
     db.close();
   });
 
-  await t.test('svs-lines: away handicap keeps the home line; close and settle follow the away side', () => {
+  await t.test('svs-lines: away handicap keeps the home line; close and settle follow the away side', async () => {
     const now = Date.now(), db = seedDb();
     addGame(db, now);
     addPin(db, now, 'spread', 'home', -0.5, 1.95); addPin(db, now, 'spread', 'away', 0.5, 1.95);
     addAuge(db, now, '16', 'hcp=-0.5', '1714', 1.7); addAuge(db, now, '16', 'hcp=-0.5', '1715', 2.12);
-    emit(db, now);
+    await emit(db, now);
     const [r] = rowsOf(db);
     t.assert(r.market === 'handicap' && r.side === 'away' && r.line === -0.5
       && /Watford \+0.5/.test(r.label), JSON.stringify(r));
@@ -100,7 +101,7 @@ module.exports = async function runTests(t) {
     db.close();
   });
 
-  await t.test('svs-lines: hockey takes the overtime winner market, closes two-way, voids without a score', () => {
+  await t.test('svs-lines: hockey takes the overtime winner market, closes two-way, voids without a score', async () => {
     const now = Date.now(), db = seedDb(), start = iso(now + 5 * HOUR);
     db.prepare("INSERT INTO betby_events VALUES ('auge','77','Hóquei no gelo','Finlândia','Liiga','match',?,?,?,?)")
       .run(start, 'Tappara', 'Ilves', iso(now));
@@ -108,7 +109,7 @@ module.exports = async function runTests(t) {
       .run(start, iso(now));
     addPin(db, now, 'moneyline', 'home', null, 1.95); addPin(db, now, 'moneyline', 'away', null, 1.95);
     addAuge(db, now, '1', '', '3', 2.9); addAuge(db, now, '406', '', '5', 2.12); // '1' is regulation time
-    emit(db, now);
+    await emit(db, now);
     const [r] = rowsOf(db);
     t.assert(rowsOf(db).length === 1 && r.sport === 'hockey_svs' && r.market === 'ML' && r.side === 'away'
       && r.odd === 2.12 && r.line === null, JSON.stringify(r));
@@ -122,7 +123,7 @@ module.exports = async function runTests(t) {
     db.close();
   });
 
-  await t.test('svs-lines: hockey handicap is priced on regulation time and goes before the winner of the same game', () => {
+  await t.test('svs-lines: hockey handicap is priced on regulation time and goes before the winner of the same game', async () => {
     const now = Date.now(), db = seedDb(), start = iso(now + 5 * HOUR);
     db.prepare("INSERT INTO betby_events VALUES ('auge','77','Hóquei no gelo','Finlândia','Liiga','match',?,?,?,?)")
       .run(start, 'Tappara', 'Ilves', iso(now));
@@ -134,13 +135,13 @@ module.exports = async function runTests(t) {
     addPin(db, now, 'spread', 'home', -1.5, 2.6); addPin(db, now, 'spread', 'away', 1.5, 1.5); // overtime counts
     addAuge(db, now, '406', '', '5', 2.12); addAuge(db, now, '16', 'hcp=-1.5', '1715', 2.12);
     addAuge(db, now, '16', 'hcp=-1.5', '1714', 1.7);
-    emit(db, now);
+    await emit(db, now);
     t.assert(rowsOf(db).map((r) => r.sport).join() === 'hockey_svs', 'no regulation price at Pinnacle, no handicap tip');
     addReg('home', -1.5, 1.95); addReg('away', 1.5, 1.95);
-    emit(db, now + 60e3);
+    await emit(db, now + 60e3);
     t.assert(rowsOf(db).length === 1, 'the winner tip already holds the game');
     db.exec('DELETE FROM market_tips_shadow');
-    emit(db, now + 60e3);
+    await emit(db, now + 60e3);
     const r = rowsOf(db)[0];
     t.assert(rowsOf(db).length === 1 && r.sport === 'hockey_reg_svs' && r.market === 'handicap' && r.side === 'away'
       && r.line === -1.5 && /Ilves \+1.5 .*sem prorrogação/.test(r.label), JSON.stringify(r));
@@ -153,7 +154,7 @@ module.exports = async function runTests(t) {
     db.close();
   });
 
-  await t.test('svs-lines: hockey total uses regulation time; handball lines are priced on the full match', () => {
+  await t.test('svs-lines: hockey total uses regulation time; handball lines are priced on the full match', async () => {
     for (const [auge, pin, period, key, scope] of [['Hóquei no gelo', 'hockey', 6, 'hockey_reg_svs', / \(sem prorrogação\)$/],
       ['Andebol', 'handball', 0, 'handball_svs', /gols$/]]) {
       const now = Date.now(), db = seedDb(), start = iso(now + 5 * HOUR);
@@ -165,7 +166,7 @@ module.exports = async function runTests(t) {
         db.prepare("INSERT INTO pinnacle_odds VALUES (9, ?, 'total', 5.5, ?, 1.95, ?)").run(period, side, iso(now - 120e3));
       }
       addAuge(db, now, '18', 'total=5.5', '13', 2.12);
-      emit(db, now);
+      await emit(db, now);
       const [r] = rowsOf(db);
       t.assert(rowsOf(db).length === 1 && r.sport === key && r.market === 'totals' && r.side === 'under'
         && scope.test(r.label.replace(', odd da auge', '')), JSON.stringify(rowsOf(db)));
@@ -179,7 +180,7 @@ module.exports = async function runTests(t) {
     }
   });
 
-  await t.test('svs-lines: volleyball takes the match winner only, since the totals count points at auge and sets at Pinnacle', () => {
+  await t.test('svs-lines: volleyball takes the match winner only, since the totals count points at auge and sets at Pinnacle', async () => {
     const now = Date.now(), db = seedDb(), start = iso(now + 5 * HOUR);
     db.prepare("INSERT INTO betby_events VALUES ('auge','77','Voleibol','Itália','Serie A2, Feminino','match',?,?,?,?)")
       .run(start, 'Marsala', 'Messina', iso(now));
@@ -187,10 +188,10 @@ module.exports = async function runTests(t) {
       .run(start, iso(now));
     for (const side of ['over', 'under']) addPin(db, now, 'total', side, 3.5, 1.95);
     addAuge(db, now, '238', 'total=3.5', '12', 2.12);
-    t.assert(emit(db, now) === 0, 'points total is not compared with the sets total');
+    t.assert(await emit(db, now) === 0, 'points total is not compared with the sets total');
     addPin(db, now, 'moneyline', 'home', null, 1.95); addPin(db, now, 'moneyline', 'away', null, 1.95);
     addAuge(db, now, '186', '', '5', 2.12);
-    emit(db, now + 60e3);
+    await emit(db, now + 60e3);
     const [r] = rowsOf(db);
     t.assert(rowsOf(db).length === 1 && r.sport === 'volleyball_svs' && r.market === 'ML' && r.side === 'away'
       && r.odd === 2.12 && r.label === 'Messina vence, odd da auge', JSON.stringify(rowsOf(db)));
@@ -204,7 +205,7 @@ module.exports = async function runTests(t) {
     db.close();
   });
 
-  await t.test('svs-lines: pairAll accepts a Portuguese spelling, but not another squad nor an ambiguous game', () => {
+  await t.test('svs-lines: pairAll accepts a Portuguese spelling, but not another squad nor an ambiguous game', async () => {
     const at = '2026-12-30T18:00:00Z';
     const auge = (home, away, tournament = 'Liga') => ({ event_id: home, category: 'X', tournament, home, away,
       scheduled_at: at });
@@ -220,7 +221,7 @@ module.exports = async function runTests(t) {
       'two auge games for one matchup');
   });
 
-  await t.test('svs-lines: pairAll knows national teams in Portuguese, the Russian junior league and "Fem."', () => {
+  await t.test('svs-lines: pairAll knows national teams in Portuguese, the Russian junior league and "Fem."', async () => {
     const at = '2026-12-30T18:00:00Z';
     const pair = ([tournament, home, away], [league, pHome, pAway]) => svs.pairAll(
       [{ event_id: 1, category: 'X', tournament, home, away, scheduled_at: at }],
@@ -237,7 +238,7 @@ module.exports = async function runTests(t) {
     t.assert(pair(['Taça A1, Fem.', 'Milano', 'Bergamo'], ['Italy - Coppa A1', 'Milano', 'Bergamo']) === '', 'men');
   });
 
-  await t.test('svs-lines: quarter, dropped, stale and mixed-team-kind lines are skipped', () => {
+  await t.test('svs-lines: quarter, dropped, stale and mixed-team-kind lines are skipped', async () => {
     const cases = {
       quarter: (db, now) => { addGame(db, now); addPin(db, now, 'total', 'over', 2.25, 1.95);
         addPin(db, now, 'total', 'under', 2.25, 1.95); addAuge(db, now, '18', 'total=2.25', '12', 2.12); },
@@ -252,12 +253,12 @@ module.exports = async function runTests(t) {
     for (const [name, seed] of Object.entries(cases)) {
       const now = Date.now(), db = seedDb();
       seed(db, now);
-      t.assert(emit(db, now) === 0, name);
+      t.assert(await emit(db, now) === 0, name);
       db.close();
     }
   });
 
-  await t.test('svs-lines: without a result source the tip is voided, never paid with a namesake game', () => {
+  await t.test('svs-lines: without a result source the tip is voided, never paid with a namesake game', async () => {
     const now = Date.now(), db = seedDb();
     const add = (startMs) => db.prepare(`INSERT INTO market_tips_shadow (sport, team1, team2, league, market, side,
       line, odd, stake_units, created_at, match_start_at) VALUES ('football_svs', 'Gil Vicente', 'Benfica',
@@ -268,6 +269,41 @@ module.exports = async function runTests(t) {
       .run(sqlTs(now - HOUR));
     settleShadowTips(db);
     t.assert(rowsOf(db).map((r) => r.result).join() === 'void,', JSON.stringify(rowsOf(db).map((r) => r.result)));
+    t.assert(JSON.parse(rowsOf(db)[0].meta_json).void_reason === 'no_result_source', 'the dashboard tells it from a push');
     db.close();
+  });
+
+  await t.test('svs-lines: the tip is priced on a read made now, and is gone when that price took the value away', async () => {
+    const seed = () => {
+      const now = Date.now(), db = seedDb();
+      addGame(db, now);
+      addPin(db, now, 'total', 'over', 2.5, 1.95); addPin(db, now, 'total', 'under', 2.5, 1.95);
+      addAuge(db, now, '18', 'total=2.5', '12', 2.12);
+      return { db, now };
+    };
+    const read = (over, under, ageMin, now) => async () => ({ pricedAtMs: now - ageMin * 60e3,
+      prices: new Map([['0|total|over|2.5', over], ['0|total|under|2.5', under]]) });
+    const a = seed();
+    t.assert(await emit(a.db, a.now, read(2.1, 1.82, 1, a.now)) === 0, 'Pinnacle had moved away');
+    t.assert(await emit(a.db, a.now, read(1.95, 1.95, 16, a.now)) === 0, 'the copy itself is 16 minutes old');
+    t.assert(await emit(a.db, a.now, async () => null) === 0, 'no answer, no tip');
+    t.assert(await emit(a.db, a.now, read(1.9, 2, 4, a.now)) === 1, 'still pays');
+    const [r] = rowsOf(a.db), meta = JSON.parse(r.meta_json);
+    t.assert(r.ev_pct > 6 && meta.pin_odd === 1.9 && meta.pin_age_min === 4
+      && meta.pin_changed_at === iso(a.now - 4 * 60e3) && meta.book_changed_at === iso(a.now - 60e3), r.meta_json);
+    a.db.close();
+  });
+
+  await t.test('svs-lines: no tip when the game starts in less than 5 minutes', async () => {
+    for (const [min, n] of [[4, 0], [6, 1]]) {
+      const now = Date.now(), db = seedDb();
+      addGame(db, now);
+      db.prepare('UPDATE betby_events SET scheduled_at = ?').run(iso(now + min * 60e3));
+      db.prepare('UPDATE pinnacle_events SET start_at = ?').run(iso(now + min * 60e3));
+      addPin(db, now, 'total', 'over', 2.5, 1.95); addPin(db, now, 'total', 'under', 2.5, 1.95);
+      addAuge(db, now, '18', 'total=2.5', '12', 2.12);
+      t.assert(await emit(db, now) === n, `${min} minutes`);
+      db.close();
+    }
   });
 };

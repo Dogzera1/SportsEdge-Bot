@@ -11036,7 +11036,8 @@ setInterval(load, 10000);
       const baseCols = `id, sport, team1, team2, league, best_of, market, line, side, label,
         p_model, p_implied, odd, ev_pct, stake_units,
         created_at, settled_at, result, profit_units,
-        close_odd, clv_pct, admin_dm_sent_at, is_live, match_start_at`;
+        close_odd, clv_pct, admin_dm_sent_at, is_live, match_start_at,
+        json_extract(meta_json, '$.void_reason') AS void_reason`;
       const buildSelectSql = (extraCol) => {
         if (dedup) {
           return `
@@ -23860,6 +23861,10 @@ load();
             return;
           }
           _supersededStudyId = _existShadow?.id ?? null; // auge opened the price of a study tip
+        }
+        if (!t.isLive && require('./lib/soft-vs-sharp').startsTooSoon(t.matchStartAt)) {
+          _emitSkip('too_close_to_start', { matchStartAt: t.matchStartAt });
+          return;
         }
         // `::mt::` is the /record-tip copy of a tip already in market_tips_shadow: it would be refused by itself.
         if (_isShadowTip && !t.isLive && !String(matchId).includes('::mt::')) {

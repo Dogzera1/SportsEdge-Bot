@@ -82,6 +82,7 @@ module.exports = function (t) {
   t.test('timing: >24h to kickoff → too_early; football 40-90min → lineup_window; tennis 60min ok', () => {
     const H = 3600e3;
     t.assert(timingBlock('cs', 25 * H) === 'too_early', 'too_early');
+    t.assert(timingBlock('cs', 4 * 60e3) === 'too_close_to_start' && timingBlock('cs', 6 * 60e3) === null, 'too close');
     t.assert(timingBlock('football', 60 * 60e3) === 'lineup_window', 'lineup');
     t.assert(timingBlock('football', 120 * 60e3) === null && timingBlock('football', 30 * 60e3) === null, 'football outside window');
     t.assert(timingBlock('tennis', 60 * 60e3) === null, 'tennis');
