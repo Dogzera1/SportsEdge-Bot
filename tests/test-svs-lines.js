@@ -117,7 +117,7 @@ module.exports = async function runTests(t) {
     t.assert(close.ok && Math.abs(close.pFair - 0.5) < 1e-6, JSON.stringify(close));
     t.assert(svs.currentOdd(db, r) === 2.12, 'closing price is read at auge');
     db.prepare('UPDATE market_tips_shadow SET created_at = ?, match_start_at = ?')
-      .run(sqlTs(now - 9 * HOUR), iso(now - 7 * HOUR));
+      .run(sqlTs(now - 33 * HOUR), iso(now - 31 * HOUR));
     settleShadowTips(db);
     t.assert(rowsOf(db)[0].result === 'void', String(rowsOf(db)[0].result));
     db.close();
@@ -148,7 +148,7 @@ module.exports = async function runTests(t) {
     const close = fairClose(db, pickFromMarketTip({ ...r, match_start_at: start, created_at: sqlTs(now) }));
     t.assert(close.ok && Math.abs(close.pFair - 0.5) < 1e-6, JSON.stringify(close));
     db.prepare('UPDATE market_tips_shadow SET created_at = ?, match_start_at = ?')
-      .run(sqlTs(now - 9 * HOUR), iso(now - 7 * HOUR));
+      .run(sqlTs(now - 33 * HOUR), iso(now - 31 * HOUR));
     settleShadowTips(db);
     t.assert(rowsOf(db).every((x) => x.result === 'void'), JSON.stringify(rowsOf(db).map((x) => x.result)));
     db.close();
@@ -173,7 +173,7 @@ module.exports = async function runTests(t) {
       const close = fairClose(db, pickFromMarketTip({ ...r, match_start_at: start, created_at: sqlTs(now) }));
       t.assert(close.ok && Math.abs(close.pFair - 0.5) < 1e-6, `${key} ${JSON.stringify(close)}`);
       db.prepare('UPDATE market_tips_shadow SET created_at = ?, match_start_at = ?')
-        .run(sqlTs(now - 9 * HOUR), iso(now - 7 * HOUR));
+        .run(sqlTs(now - 33 * HOUR), iso(now - 31 * HOUR));
       settleShadowTips(db);
       t.assert(rowsOf(db)[0].result === 'void', key);
       db.close();
@@ -199,7 +199,7 @@ module.exports = async function runTests(t) {
     t.assert(close.ok && Math.abs(close.pFair - 0.5) < 1e-6, JSON.stringify(close));
     t.assert(svs.currentOdd(db, r) === 2.12, 'closing price is read at auge');
     db.prepare('UPDATE market_tips_shadow SET created_at = ?, match_start_at = ?')
-      .run(sqlTs(now - 9 * HOUR), iso(now - 7 * HOUR));
+      .run(sqlTs(now - 33 * HOUR), iso(now - 31 * HOUR));
     settleShadowTips(db);
     t.assert(rowsOf(db)[0].result === 'void', String(rowsOf(db)[0].result));
     db.close();
