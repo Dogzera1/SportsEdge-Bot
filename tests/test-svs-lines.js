@@ -263,10 +263,10 @@ module.exports = async function runTests(t) {
     const add = (startMs) => db.prepare(`INSERT INTO market_tips_shadow (sport, team1, team2, league, market, side,
       line, odd, stake_units, created_at, match_start_at) VALUES ('football_svs', 'Gil Vicente', 'Benfica',
       'Portugal - U23 Championship', 'totals', 'over', 2.5, 2, 1, ?, ?)`).run(sqlTs(startMs - HOUR), iso(startMs));
-    add(now - 7 * HOUR); add(now - 2 * HOUR);
+    add(now - 31 * HOUR); add(now - 29 * HOUR);
     db.prepare("INSERT INTO match_results VALUES "
       + "('s', 'football', 'Gil Vicente', 'Benfica', 'Benfica', '0-4', 'por.1', ?, NULL)")
-      .run(sqlTs(now - HOUR));
+      .run(sqlTs(now - 28 * HOUR));
     settleShadowTips(db);
     t.assert(rowsOf(db).map((r) => r.result).join() === 'void,', JSON.stringify(rowsOf(db).map((r) => r.result)));
     t.assert(JSON.parse(rowsOf(db)[0].meta_json).void_reason === 'no_result_source', 'the dashboard tells it from a push');

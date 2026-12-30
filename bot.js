@@ -30903,12 +30903,13 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
   setInterval(_wrapCron('tipster_watch', () => require('./lib/tipster-watch').tick()), 60 * 1000);
   // NBA player points/rebounds: box scores, settle and shadow tips from the lines the Pinnacle snapshot stored.
   setInterval(_wrapCron('nba_props', () => (isMemCritical() ? null : require('./lib/nba-props').tick(db))), 15 * 60 * 1000);
-  // Hockey, handball and volleyball final scores: settles their shadow tips, and says so when the account is refused.
+  // API-Sports final scores: settles the shadow tips no other source does, and says so when the account is refused.
   const apisportsDmAt = require('./lib/dm-cooldown-store').map('apisports_refused');
   const onApisportsRefused = (reason) => {
     if (Date.now() - (apisportsDmAt.get('at') || 0) < 24 * 60 * 60 * 1000) return;
     apisportsDmAt.set('at', Date.now());
-    sendAdminDMs(resolveAlertsToken(), '⚠️ API-Sports recusou a chave do bot: hóquei, handebol e vôlei ficam sem placar.\n\n'
+    sendAdminDMs(resolveAlertsToken(), '⚠️ API-Sports recusou a chave do bot: hóquei, handebol, vôlei, basquete fora da NBA '
+      + 'e futebol de ligas pequenas ficam sem placar.\n\n'
       + `Motivo: ${reason}\n\nEntre em dashboard.api-football.com para reativar a conta.`, undefined, 'apisports-refused');
   };
   setInterval(_wrapCron('apisports_results', () => require('./lib/apisports-results').tick(db,

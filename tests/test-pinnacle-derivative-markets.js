@@ -21,11 +21,14 @@ function loadPinnacleWith(markets) {
   const utils = require('../lib/utils');
   const real = utils.cachedHttpGet;
   utils.cachedHttpGet = async () => ({ status: 200, body: JSON.stringify(markets) });
-  delete require.cache[require.resolve('../lib/pinnacle')];
+  const id = require.resolve('../lib/pinnacle'), shared = require.cache[id];
+  delete require.cache[id];
   try {
     return require('../lib/pinnacle');
   } finally {
     utils.cachedHttpGet = real;
+    // Modules loaded before hold the first copy; the tests that stub lib/pinnacle must get that one.
+    if (shared) require.cache[id] = shared;
   }
 }
 

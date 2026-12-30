@@ -1,7 +1,7 @@
 'use strict';
 
-// Hockey, handball and volleyball shadow tips settled from API-Sports, with the format it answered on 2026-12-30.
-const { tick, scoreFor, gradeTip, settleRows } = require('../lib/apisports-results');
+// Shadow tips settled from API-Sports, with the format it answered on 2026-12-30.
+const { tick, scoreFor, gradeTip, settleRows, fromFixture, settlesHere } = require('../lib/apisports-results');
 const { seedDb, iso } = require('./test-mt-shadow-settle-guards').helpers;
 
 const game = (o = {}) => ({ id: 1, date: iso(-4), status: { short: 'AP' },
@@ -70,6 +70,49 @@ module.exports = async function (t) {
     settleRows(b, 'hockey', rows(b), [game({ date: iso(-28) })]);
     t.assert(rows(b)[0].result === null, 'the game of the day before');
     b.close();
+  });
+
+  await t.test('apisports: basketball counts overtime and is refused when the quarters do not add up', () => {
+    const pts = ([a, b, c, d], ot, total) => ({ quarter_1: a, quarter_2: b, quarter_3: c, quarter_4: d, over_time: ot,
+      total });
+    const bk = (short, home, away) => scoreFor('basket_svs', { status: { short }, scores: { home, away } });
+    const home = pts([20, 20, 20, 20], 10, 90), away = pts([20, 25, 15, 20], 8, 88);
+    t.assert(bk('AOT', home, away).join() === '90,88', 'overtime');
+    t.assert(bk('Q4', home, away) === null, 'still playing');
+    t.assert(bk('FT', pts([15, 18, 24, 28], null, 87), away) === null, 'quarters say 85');
+    t.assert(bk('FT', pts([null, null, null, null], null, 86), away) === null, 'no quarters');
+    t.assert(gradeTip({ market: 'total', side: 'under', line: 178.5 }, [90, 88]) === 'win', 'total');
+  });
+
+  await t.test('apisports: football pays on the 90 minutes, though Pinnacle listed the game again at kickoff', () => {
+    const db = seedDb(), start = iso(-4);
+    const home = 'Wydad Temara', away = 'Raja Casablanca', league = 'Morocco - Cup';
+    db.exec(`CREATE TABLE IF NOT EXISTS pinnacle_events (matchup_id INTEGER, sport TEXT, league TEXT, home TEXT,
+      away TEXT, start_at TEXT, last_seen_at TEXT)`);
+    // The loose name 'Widad Témara' only pairs when the game is there once.
+    for (const id of [5, 7, 9]) {
+      db.prepare("INSERT INTO pinnacle_events VALUES (?, 'football', ?, ?, ?, ?, ?)")
+        .run(id, league, home, away, start, start);
+    }
+    db.prepare(`INSERT INTO market_tips_shadow (sport, league, team1, team2, market, side, line, odd, stake_units,
+      match_id_ref, match_start_at, meta_json) VALUES ('football_svs', ?, ?, ?, 'totals', 'under', 2, 1.98, 0.5,
+      'pin_fb_7', ?, '{}')`).run(league, home, away, start);
+    const fx = (short) => fromFixture({ fixture: { id: 3, date: start, status: { short } },
+      league: { name: 'Cup', country: 'Morocco' }, teams: { home: { name: 'Widad Témara' }, away: { name: away } },
+      goals: { home: 2, away: 1 }, score: { fulltime: { home: 1, away: 1 }, extratime: { home: 1, away: 0 } } });
+    t.assert(settleRows(db, 'football', rows(db), [fx('2H')]) === 0, 'still playing');
+    t.assert(settleRows(db, 'football', rows(db), [fx('AET')]) === 1, 'found once');
+    const [tip] = rows(db);
+    db.close();
+    t.assert(tip.result === 'void' && JSON.parse(tip.meta_json).score.home === 1, tip.meta_json);
+  });
+
+  await t.test('apisports: leaves to match_results what ESPN has', () => {
+    const here = (sport, league) => settlesHere({ sport, league });
+    t.assert(!here('basket_svs', 'NBA') && here('basket_svs', 'NCAA'), 'basketball');
+    t.assert(!here('football_svs', 'England - Premier League'), 'ESPN has it');
+    t.assert(here('football_svs', 'England - League 1'), 'ESPN does not');
+    t.assert(here('hockey_reg_svs', 'NHL') && !here('football', 'England - League 1'), 'others');
   });
 
   await t.test('apisports: asks only for days with an open tip, and reports a refused account', async () => {
