@@ -82,6 +82,9 @@
     return '>4';
   }
 
+  // The winner of the game (or the draw) is a "Tips" bet even when it was recorded as a market tip.
+  const isWinnerBet = (r) => r.market === 'ML' || r.market === 'draw';
+
   const normSport = (s) => (s === 'cs2' ? 'cs' : s || '?');
 
   // A close captured within minutes of the emission is the emission odd itself (the capture
@@ -110,6 +113,9 @@
       market: t.market_type || 'ML',
       confidence: t.confidence || '?',
       stake: units(t.stake),
+      game: t.participant1 && t.participant2 ? `${t.participant1} x ${t.participant2}` : t.event_name,
+      league: t.event_name,
+      pick: t.tip_participant,
       matchKey: String(t.match_id || 'id:' + t.id).split('::')[0],
     });
   }
@@ -130,6 +136,10 @@
       source: t.model_version || '?',
       market: t.market || '?',
       side: t.side || '',
+      confidence: '—',
+      game: `${t.team1} x ${t.team2}`,
+      league: t.league,
+      pick: t.label || `${t.market} ${t.line == null ? '' : t.line} ${t.side}`,
       stake: units(t.stake_units),
       matchKey: [t.sport, t.team1, t.team2].join('|'),
     };
@@ -142,7 +152,7 @@
     return p != null && p > 0 && p < 1 && odds > 1 ? (p * odds - 1) * 100 : null;
   }
 
-  const M = { summarize, groupBy, oddsBucket, withClv, normTip, normMt, unitProfit, evPct };
+  const M = { summarize, groupBy, oddsBucket, withClv, normTip, normMt, isWinnerBet, unitProfit, evPct };
   if (typeof module !== 'undefined' && module.exports) module.exports = M;
   else window.ShadowMetrics = M;
 })();

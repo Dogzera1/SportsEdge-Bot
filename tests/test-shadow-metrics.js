@@ -66,6 +66,17 @@ module.exports = function (t) {
       model_version: 'v2', sport: 'football', team1: 'A', team2: 'B' });
     t.assert(r.odds === 2.19 && r.clvPct === 5.8 && r.pModel === 0.51 && r.source === 'v2', JSON.stringify(r));
   });
+  t.test('shadow-metrics: winner and draw recorded as market tips are winner bets, lines are not', () => {
+    const winner = (market) => M.isWinnerBet(M.normMt({ market, odd: 2 }));
+    t.assert(winner('ML') && winner('draw'), 'ML and draw');
+    t.assert(!winner('handicap') && !winner('totals') && !winner('player_points'), 'lines');
+  });
+  t.test('shadow-metrics: both kinds of tip carry game, league and pick for the list', () => {
+    const tip = M.normTip({ participant1: 'A', participant2: 'B', event_name: 'L', tip_participant: 'A' });
+    const mt = M.normMt({ team1: 'A', team2: 'B', league: 'L', label: 'A vence' });
+    t.assert(tip.game === 'A x B' && tip.league === 'L' && tip.pick === 'A', JSON.stringify(tip));
+    t.assert(mt.game === 'A x B' && mt.league === 'L' && mt.pick === 'A vence', JSON.stringify(mt));
+  });
   t.test('shadow-metrics: normTip reads stake in units with or without "u" suffix', () => {
     t.assert(M.normTip({ stake: '1.5u', odds: 2 }).stake === 1.5, 'stake 1.5u');
     t.assert(M.normTip({ stake: '2', odds: 2 }).stake === 2, 'stake 2');

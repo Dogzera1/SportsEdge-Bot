@@ -284,8 +284,7 @@ async function load(full) {
   note.textContent = 'carregando…';
   note.className = 'meta';
   try {
-    if (state.tab === 'tips') await loadTips();
-    else await loadMt(full);
+    await Promise.all([state.tab === 'tips' ? loadTips() : null, loadMt(full)]);
     data.loadedAt = new Date();
     note.textContent = data.failed.length && state.tab === 'tips' ? `sem dados: ${data.failed.join(', ')}` : '';
     note.className = data.failed.length && state.tab === 'tips' ? 'meta warn' : 'meta';
@@ -302,9 +301,13 @@ function inWindow(r) {
   const d = toDate(r.at);
   return d && Date.now() - d.getTime() <= Number(state.win) * 86400000;
 }
+function tabRows() {
+  return state.tab === 'tips'
+    ? [...data.tips, ...data.mt.filter(M.isWinnerBet)]
+    : data.mt.filter((r) => !M.isWinnerBet(r));
+}
 function baseRows() {
-  const rows = state.tab === 'tips' ? data.tips : data.mt;
-  return rows.filter((r) => inWindow(r)
+  return tabRows().filter((r) => inWindow(r)
     && (!state.sport || r.sport === state.sport)
     && (state.tab !== 'tips' || !state.source || r.source === state.source));
 }
@@ -319,7 +322,7 @@ function renderControls() {
   groupSeg.innerHTML = GROUPS[state.tab].map((g) =>
     `<button data-v="${g.v}" class="${g.v === state.group[state.tab] ? 'on' : ''}">${g.label}</button>`).join('');
 
-  const rows = state.tab === 'tips' ? data.tips : data.mt;
+  const rows = tabRows();
   const sports = [...new Set(rows.map((r) => r.sport))].sort();
   if (state.sport && !sports.includes(state.sport)) sports.push(state.sport);
   document.getElementById('sportSel').innerHTML = '<option value="">todos os esportes</option>'
@@ -327,7 +330,7 @@ function renderControls() {
 
   const sourceSel = document.getElementById('sourceSel');
   sourceSel.hidden = state.tab !== 'tips';
-  const sources = [...new Set(data.tips.filter((r) => !state.sport || r.sport === state.sport).map((r) => r.source))].sort();
+  const sources = [...new Set(rows.filter((r) => !state.sport || r.sport === state.sport).map((r) => r.source))].sort();
   sourceSel.innerHTML = '<option value="">todas as fontes</option>'
     + sources.map((s) => `<option value="${esc(s)}"${s === state.source ? ' selected' : ''}>${esc(shortSource(s))}</option>`).join('');
 }
@@ -425,21 +428,17 @@ function renderList(rows) {
     : '<th>data</th><th title="horário de início do jogo">jogo às</th><th>esporte</th><th>jogo</th><th>mercado</th><th class="n">odd</th><th class="n">EV</th><th class="n">stake</th>'
       + '<th class="n">fech.</th><th class="n">CLV</th><th>resultado</th><th class="n">lucro</th><th>modelo</th>';
   const body = page.map((r) => {
-    const t = r.raw;
     const live = r.isLive ? ' <span class="live">● ao vivo</span>' : '';
-    const game = isTips ? (t.participant1 && t.participant2 ? `${t.participant1} x ${t.participant2}` : t.event_name)
-      : `${t.team1} x ${t.team2}`;
-    const league = isTips ? t.event_name : t.league;
-    const gameCell = `<td class="game" title="${esc(league || '')}">${esc(game)}${live}</td>`;
+    const gameCell = `<td class="game" title="${esc(r.league || '')}">${esc(r.game)}${live}</td>`;
     return isTips
-      ? `<tr><td>${fmtWhen(r.at)}</td><td>${fmtWhen(r.startAt)}</td><td>${esc(r.sport)}</td>${gameCell}<td class="pick" title="${esc(t.tip_participant)}">${esc(t.tip_participant)}</td>`
+      ? `<tr><td>${fmtWhen(r.at)}</td><td>${fmtWhen(r.startAt)}</td><td>${esc(r.sport)}</td>${gameCell}<td class="pick" title="${esc(r.pick)}">${esc(r.pick)}</td>`
         + `<td class="mkt">${esc(r.market)}</td><td class="n">${fmtOdd(r.odds)}</td><td class="n">${evCell(r)}</td>`
         + `<td class="n">${fmtStake(r.stake)}</td>`
         + `<td class="n">${fmtOdd(r.closeOdds)}</td>`
         + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result, r.raw)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
         + `<td><span class="chip" title="${esc(r.source)}">${esc(shortSource(r.source))}</span></td></tr>`
       : `<tr><td>${fmtWhen(r.at)}</td><td>${fmtWhen(r.startAt)}</td><td>${esc(r.sport)}</td>${gameCell}`
-        + `<td class="mkt">${esc(t.label || `${r.market} ${t.line == null ? '' : t.line} ${r.side}`)}</td>`
+        + `<td class="mkt">${esc(r.pick)}</td>`
         + `<td class="n">${fmtOdd(r.odds)}</td><td class="n">${evCell(r)}</td><td class="n">${fmtStake(r.stake)}</td>`
         + `<td class="n">${fmtOdd(r.closeOdds)}</td>`
         + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result, r.raw)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
@@ -473,7 +472,7 @@ onSeg('tabSeg', (v) => {
 });
 onSeg('winSeg', (v) => {
   state.win = v; shown = PAGE; saveState();
-  if (state.tab === 'mt' && data.mtDays !== mtDaysFor(v)) load(true); else render();
+  if (data.mtDays !== mtDaysFor(v)) load(true); else render();
 });
 onSeg('groupSeg', (v) => { state.group[state.tab] = v; state.sort = { key: 'n', asc: false }; saveState(); render(); });
 onSeg('statusSeg', (v) => { state.status = v; shown = PAGE; saveState(); render(); });
@@ -485,7 +484,7 @@ document.getElementById('sourceSel').addEventListener('change', (e) => {
 });
 document.getElementById('search').addEventListener('input', (e) => { state.search = e.target.value; shown = PAGE; render(); });
 document.getElementById('moreBtn').addEventListener('click', () => { shown += PAGE; render(); });
-document.getElementById('refreshBtn').addEventListener('click', () => load(state.tab === 'mt'));
+document.getElementById('refreshBtn').addEventListener('click', () => load(true));
 document.getElementById('groupTable').addEventListener('click', (e) => {
   const th = e.target.closest('th[data-k]');
   if (!th) return;
