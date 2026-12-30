@@ -11037,7 +11037,8 @@ setInterval(load, 10000);
         p_model, p_implied, odd, ev_pct, stake_units,
         created_at, settled_at, result, profit_units,
         close_odd, clv_pct, admin_dm_sent_at, is_live, match_start_at,
-        json_extract(meta_json, '$.void_reason') AS void_reason`;
+        json_extract(meta_json, '$.void_reason') AS void_reason,
+        json_extract(meta_json, '$.no_score_source') AS no_score_source`;
       const buildSelectSql = (extraCol) => {
         if (dedup) {
           return `

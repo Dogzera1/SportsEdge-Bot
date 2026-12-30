@@ -219,12 +219,17 @@ const fmtStake = (v) => (v == null ? '<span class="dim">—</span>' : `${+v.toFi
 function shortSource(s) {
   return String(s || '?').split(' (')[0].replace(/^football-/, '').replace(/\+/g, ' ');
 }
-// voidReason: the bot found no score, unlike a line that tied or a game that was called off.
-function resultBadge(r, voidReason) {
-  if (r === 'void' && voidReason) return '<span class="res void" title="não há fonte de placar para este jogo">sem placar</span>';
+// raw.void_reason: the bot found no score, unlike a line that tied or a game that was called off.
+// raw.no_score_source: the score source does not list this game, so the tip will most likely end that way.
+function resultBadge(r, raw) {
+  if (r === 'void' && raw?.void_reason) return '<span class="res void" title="não há fonte de placar para este jogo">sem placar</span>';
   if (r === 'win') return '<span class="res win">win</span>';
   if (r === 'loss') return '<span class="res loss">loss</span>';
   if (r === 'void' || r === 'push') return `<span class="res void">${r}</span>`;
+  if (raw?.no_score_source) {
+    return '<span class="res void" title="a API-Sports não tem este jogo: sem placar 30 h após o início, a tip sai do '
+      + 'resultado">sem fonte</span>';
+  }
   return '<span class="res pend">pend.</span>';
 }
 
@@ -431,13 +436,13 @@ function renderList(rows) {
         + `<td class="mkt">${esc(r.market)}</td><td class="n">${fmtOdd(r.odds)}</td><td class="n">${evCell(r)}</td>`
         + `<td class="n">${fmtStake(r.stake)}</td>`
         + `<td class="n">${fmtOdd(r.closeOdds)}</td>`
-        + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result, r.raw?.void_reason)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
+        + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result, r.raw)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
         + `<td><span class="chip" title="${esc(r.source)}">${esc(shortSource(r.source))}</span></td></tr>`
       : `<tr><td>${fmtWhen(r.at)}</td><td>${fmtWhen(r.startAt)}</td><td>${esc(r.sport)}</td>${gameCell}`
         + `<td class="mkt">${esc(t.label || `${r.market} ${t.line == null ? '' : t.line} ${r.side}`)}</td>`
         + `<td class="n">${fmtOdd(r.odds)}</td><td class="n">${evCell(r)}</td><td class="n">${fmtStake(r.stake)}</td>`
         + `<td class="n">${fmtOdd(r.closeOdds)}</td>`
-        + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result, r.raw?.void_reason)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
+        + `<td class="n">${clvCell(r)}</td><td>${resultBadge(r.result, r.raw)}</td><td class="n">${fmtU(M.unitProfit(r))}</td>`
         + `<td><span class="chip src" title="${esc(r.source)}">${esc(r.source)}</span></td></tr>`;
   }).join('');
   table.innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;

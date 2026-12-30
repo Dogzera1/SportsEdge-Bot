@@ -115,6 +115,41 @@ module.exports = async function (t) {
     t.assert(here('hockey_reg_svs', 'NHL') && !here('football', 'England - League 1'), 'others');
   });
 
+  await t.test('apisports: a tip whose game is not there is marked, before it starts too, until the game shows up', async () => {
+    const tip = ['hockey_svs', prefix('hockey_svs'), 'ML', 'home', null], db = dbWith([tip, tip]);
+    const start = '2026-12-30T10:00:00.000Z', nowMs = Date.parse('2026-12-30T12:00:00Z');
+    db.prepare('UPDATE pinnacle_events SET start_at = ?').run(start);
+    db.prepare("UPDATE market_tips_shadow SET match_start_at = CASE id WHEN 1 THEN ? ELSE '2026-12-30T18:00:00.000Z' END")
+      .run(start);
+    const marks = () => rows(db).map((r) => JSON.parse(r.meta_json).no_score_source).join();
+    await tick(db, { nowMs, fetchGames: async () => [] });
+    t.assert(marks() === '1,1', marks());
+    await tick(db, { nowMs, fetchGames: async () => { throw new Error('fetch failed'); } });
+    t.assert(marks() === '1,1', 'a failed read changes nothing');
+    await tick(db, { nowMs, fetchGames: async () => [game({ date: start, status: { short: 'P2' } })] });
+    t.assert(marks() === '0,0' && rows(db)[0].result === null, marks());
+    db.close();
+  });
+
+  await t.test('apisports: a women\'s team is found by its name without the W, and never as the men\'s team', () => {
+    const settle = (league) => {
+      const db = seedDb(), start = iso(-4), home = 'HSV Solingen-Grafrath 76', away = 'TSV Bayer 04 Leverkusen';
+      db.exec(`CREATE TABLE IF NOT EXISTS pinnacle_events (matchup_id INTEGER, sport TEXT, league TEXT, home TEXT,
+        away TEXT, start_at TEXT, last_seen_at TEXT)`);
+      db.prepare("INSERT INTO pinnacle_events VALUES (7, 'handball', ?, ?, ?, ?, ?)").run(league, home, away, start, start);
+      db.prepare(`INSERT INTO market_tips_shadow (sport, team1, team2, market, side, line, odd, stake_units, match_id_ref,
+        match_start_at) VALUES ('handball_svs', ?, ?, 'totals', 'over', 58.5, 1.84, 0.5, 'pin_hb_7', ?)`)
+        .run(home, away, start);
+      const n = settleRows(db, 'handball', rows(db), [game({ date: start, status: { short: 'FT' },
+        country: { name: 'Germany' }, league: { name: '2. Bundesliga' }, scores: { home: 30, away: 31 },
+        teams: { home: { name: 'Solingen W' }, away: { name: 'Leverkusen W' } } })]);
+      db.close();
+      return n;
+    };
+    t.assert(settle('Germany - Bundesliga 2 Women') === 1, 'found');
+    t.assert(settle('Germany - Bundesliga 2') === 0, 'the men');
+  });
+
   await t.test('apisports: asks only for days with an open tip, and reports a refused account', async () => {
     const asked = [], alerts = [];
     const db = dbWith([['hockey_svs', prefix('hockey_svs'), 'ML', 'home', null]]);
