@@ -306,4 +306,46 @@ module.exports = async function runTests(t) {
       db.close();
     }
   });
+
+  await t.test('svs-lines: the rule on trial is marked on prices read after the tip, and never blocks one', async () => {
+    const MIN = 60e3;
+    // o: minutes to start, minutes since auge changed (Pinnacle changed 2 minutes ago), and the read 6 minutes later.
+    const run = async ({ start = 300, augeAgo = 9, over = 1.95, readAgo = 1, wait = 6 } = {}) => {
+      const now = Date.now(), db = seedDb();
+      addGame(db, now);
+      db.prepare('UPDATE betby_events SET scheduled_at = ?').run(iso(now + start * MIN));
+      db.prepare('UPDATE pinnacle_events SET start_at = ?').run(iso(now + start * MIN));
+      addPin(db, now, 'total', 'over', 2.5, 1.95); addPin(db, now, 'total', 'under', 2.5, 1.95);
+      addAuge(db, now + MIN - augeAgo * MIN, '18', 'total=2.5', '12', 2.12);
+      const n = await emit(db, now);
+      db.prepare('UPDATE market_tips_shadow SET created_at = ?').run(sqlTs(now));
+      const later = now + wait * MIN;
+      await emit(db, later, async () => ({ pricedAtMs: later - readAgo * MIN,
+        prices: new Map([['0|total|over|2.5', over], ['0|total|under|2.5', 1.95]]) }));
+      const [r] = rowsOf(db);
+      db.close();
+      t.assert(n === 1, 'the tip itself always goes out');
+      return JSON.parse(r.meta_json).rule;
+    };
+    const ok = await run();
+    t.assert(ok.ok === true && ok.v === 1 && ok.last === 'pinnacle' && ok.odd === 2.12 && ok.ev > 5, JSON.stringify(ok));
+    const book = await run({ augeAgo: 1 });
+    t.assert(book.ok === false && book.last === 'book' && book.holds, JSON.stringify(book));
+    const early = await run({ start: 400 });
+    t.assert(early.ok === false && early.near === false, JSON.stringify(early));
+    const gone = await run({ over: 2.12 });
+    t.assert(gone.ok === false && gone.holds === false, JSON.stringify(gone));
+    t.assert(await run({ readAgo: 7 }) === undefined, 'a copy older than the tip confirms nothing');
+    t.assert(await run({ wait: 3 }) === undefined && await run({ wait: 25 }) === undefined, 'outside 5 to 20 minutes');
+  });
+
+  await t.test('svs-lines: the verdict on the rule looks only at 75 and at 150 signals over 120 games', () => {
+    const signals = (n, clv, games = n) => Array.from({ length: n }, (_, i) => ({ game: i % games, clv: clv + (i % 3) - 1 }));
+    const status = (...a) => svs.ruleVerdict(signals(...a)).status;
+    t.assert(status(74, -5) === 'collecting' && status(75, -5) === 'stopped', 'a clear loser stops at 75');
+    t.assert(status(149, 5) === 'collecting' && status(150, 5) === 'passed', 'a winner waits for 150');
+    t.assert(status(150, 0) === 'failed' && status(150, 5, 100) === 'collecting', 'zero inside the margin; few games');
+    const late = [...signals(150, 0), ...signals(200, 9)];
+    t.assert(svs.ruleVerdict(late).status === 'failed', 'later signals do not reopen it');
+  });
 };

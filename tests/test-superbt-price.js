@@ -27,7 +27,9 @@ function booksDb() {
       odd REAL, captured_at TEXT);
     CREATE TABLE bookmaker_odds_current (bookmaker TEXT, event_id TEXT, event_name TEXT, sport TEXT, league TEXT,
       start_at TEXT, is_live INTEGER, market_type_id TEXT, outcome TEXT, line TEXT, price REAL, odd_status INTEGER,
-      last_seen_at TEXT);`);
+      last_seen_at TEXT, market_id TEXT, odd_id TEXT);
+    CREATE TABLE bookmaker_odds_changes (bookmaker TEXT, event_id TEXT, market_id TEXT, odd_id TEXT, price REAL,
+      captured_at TEXT);`);
   db.prepare("INSERT INTO betby_events VALUES ('auge','9','Basquetebol','EUA','NBA','match',?,'Utah Jazz','Miami Heat',?)")
     .run(KICK, iso(-0.01));
   db.prepare("INSERT INTO pinnacle_events VALUES (7, 'basket', 'NBA', 'Utah Jazz', 'Miami Heat', ?, ?)").run(KICK, iso(-0.01));
@@ -35,9 +37,13 @@ function booksDb() {
 }
 const auge = (db, odd) => db.prepare("INSERT INTO betby_odds VALUES ('auge','9','225','total=226.5','12',?,?)")
   .run(odd, iso(-0.01));
-const superbt = (db, type, outcome, line, price, { seenH = -0.02, status = 0, live = 0 } = {}) => db.prepare(
-  `INSERT INTO bookmaker_odds_current VALUES ('SuperBT','e1','Utah Jazz vs. Miami Heat','Basquete','NBA',?,?,?,?,?,?,?,?)`)
-  .run(KICK, live, type, outcome, line, price, status, seen(seenH));
+function superbt(db, type, outcome, line, price, { seenH = -0.02, status = 0, live = 0 } = {}) {
+  db.prepare(`INSERT INTO bookmaker_odds_current
+      VALUES ('SuperBT','e1','Utah Jazz vs. Miami Heat','Basquete','NBA',?,?,?,?,?,?,?,?,?,?)`)
+    .run(KICK, live, type, outcome, line, price, status, seen(seenH), `m${type}`, outcome + line);
+  db.prepare("INSERT INTO bookmaker_odds_changes VALUES ('SuperBT','e1',?,?,?,?)")
+    .run(`m${type}`, outcome + line, price, seen(seenH - 1));
+}
 const pinnacle = (db, type, line, side, odd) => db.prepare('INSERT INTO pinnacle_odds VALUES (7, 0, ?, ?, ?, ?, ?)')
   .run(type, line, side, odd, iso(-0.02));
 const rows = (db) => db.prepare('SELECT * FROM market_tips_shadow ORDER BY id').all()
@@ -110,6 +116,8 @@ module.exports = async function (t) {
     t.assert(r.sport === 'basket_svs' && r.market === 'handicap' && r.side === 'away' && r.line === -4.5 && r.odd === 2.12,
       JSON.stringify(r));
     t.assert(svs.currentOdd(db, r) === 2.12, 'close at SuperBT');
+    t.assert(r.meta.book_changed_at === seen(-1.02) && r.meta.pin_changed_at > r.meta.book_changed_at,
+      'when SuperBT last changed the price');
     const pick = pickFromMarketTip(r);
     t.assert(pick.kind === 'spread' && pick.side === 'team2' && pick.line === -4.5, JSON.stringify(pick));
     const text = mtShadowText({ sport: r.sport, match, tip: { ...r, book: r.meta.book }, stakeUnits: 1 });
