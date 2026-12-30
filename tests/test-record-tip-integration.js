@@ -53,6 +53,17 @@ async function waitHealth(port, maxMs) {
   throw new Error(`server not healthy after ${maxMs}ms`);
 }
 
+// Windows refuses to delete a file its owner still has open: removing the DB right after kill() left 24 MB per run in the
+// temp folder (23 GB by 2026-12-30).
+async function stopServer(proc, dbFile) {
+  if (proc.exitCode === null && proc.signalCode === null) {
+    const exited = new Promise((resolve) => proc.once('exit', resolve));
+    proc.kill();
+    await exited;
+  }
+  for (const suffix of ['', '-shm', '-wal']) fs.rmSync(dbFile + suffix, { force: true });
+}
+
 module.exports = async function runTests(t) {
   // ─── Setup: spawn server subprocess ─────────────────────────────────────
   const tmpDb = path.join(os.tmpdir(), `test-record-tip-${Date.now()}.db`);
@@ -91,18 +102,12 @@ module.exports = async function runTests(t) {
   try {
     bootMs = await waitHealth(port, HEALTH_TIMEOUT_MS);
   } catch (e) {
-    proc.kill();
-    try { fs.unlinkSync(tmpDb); } catch {}
+    await stopServer(proc, tmpDb);
     throw new Error(`server boot failed: ${e.message}\nstdout tail:\n${serverStdout.slice(-800)}\nstderr tail:\n${serverStderr.slice(-400)}`);
   }
 
   // Cleanup teardown se qualquer test crashar
-  const teardown = () => {
-    try { proc.kill(); } catch (_) {}
-    try { fs.unlinkSync(tmpDb); } catch (_) {}
-    try { fs.unlinkSync(tmpDb + '-shm'); } catch (_) {}
-    try { fs.unlinkSync(tmpDb + '-wal'); } catch (_) {}
-  };
+  const teardown = () => stopServer(proc, tmpDb);
 
   try {
     // ─── Test 1: /health smoke ────────────────────────────────────────────
@@ -510,7 +515,7 @@ module.exports = async function runTests(t) {
     });
 
   } finally {
-    teardown();
+    await teardown();
   }
 
   // ─── Bloco env-driven: spawn segundo subprocess com env override ─────────
@@ -529,10 +534,7 @@ module.exports = async function runTests(t) {
       await waitHealth(portX, HEALTH_TIMEOUT_MS);
       return await doRequest(portX, tmpDbX);
     } finally {
-      try { procX.kill(); } catch (_) {}
-      try { fs.unlinkSync(tmpDbX); } catch (_) {}
-      try { fs.unlinkSync(tmpDbX + '-shm'); } catch (_) {}
-      try { fs.unlinkSync(tmpDbX + '-wal'); } catch (_) {}
+      await stopServer(procX, tmpDbX);
     }
   }
 
@@ -669,10 +671,7 @@ module.exports = async function runTests(t) {
       t.assert(r.body.reason === 'ml_disabled_per_sport', `expected reason=ml_disabled_per_sport, got ${r.body.reason}`);
       t.assert(r.body.env === 'DOTA2_ML_DISABLED', `expected env echo, got ${r.body.env}`);
     } finally {
-      try { proc2.kill(); } catch (_) {}
-      try { fs.unlinkSync(tmpDb2); } catch (_) {}
-      try { fs.unlinkSync(tmpDb2 + '-shm'); } catch (_) {}
-      try { fs.unlinkSync(tmpDb2 + '-wal'); } catch (_) {}
+      await stopServer(proc2, tmpDb2);
     }
   });
 
@@ -740,10 +739,7 @@ module.exports = async function runTests(t) {
           `real should not be blocked by shadow (P2): got reason=${rReal.body.reason}`);
       }
     } finally {
-      try { procZ.kill(); } catch (_) {}
-      try { fs.unlinkSync(tmpDbZ); } catch (_) {}
-      try { fs.unlinkSync(tmpDbZ + '-shm'); } catch (_) {}
-      try { fs.unlinkSync(tmpDbZ + '-wal'); } catch (_) {}
+      await stopServer(procZ, tmpDbZ);
     }
   });
 
@@ -772,10 +768,7 @@ module.exports = async function runTests(t) {
       const r400 = await httpJson(portQ, 'GET', '/admin/tip-debug', undefined, { 'x-admin-key': 'test' });
       t.assert(r400.status === 400, `expected 400 missing-id, got ${r400.status}`);
     } finally {
-      try { procQ.kill(); } catch (_) {}
-      try { fs.unlinkSync(tmpDbQ); } catch (_) {}
-      try { fs.unlinkSync(tmpDbQ + '-shm'); } catch (_) {}
-      try { fs.unlinkSync(tmpDbQ + '-wal'); } catch (_) {}
+      await stopServer(procQ, tmpDbQ);
     }
   });
 
@@ -828,10 +821,7 @@ module.exports = async function runTests(t) {
       t.assert(typeof r.body.team === 'string' && r.body.team.length > 0, `expected team echo, got ${JSON.stringify(r.body)}`);
       t.assert(typeof r.body.title === 'string' && /TEST/.test(r.body.title), `expected title echo with TEST, got ${r.body.title}`);
     } finally {
-      try { procN.kill(); } catch (_) {}
-      try { fs.unlinkSync(tmpDbN); } catch (_) {}
-      try { fs.unlinkSync(tmpDbN + '-shm'); } catch (_) {}
-      try { fs.unlinkSync(tmpDbN + '-wal'); } catch (_) {}
+      await stopServer(procN, tmpDbN);
     }
   });
 
@@ -906,13 +896,10 @@ module.exports = async function runTests(t) {
         t.assert(r.body.reason === 'time_of_day_blocked', `expected reason=time_of_day_blocked, got ${r.body.reason}`);
         t.assert(typeof r.body.hour_utc === 'number', `expected hour_utc number, got ${JSON.stringify(r.body)}`);
       } finally {
-        try { procT2.kill(); } catch (_) {}
+        await stopServer(procT2, tmpDbT);
       }
     } finally {
-      try { procT1.kill(); } catch (_) {}
-      try { fs.unlinkSync(tmpDbT); } catch (_) {}
-      try { fs.unlinkSync(tmpDbT + '-shm'); } catch (_) {}
-      try { fs.unlinkSync(tmpDbT + '-wal'); } catch (_) {}
+      await stopServer(procT1, tmpDbT);
     }
   });
 
@@ -992,13 +979,10 @@ module.exports = async function runTests(t) {
         t.assert(r.body.reason === 'ml_bucket_blocked', `expected reason=ml_bucket_blocked, got ${r.body.reason}`);
         t.assert(r.body.tier === 'tier1', `expected tier=tier1, got ${r.body.tier}`);
       } finally {
-        try { procB2.kill(); } catch (_) {}
+        await stopServer(procB2, tmpDbB);
       }
     } finally {
-      try { procB1.kill(); } catch (_) {}
-      try { fs.unlinkSync(tmpDbB); } catch (_) {}
-      try { fs.unlinkSync(tmpDbB + '-shm'); } catch (_) {}
-      try { fs.unlinkSync(tmpDbB + '-wal'); } catch (_) {}
+      await stopServer(procB1, tmpDbB);
     }
   });
 
@@ -1061,10 +1045,7 @@ module.exports = async function runTests(t) {
       t.assert(r.body.units_lost >= 2.0, `expected units_lost >= 2.0, got ${r.body.units_lost}`);
       t.assert(r.body.threshold === 2, `expected threshold=2, got ${r.body.threshold}`);
     } finally {
-      try { procS.kill(); } catch (_) {}
-      try { fs.unlinkSync(tmpDbS); } catch (_) {}
-      try { fs.unlinkSync(tmpDbS + '-shm'); } catch (_) {}
-      try { fs.unlinkSync(tmpDbS + '-wal'); } catch (_) {}
+      await stopServer(procS, tmpDbS);
     }
   });
 };
