@@ -20,7 +20,7 @@ const rows = db.prepare(`SELECT * FROM market_tips_shadow WHERE sport LIKE '%\\_
   AND COALESCE(archived, 0) = 0 AND julianday(match_start_at) <= julianday('now')`).all().map((r) => {
   const close = fairClose(db, pickFromMarketTip(r));
   const meta = JSON.parse(r.meta_json || '{}');
-  return { ...r, clvFair: close.ok ? clvFairPct(r.odd, close.pFair) : null, away: meta.pin_move_30m_pp < -1,
+  return { ...r, loose: meta.loose_pair === true, clvFair: close.ok ? clvFairPct(r.odd, close.pFair) : null, away: meta.pin_move_30m_pp < -1,
     lineup: meta.mins_to_start >= 40 && meta.mins_to_start <= 90 };
 });
 
@@ -32,6 +32,7 @@ const ci = (xs) => {
 const groups = {
   todos: () => true, totais: (r) => r.market === 'totals', handicap: (r) => r.market === 'handicap',
   'EV 3-5%': (r) => r.ev_pct < 5, 'EV 5%+': (r) => r.ev_pct >= 5,
+  'nome aproximado': (r) => r.loose, 'nome exato': (r) => !r.loose,
   'Pinnacle se afastando': (r) => r.away, '40-90 min antes': (r) => r.lineup,
 };
 console.log(`${rows.length} tips com jogo iniciado (n < 30 não decide nada)\n`);

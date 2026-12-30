@@ -174,6 +174,22 @@ module.exports = async function runTests(t) {
     }
   });
 
+  await t.test('svs-lines: pairAll accepts a Portuguese spelling, but not another squad nor an ambiguous game', () => {
+    const at = '2026-12-30T18:00:00Z';
+    const auge = (home, away, tournament = 'Liga') => ({ event_id: home, category: 'X', tournament, home, away,
+      scheduled_at: at });
+    const pin = (id, home, away, league = 'X - League') => ({ matchup_id: id, league, home, away, start_at: at });
+    const ids = (events, pins) => svs.pairAll(events, pins).map(([b, p, o]) => `${b.home}>${p.matchup_id}:${o}`).join();
+    const vienna = pin(1, 'HK Olimpija', 'Vienna Capitals');
+    t.assert(ids([auge('HK Olimpija', 'Viena Capitals')], [vienna]) === 'HK Olimpija>1:direct', 'spelling');
+    t.assert(ids([auge('Viena Capitals', 'HK Olimpija')], [vienna]) === 'Viena Capitals>1:reversed', 'reversed');
+    t.assert(ids([auge('HK Olimpija', 'Red Bull Salzburg')], [vienna]) === '', 'another rival');
+    t.assert(ids([auge('HK Olimpija', 'Viena Capitals')], [{ ...vienna, league: 'X - U20' }]) === '', 'another squad');
+    t.assert(ids([auge('HK Olimpija', 'Viena Capitals')], [vienna, { ...vienna, matchup_id: 2 }]) === '', 'two candidates');
+    t.assert(ids([auge('HK Olimpija', 'Viena Capitals'), auge('HK Olimpija', 'Vienne Capitals')], [vienna]) === '',
+      'two auge games for one matchup');
+  });
+
   await t.test('svs-lines: quarter, dropped, stale and mixed-team-kind lines are skipped', () => {
     const cases = {
       quarter: (db, now) => { addGame(db, now); addPin(db, now, 'total', 'over', 2.25, 1.95);
