@@ -81,11 +81,11 @@ function snapshot(db, list, markets, nowMs = NOW) {
   } });
 }
 // SuperBT (lib/altenar-odds): one row per side, "Name (TEAM) mais 27,5".
-function superbt(db, over, under, { line = 27.5, seenMs = NOW - 60e3, status = 0, live = 0, id = '' } = {}) {
+function superbt(db, over, under, { line = 27.5, seenMs = NOW - 60e3, status = 0, live = 0, name = 'Nikola Jokic' } = {}) {
   const ins = db.prepare(`INSERT INTO bookmaker_odds_current VALUES ('SuperBT', 'e1', 'Denver Nuggets vs. LA Clippers',
     'NBA', ?, ?, '768', ?, ?, ?, ?, ?, ?)`);
   for (const [word, price] of [['mais', over], ['menos', under]]) {
-    ins.run(START, live, word + line + id, `Nikola Jokic (DEN) ${word} ${String(line).replace('.', ',')}`, String(line),
+    ins.run(START, live, word + line + name, `${name} (DEN) ${word} ${String(line).replace('.', ',')}`, String(line),
       price, status, iso(seenMs));
   }
 }
@@ -259,6 +259,19 @@ module.exports = async function (t) {
     t.assert(run(2, { live: 1 }) === 0, 'live');
     // The event was read again a minute ago without this line.
     t.assert(run(2, { seenMs: NOW - 16 * 60e3 }, (db) => superbt(db, 1.2, 4, { line: 20.5 })) === 0, 'taken down');
+  });
+
+  await t.test('nba-props: SuperBT given names match the ones ESPN uses', () => {
+    const db = freshDb();
+    for (let i = 1; i <= 12; i++) {
+      addGame(db, `g${i}`, NOW - i * 48 * HOUR, [['Nic Claxton', 'Denver Nuggets', 'LA Clippers', 35, 28, 12],
+        ['Jamal Murray', 'Denver Nuggets', 'LA Clippers', 34, 20, 4],
+        ['Kawhi Leonard', 'LA Clippers', 'Denver Nuggets', 36, 26, 6]]);
+    }
+    superbt(db, 2, 2, { name: 'Nicolas Claxton' });
+    const [r] = emitting(db) && tipsOf(db);
+    db.close();
+    t.assert(r?.team1 === 'Nic Claxton', JSON.stringify(r));
   });
 
   await t.test('nba-props: a line only Pinnacle has is study only, and leaves when SuperBT opens it', async () => {
