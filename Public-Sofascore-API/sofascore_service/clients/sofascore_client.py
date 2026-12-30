@@ -231,3 +231,11 @@ class SofascoreClient:
 
     def get_event_statistics(self, event_id: str):
         return self._get(f"{self.BASE_URL}/event/{event_id}/statistics")
+
+    def get_api_path(self, path: str, query_string: str = ""):
+        """GET any relative API v1 path while keeping the upstream host fixed."""
+        clean_path = str(path or "").lstrip("/")
+        url = f"{self.BASE_URL}/{clean_path}"
+        if query_string:
+            url = f"{url}?{query_string}"
+        return self._get(url)

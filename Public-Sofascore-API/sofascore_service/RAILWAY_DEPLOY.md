@@ -91,6 +91,10 @@ curl "https://sofascore-proxy-production.up.railway.app/api/v1/sofascore/sport/d
 
 # Event specific
 curl "https://sofascore-proxy-production.up.railway.app/api/v1/sofascore/event/16007434/"
+
+# NBA schedule and any other API v1 resource
+curl "https://sofascore-proxy-production.up.railway.app/api/v1/sofascore/proxy/sport/basketball/scheduled-events/2026-12-30"
+curl "https://sofascore-proxy-production.up.railway.app/api/v1/sofascore/proxy/event/16007434/lineups"
 ```
 
 ## Custo

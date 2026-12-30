@@ -9,6 +9,7 @@ from apps.sofascore.views import (
     SofascoreLiveEventsView,
     SofascoreEventOddsView,
     SofascoreEventStatisticsView,
+    SofascoreRawApiView,
 )
 
 app_name = "sofascore"
@@ -23,4 +24,5 @@ urlpatterns = [
     path("team/<str:team_id>/events/last/<str:page>/", SofascoreTeamLastEventsView.as_view(), name="team-last-events-slash"),
     path("schedule/<str:sport>/<str:date>/", SofascoreScheduleView.as_view(), name="schedule-detail"),
     path("sport/<str:sport>/live/", SofascoreLiveEventsView.as_view(), name="sport-live"),
+    path("proxy/<path:upstream_path>", SofascoreRawApiView.as_view(), name="raw-api-proxy"),
 ]

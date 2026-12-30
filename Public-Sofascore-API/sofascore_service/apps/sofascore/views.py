@@ -93,3 +93,20 @@ class SofascoreEventOddsView(APIView):
 class SofascoreEventStatisticsView(APIView):
     def get(self, request, event_id: str, *args, **kwargs):
         return _handle("statistics", lambda c: c.get_event_statistics(event_id), event_id=event_id)
+
+
+class SofascoreRawApiView(APIView):
+    """Pass through any relative GET endpoint under api.sofascore.com/api/v1."""
+
+    def get(self, request, upstream_path: str, *args, **kwargs):
+        parts = upstream_path.split("/")
+        if not upstream_path or any(part in ("", ".", "..") for part in parts):
+            raise NotFound("Invalid Sofascore API path")
+        if any("\\" in part for part in parts):
+            raise NotFound("Invalid Sofascore API path")
+        query_string = request.META.get("QUERY_STRING", "")
+        return _handle(
+            "raw_api",
+            lambda c: c.get_api_path(upstream_path, query_string),
+            upstream_path=upstream_path[:160],
+        )

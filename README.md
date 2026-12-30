@@ -1792,6 +1792,8 @@ Django/Flask proxy para Sofascore (desbloqueia Cloudflare via headers + venv Pyt
 - `/tt/{event_id}` — sets + games
 
 Bot consome via `SOFASCORE_PROXY_BASE`. Cache headers respected.
+O proxy também expõe `GET /proxy/{upstream_path}` para qualquer rota relativa da API v1, com query string encaminhada e host upstream fixo. Isso cobre novas categorias e dados de partidas/jogadores sem alterar o Django para cada endpoint. Exemplo: `${SOFASCORE_PROXY_BASE}/proxy/event/{id}/lineups`.
+No Node, `lib/sofascore-api.js` oferece `get(path, query, options)` para esse endpoint genérico.
 
 ### HLTV proxy (`hltv-proxy/`)
 
