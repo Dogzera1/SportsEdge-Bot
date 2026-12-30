@@ -6,7 +6,7 @@ const props = require('../lib/nba-props');
 const { parseBoxScore } = require('../lib/nba-player-stats');
 const { probOver, STATS } = require('../lib/nba-props-model');
 const { fairClose, pickFromMarketTip } = require('../lib/fair-close');
-const { settleShadowTips } = require('../lib/market-tips-shadow');
+const { settleShadowTips, setShadowTipNotifier } = require('../lib/market-tips-shadow');
 const { mtShadowText } = require('../lib/shadow-dm');
 const { collectPinnacleSnapshot } = require('../lib/pinnacle-snapshot-store');
 const { captureMarketTipsClv } = require('../lib/clv-capture');
@@ -36,7 +36,10 @@ function freshDb() {
     CREATE TABLE oracleselixir_games (date TEXT, teamname TEXT);
     CREATE TABLE tips (id INTEGER PRIMARY KEY, sport TEXT, match_id TEXT, participant1 TEXT, participant2 TEXT,
       market_type TEXT, tip_participant TEXT, match_start_at TEXT, sent_at TEXT, result TEXT, is_live INTEGER,
-      is_shadow INTEGER, archived INTEGER, tip_context_json TEXT);`);
+      is_shadow INTEGER, archived INTEGER, tip_context_json TEXT);
+    CREATE TABLE bookmaker_odds_current (bookmaker TEXT, event_id TEXT, event_name TEXT, league TEXT, start_at TEXT,
+      is_live INTEGER, market_type_id TEXT, odd_id TEXT, outcome TEXT, line TEXT, price REAL, odd_status INTEGER,
+      last_seen_at TEXT);`);
   return db;
 }
 
@@ -76,6 +79,26 @@ function snapshot(db, list, markets, nowMs = NOW) {
     if (p.startsWith('/0.1/sports/29/markets')) return [priced(77, 1.5)];
     return [];
   } });
+}
+// SuperBT (lib/altenar-odds): one row per side, "Name (TEAM) mais 27,5".
+function superbt(db, over, under, { line = 27.5, seenMs = NOW - 60e3, status = 0, live = 0, id = '' } = {}) {
+  const ins = db.prepare(`INSERT INTO bookmaker_odds_current VALUES ('SuperBT', 'e1', 'Denver Nuggets vs. LA Clippers',
+    'NBA', ?, ?, '768', ?, ?, ?, ?, ?, ?)`);
+  for (const [word, price] of [['mais', over], ['menos', under]]) {
+    ins.run(START, live, word + line + id, `Nikola Jokic (DEN) ${word} ${String(line).replace('.', ',')}`, String(line),
+      price, status, iso(seenMs));
+  }
+}
+/** Emits with the auge rule on (the runner turns it off) and returns the tips sent to Telegram. */
+function emitting(db, nowMs = NOW) {
+  const before = process.env.AUGE_PRICED_TIPS, sent = [];
+  process.env.AUGE_PRICED_TIPS = 'true';
+  setShadowTipNotifier((e) => sent.push(e));
+  try { props.emitShadowTips(db, none, nowMs); } finally {
+    setShadowTipNotifier(null);
+    process.env.AUGE_PRICED_TIPS = before;
+  }
+  return sent;
 }
 const tipsOf = (db) => db.prepare('SELECT * FROM market_tips_shadow ORDER BY id').all();
 // Even odds without margin: at Pinnacle's usual margin nothing under the raw cap reaches the minimum EV.
@@ -193,6 +216,60 @@ module.exports = async function (t) {
     db.close();
     t.assert(Math.abs(before - 2) < 0.01, `unmoved ${before}`);
     t.assert(after < 1.7 && f.ok && f.pFair > 0.6 && f.pFair < 0.72, JSON.stringify({ after, f }));
+  });
+
+  await t.test('nba-props: at SuperBT the tip carries its odd and line, and Pinnacle only gives the reference', async () => {
+    const db = await withLine(28.5, undefined, -110, -110); // Pinnacle a point higher: 27.5 is cheap at SuperBT
+    superbt(db, 1.9, 1.8);
+    const sent = emitting(db), again = emitting(db, NOW + 60e3);
+    const [r, extra] = tipsOf(db);
+    db.close();
+    t.assert(sent.length === 1 && again.length === 0 && !extra, JSON.stringify({ n: sent.length, extra }));
+    t.assert(r.odd === 1.9 && r.line === 27.5 && r.side === 'over' && r.ev_pct >= 3 && r.p_implied > 0.5
+      && JSON.parse(r.meta_json).book === 'SuperBT' && !JSON.parse(r.meta_json).auge && r.match_id_ref === 'pin_prop_5',
+    JSON.stringify(r));
+    const text = mtShadowText(sent[0]);
+    t.assert(/Mais de 27\.5 pontos @ 1\.9 \(SuperBT\)/.test(text) && /Odd mínima: \*1\.\d\d\*/.test(text), text);
+  });
+
+  await t.test('nba-props: a player Pinnacle does not list can still be a tip at SuperBT', () => {
+    const db = freshDb();
+    seedSeason(db);
+    superbt(db, 2, 2);
+    const sent = emitting(db);
+    const [r] = tipsOf(db);
+    db.close();
+    t.assert(sent.length === 1 && r.odd === 2 && r.team2 === 'Denver Nuggets x LA Clippers', JSON.stringify(r));
+  });
+
+  await t.test('nba-props: no SuperBT tip below 3%, or on a price that is old, suspended, live or taken down', async () => {
+    const run = (over, o, extra) => {
+      const db = freshDb();
+      seedSeason(db);
+      superbt(db, over, 2, o);
+      if (extra) extra(db);
+      const n = emitting(db).length;
+      db.close();
+      return n;
+    };
+    t.assert(run(2) === 1, 'control');
+    t.assert(run(1.8) === 0, 'below 3%');
+    t.assert(run(2, { seenMs: NOW - 40 * 60e3 }) === 0, 'old');
+    t.assert(run(2, { status: 7 }) === 0, 'suspended');
+    t.assert(run(2, { live: 1 }) === 0, 'live');
+    // The event was read again a minute ago without this line.
+    t.assert(run(2, { seenMs: NOW - 16 * 60e3 }, (db) => superbt(db, 1.2, 4, { line: 20.5 })) === 0, 'taken down');
+  });
+
+  await t.test('nba-props: a line only Pinnacle has is study only, and leaves when SuperBT opens it', async () => {
+    const db = await withLine(27.5);
+    const first = emitting(db);
+    superbt(db, 2, 2);
+    const then = emitting(db, NOW + 60e3);
+    const rows = tipsOf(db);
+    db.close();
+    t.assert(first.length === 0 && then.length === 1 && rows.length === 2 && rows[0].archived === 1
+      && JSON.parse(rows[0].meta_json).auge.pickable === false && !rows[1].archived, JSON.stringify(rows));
   });
 
   await t.test('nba-props: probabilities fall with the line and add up around the mean', () => {
