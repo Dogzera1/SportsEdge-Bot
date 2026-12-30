@@ -174,6 +174,31 @@ module.exports = async function runTests(t) {
     }
   });
 
+  await t.test('svs-lines: volleyball takes the match winner only, since the totals count points at auge and sets at Pinnacle', () => {
+    const now = Date.now(), db = seedDb(), start = iso(now + 5 * HOUR);
+    db.prepare("INSERT INTO betby_events VALUES ('auge','77','Voleibol','Itália','Serie A2, Feminino','match',?,?,?,?)")
+      .run(start, 'Marsala', 'Messina', iso(now));
+    db.prepare("INSERT INTO pinnacle_events VALUES (9, 'volleyball', 'Italy - Serie A2 Women', 'Marsala', 'Messina', ?, ?)")
+      .run(start, iso(now));
+    for (const side of ['over', 'under']) addPin(db, now, 'total', side, 3.5, 1.95);
+    addAuge(db, now, '238', 'total=3.5', '12', 2.12);
+    t.assert(emit(db, now) === 0, 'points total is not compared with the sets total');
+    addPin(db, now, 'moneyline', 'home', null, 1.95); addPin(db, now, 'moneyline', 'away', null, 1.95);
+    addAuge(db, now, '186', '', '5', 2.12);
+    emit(db, now + 60e3);
+    const [r] = rowsOf(db);
+    t.assert(rowsOf(db).length === 1 && r.sport === 'volleyball_svs' && r.market === 'ML' && r.side === 'away'
+      && r.odd === 2.12 && r.label === 'Messina vence, odd da auge', JSON.stringify(rowsOf(db)));
+    const close = fairClose(db, pickFromMarketTip({ ...r, match_start_at: start, created_at: sqlTs(now) }));
+    t.assert(close.ok && Math.abs(close.pFair - 0.5) < 1e-6, JSON.stringify(close));
+    t.assert(svs.currentOdd(db, r) === 2.12, 'closing price is read at auge');
+    db.prepare('UPDATE market_tips_shadow SET created_at = ?, match_start_at = ?')
+      .run(sqlTs(now - 9 * HOUR), iso(now - 7 * HOUR));
+    settleShadowTips(db);
+    t.assert(rowsOf(db)[0].result === 'void', String(rowsOf(db)[0].result));
+    db.close();
+  });
+
   await t.test('svs-lines: pairAll accepts a Portuguese spelling, but not another squad nor an ambiguous game', () => {
     const at = '2026-12-30T18:00:00Z';
     const auge = (home, away, tournament = 'Liga') => ({ event_id: home, category: 'X', tournament, home, away,
