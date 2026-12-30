@@ -10,6 +10,7 @@ const { settleShadowTips, setShadowTipNotifier } = require('../lib/market-tips-s
 const { mtShadowText } = require('../lib/shadow-dm');
 const { collectPinnacleSnapshot } = require('../lib/pinnacle-snapshot-store');
 const { captureMarketTipsClv } = require('../lib/clv-capture');
+const pinnacle = require('../lib/pinnacle');
 
 const NOW = Date.now();
 const HOUR = 3600e3;
@@ -69,8 +70,11 @@ const priced = (id, points, over = -110, under = -110) => ({ matchupId: id, peri
 const game = { id: 1, type: 'matchup', startTime: START, league: { name: 'NBA' },
   participants: [{ alignment: 'home', name: 'Denver Nuggets' }, { alignment: 'away', name: 'Los Angeles Clippers' }] };
 
+// What Pinnacle answers to the read made at emission: the last snapshot, unless a test changes it.
+let board = { list: [], markets: [] };
 const calls = [];
 function snapshot(db, list, markets, nowMs = NOW) {
+  board = { list, markets };
   return collectPinnacleSnapshot(db, { nowMs, fetchJson: async (p) => {
     calls.push(p);
     if (p.startsWith('/0.1/sports/4/markets')) return markets;
@@ -90,11 +94,11 @@ function superbt(db, over, under, { line = 27.5, seenMs = NOW - 60e3, status = 0
   }
 }
 /** Emits with the auge rule on (the runner turns it off) and returns the tips sent to Telegram. */
-function emitting(db, nowMs = NOW) {
+async function emitting(db, nowMs = NOW) {
   const before = process.env.AUGE_PRICED_TIPS, sent = [];
   process.env.AUGE_PRICED_TIPS = 'true';
   setShadowTipNotifier((e) => sent.push(e));
-  try { props.emitShadowTips(db, none, nowMs); } finally {
+  try { await props.emitShadowTips(db, none, nowMs); } finally {
     setShadowTipNotifier(null);
     process.env.AUGE_PRICED_TIPS = before;
   }
@@ -110,6 +114,10 @@ async function withLine(points, list = [game, prop(5, 'Nikola Jokic', 'Points')]
 }
 
 module.exports = async function (t) {
+  const real = { ...pinnacle };
+  Object.assign(pinnacle, { getMatchupMarkets: async () => board.markets, getRelatedMatchups: async () => board.list });
+  const found = async (db, injuries, at) => props.findTips(db, injuries, new Map([[1, await props.readGame(1)]]), at);
+
   await t.test('nba-props: the snapshot stores a prop with sides and its game, and asks nothing extra', async () => {
     const db = await withLine(23.5);
     const ev = db.prepare("SELECT * FROM pinnacle_events WHERE sport = 'nba_props'").get();
@@ -123,7 +131,7 @@ module.exports = async function (t) {
 
   await t.test('nba-props: a low line gives one over tip, 1u, shadow table only, and never twice', async () => {
     const db = await withLine(27.5);
-    const first = props.emitShadowTips(db, none, NOW), again = props.emitShadowTips(db, none, NOW + 60e3);
+    const first = await props.emitShadowTips(db, none, NOW), again = await props.emitShadowTips(db, none, NOW + 60e3);
     const [r] = tipsOf(db), real = db.prepare('SELECT COUNT(*) n FROM tips').get().n;
     db.close();
     t.assert(first === 1 && again === 0 && real === 0, JSON.stringify({ first, again, real }));
@@ -134,7 +142,7 @@ module.exports = async function (t) {
   await t.test('nba-props: no tip with the player listed, a team-mate out, a stale line or another team', async () => {
     const run = async (injuries, at = NOW, list = undefined) => {
       const db = await withLine(27.5, list);
-      const n = props.findTips(db, injuries, at).length;
+      const n = (await found(db, injuries, at)).length;
       db.close();
       return n;
     };
@@ -144,7 +152,7 @@ module.exports = async function (t) {
     t.assert(await run(new Map([['Kawhi Leonard', 'Out']])) === 1, 'an opponent out does not block');
     t.assert(await run(none, NOW + HOUR) === 0, 'stale line');
     const db = await withLine(24.5);
-    const absurd = props.findTips(db, none, NOW).length;
+    const absurd = (await found(db, none, NOW)).length;
     db.close();
     t.assert(absurd === 0, 'an edge above the cap is a model error, not a tip');
     const traded = { ...game, participants: [{ alignment: 'home', name: 'Utah Jazz' }, game.participants[1]] };
@@ -153,7 +161,7 @@ module.exports = async function (t) {
 
   await t.test('nba-props: the EV mixes 30% model with 70% Pinnacle, and the raw model is kept', async () => {
     const db = await withLine(27.5);
-    props.emitShadowTips(db, none, NOW);
+    await props.emitShadowTips(db, none, NOW);
     const [r] = tipsOf(db);
     db.close();
     t.assert(Math.abs(r.p_model - (0.3 * r.model_p_raw + 0.7 * r.p_implied)) < 2e-4 && r.model_p_raw > r.p_model,
@@ -163,14 +171,14 @@ module.exports = async function (t) {
 
   await t.test("nba-props: a model edge alone is no tip at Pinnacle's usual margin", async () => {
     const db = await withLine(27.5, undefined, -110, -110);
-    const n = props.findTips(db, none, NOW).length;
+    const n = (await found(db, none, NOW)).length;
     db.close();
     t.assert(n === 0, `${n} tip(s)`);
   });
 
   await t.test('nba-props: the CLV capture stores the close of a player tip', async () => {
     const db = await withLine(27.5);
-    props.emitShadowTips(db, none, NOW);
+    await props.emitShadowTips(db, none, NOW);
     db.exec("UPDATE market_tips_shadow SET created_at = datetime('now', '-10 minutes')");
     await snapshot(db, [game, prop(5, 'Nikola Jokic', 'Points')], [priced(5, 27.5, -130, 110)], NOW + 60e3);
     // currentOdd reads the odds up to now: put the move in the past.
@@ -208,7 +216,7 @@ module.exports = async function (t) {
 
   await t.test("nba-props: the close is read at the tip's own line after Pinnacle moves it", async () => {
     const db = await withLine(27.5);
-    props.emitShadowTips(db, none, NOW);
+    await props.emitShadowTips(db, none, NOW);
     const before = props.currentOdd(db, tipsOf(db)[0], iso(NOW));
     await snapshot(db, [game, prop(5, 'Nikola Jokic', 'Points')], [priced(5, 30.5)], NOW + HOUR);
     const [r] = tipsOf(db), after = props.currentOdd(db, r, START);
@@ -221,7 +229,7 @@ module.exports = async function (t) {
   await t.test('nba-props: at SuperBT the tip carries its odd and line, and Pinnacle only gives the reference', async () => {
     const db = await withLine(28.5, undefined, -110, -110); // Pinnacle a point higher: 27.5 is cheap at SuperBT
     superbt(db, 1.9, 1.8);
-    const sent = emitting(db), again = emitting(db, NOW + 60e3);
+    const sent = await emitting(db), again = await emitting(db, NOW + 60e3);
     const [r, extra] = tipsOf(db);
     db.close();
     t.assert(sent.length === 1 && again.length === 0 && !extra, JSON.stringify({ n: sent.length, extra }));
@@ -232,36 +240,36 @@ module.exports = async function (t) {
     t.assert(/Mais de 27\.5 pontos @ 1\.9\n/.test(text) && /Casa: \*SuperBT\*/.test(text) && /Odd mínima: \*1\.\d\d\*/.test(text), text);
   });
 
-  await t.test('nba-props: a player Pinnacle does not list can still be a tip at SuperBT', () => {
+  await t.test('nba-props: a player Pinnacle does not list can still be a tip at SuperBT', async () => {
     const db = freshDb();
     seedSeason(db);
     superbt(db, 2, 2);
-    const sent = emitting(db);
+    const sent = await emitting(db);
     const [r] = tipsOf(db);
     db.close();
     t.assert(sent.length === 1 && r.odd === 2 && r.team2 === 'Denver Nuggets x LA Clippers', JSON.stringify(r));
   });
 
   await t.test('nba-props: no SuperBT tip below 3%, or on a price that is old, suspended, live or taken down', async () => {
-    const run = (over, o, extra) => {
+    const run = async (over, o, extra) => {
       const db = freshDb();
       seedSeason(db);
       superbt(db, over, 2, o);
       if (extra) extra(db);
-      const n = emitting(db).length;
+      const n = (await emitting(db)).length;
       db.close();
       return n;
     };
-    t.assert(run(2) === 1, 'control');
-    t.assert(run(1.8) === 0, 'below 3%');
-    t.assert(run(2, { seenMs: NOW - 40 * 60e3 }) === 0, 'old');
-    t.assert(run(2, { status: 7 }) === 0, 'suspended');
-    t.assert(run(2, { live: 1 }) === 0, 'live');
+    t.assert(await run(2) === 1, 'control');
+    t.assert(await run(1.8) === 0, 'below 3%');
+    t.assert(await run(2, { seenMs: NOW - 40 * 60e3 }) === 0, 'old');
+    t.assert(await run(2, { status: 7 }) === 0, 'suspended');
+    t.assert(await run(2, { live: 1 }) === 0, 'live');
     // The event was read again a minute ago without this line.
-    t.assert(run(2, { seenMs: NOW - 16 * 60e3 }, (db) => superbt(db, 1.2, 4, { line: 20.5 })) === 0, 'taken down');
+    t.assert(await run(2, { seenMs: NOW - 16 * 60e3 }, (db) => superbt(db, 1.2, 4, { line: 20.5 })) === 0, 'taken down');
   });
 
-  await t.test('nba-props: SuperBT given names match the ones ESPN uses', () => {
+  await t.test('nba-props: SuperBT given names match the ones ESPN uses', async () => {
     const db = freshDb();
     for (let i = 1; i <= 12; i++) {
       addGame(db, `g${i}`, NOW - i * 48 * HOUR, [['Nic Claxton', 'Denver Nuggets', 'LA Clippers', 35, 28, 12],
@@ -269,16 +277,17 @@ module.exports = async function (t) {
         ['Kawhi Leonard', 'LA Clippers', 'Denver Nuggets', 36, 26, 6]]);
     }
     superbt(db, 2, 2, { name: 'Nicolas Claxton' });
-    const [r] = emitting(db) && tipsOf(db);
+    await emitting(db);
+    const [r] = tipsOf(db);
     db.close();
     t.assert(r?.team1 === 'Nic Claxton', JSON.stringify(r));
   });
 
   await t.test('nba-props: a line only Pinnacle has is study only, and leaves when SuperBT opens it', async () => {
     const db = await withLine(27.5);
-    const first = emitting(db);
+    const first = await emitting(db);
     superbt(db, 2, 2);
-    const then = emitting(db, NOW + 60e3);
+    const then = await emitting(db, NOW + 60e3);
     const rows = tipsOf(db);
     db.close();
     t.assert(first.length === 0 && then.length === 1 && rows.length === 2 && rows[0].archived === 1
@@ -311,10 +320,33 @@ module.exports = async function (t) {
 
   await t.test('nba-props: the DM names the player, the odd and the minimum odd', async () => {
     const db = await withLine(27.5);
-    const [f] = props.findTips(db, none, NOW);
+    const [f] = (await found(db, none, NOW));
     db.close();
     const text = mtShadowText({ sport: 'nba_props', match: f.match, tip: f.tip, stakeUnits: 1 });
     t.assert(/JOGADOR NBA/.test(text) && /Mais de 27\.5 pontos @ 2\n/.test(text)
       && text.includes(`Odd mínima: *${f.tip.minOdd.toFixed(2)}*`), text);
   });
+
+  await t.test("nba-props: Pinnacle is read when the tip is made; old, moved away or silent, it never blocks", async () => {
+    const run = async (o) => {
+      const db = await withLine(28.5, undefined, -110, -110);
+      superbt(db, 2, 2);
+      board = { list: board.list, markets: o.markets === undefined ? board.markets : o.markets };
+      pinnacle.pricedAtMs = () => NOW - (o.ageMin || 0) * 60e3;
+      try { await emitting(db); } finally { pinnacle.pricedAtMs = real.pricedAtMs; }
+      const [r] = tipsOf(db);
+      db.close();
+      return r && { ...r, ...JSON.parse(r.meta_json) };
+    };
+    const now = await run({ ageMin: 6 });
+    t.assert(now.reference === 'pinnacle' && now.pin_age_min === 6, JSON.stringify(now));
+    // The stored snapshot still says 28.5; Pinnacle has gone up to 30.5, so 27.5 is worth more.
+    const moved = await run({ markets: [priced(5, 30.5)] });
+    t.assert(moved.ev_pct > now.ev_pct + 3 && moved.reference === 'pinnacle', JSON.stringify(moved));
+    for (const o of [{ ageMin: 16 }, { markets: null }, { markets: [] }]) {
+      const r = await run(o);
+      t.assert(r?.odd === 2 && r.reference === 'own' && r.pin_age_min === null, JSON.stringify(r));
+    }
+  });
+  Object.assign(pinnacle, real);
 };
