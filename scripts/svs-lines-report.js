@@ -42,7 +42,7 @@ for (const [name, keep, sport] of SOURCES.flatMap((s) => Object.entries(groups).
   const settled = g.filter((r) => r.result === 'win' || r.result === 'loss');
   const dropped = g.filter((r) => r.clvFair == null);
   console.log(`${sport} ${name}: n=${g.length}\n  CLV justo (linha ainda na Pinnacle): ${ci(g.flatMap((r) => r.clvFair ?? []))}`
-    + `\n  linha retirada pela Pinnacle: ${dropped.length}, odd vs última da auge: `
+    + `\n  linha retirada pela Pinnacle: ${dropped.length}, odd vs última da casa: `
     + `${ci(dropped.flatMap((r) => r.clv_pct ?? []))}`
     + `\n  ROI 1u (com placar): ${ci(settled.map((r) => (r.result === 'win' ? r.odd - 1 : -1) * 100))}`);
 }
