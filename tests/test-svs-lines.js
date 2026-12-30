@@ -148,6 +148,32 @@ module.exports = async function runTests(t) {
     db.close();
   });
 
+  await t.test('svs-lines: hockey total uses regulation time; handball lines are priced on the full match', () => {
+    for (const [auge, pin, period, key, scope] of [['Hóquei no gelo', 'hockey', 6, 'hockey_reg_svs', / \(sem prorrogação\)$/],
+      ['Andebol', 'handball', 0, 'handball_svs', /gols$/]]) {
+      const now = Date.now(), db = seedDb(), start = iso(now + 5 * HOUR);
+      db.prepare("INSERT INTO betby_events VALUES ('auge','77',?,'Alemanha','Liga','match',?,'Kiel','Flensburg',?)")
+        .run(auge, start, iso(now));
+      db.prepare("INSERT INTO pinnacle_events VALUES (9, ?, 'Germany - Liga', 'Kiel', 'Flensburg', ?, ?)")
+        .run(pin, start, iso(now));
+      for (const side of ['over', 'under']) {
+        db.prepare("INSERT INTO pinnacle_odds VALUES (9, ?, 'total', 5.5, ?, 1.95, ?)").run(period, side, iso(now - 120e3));
+      }
+      addAuge(db, now, '18', 'total=5.5', '13', 2.12);
+      emit(db, now);
+      const [r] = rowsOf(db);
+      t.assert(rowsOf(db).length === 1 && r.sport === key && r.market === 'totals' && r.side === 'under'
+        && scope.test(r.label.replace(', odd da auge', '')), JSON.stringify(rowsOf(db)));
+      const close = fairClose(db, pickFromMarketTip({ ...r, match_start_at: start, created_at: sqlTs(now) }));
+      t.assert(close.ok && Math.abs(close.pFair - 0.5) < 1e-6, `${key} ${JSON.stringify(close)}`);
+      db.prepare('UPDATE market_tips_shadow SET created_at = ?, match_start_at = ?')
+        .run(sqlTs(now - 9 * HOUR), iso(now - 7 * HOUR));
+      settleShadowTips(db);
+      t.assert(rowsOf(db)[0].result === 'void', key);
+      db.close();
+    }
+  });
+
   await t.test('svs-lines: quarter, dropped, stale and mixed-team-kind lines are skipped', () => {
     const cases = {
       quarter: (db, now) => { addGame(db, now); addPin(db, now, 'total', 'over', 2.25, 1.95);
