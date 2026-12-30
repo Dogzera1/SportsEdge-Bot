@@ -45,8 +45,8 @@ const pct = (x, d = 1) => (x == null ? '   -  ' : `${x >= 0 ? '+' : ''}${x.toFix
 const ci = (m) => (m && m.lo != null ? `[${pct(m.lo, 0)},${pct(m.hi, 0)}]` : '');
 console.log(`Eval since ${sinceIso.slice(0, 10)} — ${rows.length} settled rows${flag('real-only') ? ' (real only)' : ''}`);
 const study = rows.filter((r) => r.study).length;
-console.log(`${study} só de estudo (a auge não pagava), nos segmentos "-study"; tips enviadas antes de 30/12 14:54Z não foram`
-  + ' julgadas na auge e ficam com as outras');
+console.log(`${study} só de estudo (a auge não pagava), nos segmentos "-study"; as enviadas antes de 30/12 14:54Z foram`
+  + ' julgadas depois, pelo preço da auge na hora do envio');
 console.log(`CLV fair coverage: ${Object.entries(reasons).map(([k, v]) => `${k}=${v}`).join(' ')}`);
 const doubtful = rows.filter((r) => r.withdrawalUnknown).length;
 if (doubtful) {
