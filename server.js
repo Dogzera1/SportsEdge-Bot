@@ -23748,11 +23748,11 @@ load();
         // The `::mt::` copy of a market tip was already judged when it entered market_tips_shadow.
         let _augePrice = null;
         let _studyOnly = null;
-        const { augePricingOn, augeMinEvPct, pickableSql } = require('./lib/auge-tip-gate');
+        const { augePricingOn, augeMinEvPct, pickableSql, priceTipAtBooks } = require('./lib/auge-tip-gate');
         if (!t.isLive && augePricingOn() && !(_isShadowTip && String(matchId).includes('::mt::'))) {
           try {
             const _augeMinEv = augeMinEvPct(sport);
-            const aq = require('./lib/auge-quote').priceTipAtAuge(db, {
+            const aq = priceTipAtBooks(db, {
               sport, p1, p2, tipParticipant, odds: oddsN, ev: evNFinal, marketType: t.market_type,
               matchStartAt: toIsoTimestamp(t.matchStartAt), mtSourceMarket: t.mtSourceMarket,
               mtSourceSide: t.mtSourceSide, mtSourceLine: t.mtSourceLine,
@@ -23767,12 +23767,12 @@ load();
                   : _augeEvCap > 0 && aq.ev > _augeEvCap ? 'auge_ev_above_cap' : null;
             if (_augeShadowReason) {
               log('INFO', 'AUGE-PRICE', `${sport} ${p1} vs ${p2} ${tipParticipant}: ${_augeShadowReason}`
-                + `${aq.odd ? ` (auge ${aq.odd} EV ${aq.ev.toFixed(1)}% vs Pinnacle ${oddsN})` : ''}`);
+                + `${aq.odd ? ` (${aq.book} ${aq.odd} EV ${aq.ev.toFixed(1)}% vs Pinnacle ${oddsN})` : ''}`);
               if (!_isShadowTip && !_autoRouteToShadow(_augeShadowReason)) { _emitSkip(_augeShadowReason); return; }
               _studyOnly = { pickable: false, reason: _augeShadowReason, odd: aq.odd, ev: aq.ev };
             } else {
               if (!(parseFiniteNumber(t.pinnacleOdd) > 1)) t.pinnacleOdd = oddsN;
-              _augePrice = { odd: aq.odd, ev: +aq.ev.toFixed(2), min_odd: +aq.minOdd.toFixed(3), sent_odd: oddsN,
+              _augePrice = { book: aq.book, odd: aq.odd, ev: +aq.ev.toFixed(2), min_odd: +aq.minOdd.toFixed(3), sent_odd: oddsN,
                 pinnacle_odd: parseFiniteNumber(t.pinnacleOdd), captured_at: aq.capturedAt };
               oddsN = aq.odd;
               evN = _augePrice.ev;
@@ -24681,9 +24681,9 @@ load();
           stake: t.stake, // final recorded stake (clamp/portfolio may have lowered it)
           isShadow: _isShadowTip ? 1 : 0,
           autoShadowed: (_isShadowTip && !t.isShadow) ? 1 : 0,
-          // Re-priced at auge: the bot shows these in the DM instead of the Pinnacle numbers it sent.
+          // Re-priced at the user's book: the bot shows these in the DM instead of the Pinnacle numbers it sent.
           ...(_augePrice ? { odds: _augePrice.odd, ev: _augePrice.ev, augeFromOdd: _augePrice.sent_odd,
-            augePinnacleOdd: _augePrice.pinnacle_odd } : {}),
+            augePinnacleOdd: _augePrice.pinnacle_odd, book: _augePrice.book } : {}),
           ...(_failClosedEvents.length ? { failClosed: _failClosedEvents } : {}),
         });
       } catch(e) {

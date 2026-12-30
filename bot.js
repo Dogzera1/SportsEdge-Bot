@@ -636,7 +636,7 @@ require('./lib/betby-odds').onSnapshot((brand, chunks, atMs) => {
   } catch (e) {
     log('WARN', 'FB-WOMEN', `emission failed: ${e.message}`);
   }
-  // Football, hockey, handball and volleyball lines auge pays above Pinnacle's fair price, shadow only.
+  // Lines auge or SuperBT pays above Pinnacle's fair price, shadow only.
   try {
     require('./lib/svs-lines').emitShadowTips(db, atMs);
   } catch (e) {
@@ -5304,7 +5304,7 @@ const _SETTLE_NOTIFY_SPORT_PREF = {
   cs: 'cs', cs2: 'cs', valorant: 'valorant',
   tennis: 'tennis', football: 'football', football_women: 'football', football_svs: 'football', hockey_svs: 'football',
   hockey_reg_svs: 'football', handball_svs: 'football', volleyball_svs: 'football',
-  basket: 'basket', nba_props: 'basket',
+  basket: 'basket', basket_svs: 'basket', nba_props: 'basket',
   mma: 'mma', darts: 'darts', snooker: 'snooker',
   tt: 'tabletennis', tabletennis: 'tabletennis',
 };
@@ -30047,7 +30047,7 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
         title: 'SOFT VS SHARP', sport, match, sideLabel, evPct: _svsAuge ? Number(rec.ev) : verdict.evPct,
         stake: rec.stake ? String(rec.stake).replace(/u$/i, '') : stake,
         priceLine: `Pinnacle fair: ${(verdict.fairP * 100).toFixed(1)}%`,
-        tipLine: _svsAuge ? `auge @ ${Number(rec.odds).toFixed(2)}` : `${verdict.book} @ ${verdict.odd}`,
+        tipLine: _svsAuge ? `${rec.book || 'auge'} @ ${Number(rec.odds).toFixed(2)}` : `${verdict.book} @ ${verdict.odd}`,
         footer: 'Casa soft paga acima da linha sharp de-vigada. Aposte antes do book ajustar.',
         shadow: _svsShadow,
       });
