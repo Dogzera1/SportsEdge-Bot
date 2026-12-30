@@ -545,6 +545,32 @@ module.exports = async function runTests(t) {
     t.assert(r.body.isShadow === 1 && r.body.autoShadowed === 1, JSON.stringify(r.body));
   });
 
+  await t.test('auge pricing: a shadow tip auge does not list is study only, until auge opens the price', async () => {
+    const kick = new Date(Date.now() + 3 * 3600e3).toISOString();
+    const body = { matchId: 'test_auge_study', eventName: 'CCT', p1: 'StudyA', p2: 'StudyB', matchStartAt: kick,
+      tipParticipant: 'StudyA', odds: 2.0, ev: 10, stake: '1u', isShadow: 1 };
+    const out = await withEnvServer({ AUGE_PRICED_TIPS: 'true' }, async (p, dbPath) => {
+      const post = () => httpJson(p, 'POST', '/record-tip?sport=cs', body, { 'x-admin-key': ADMIN_KEY });
+      const study = (await post()).body, again = (await post()).body;
+      const Database = require('better-sqlite3');
+      const db = new Database(dbPath);
+      const seen = new Date().toISOString();
+      db.prepare(`INSERT INTO betby_events (brand, event_id, sport, type, scheduled_at, home, away, first_seen_at,
+        last_seen_at) VALUES ('auge', 'ev2', 'Counter-Strike', 'match', ?, 'StudyA', 'StudyB', ?, ?)`).run(kick, seen, seen);
+      db.prepare(`INSERT INTO betby_odds (brand, event_id, market_id, specifier, outcome_id, odd, captured_at)
+        VALUES ('auge', 'ev2', '186', '', '4', 1.90, ?)`).run(new Date(Date.now() - 60e3).toISOString());
+      const open = (await post()).body;
+      const rows = db.prepare('SELECT odds, archived FROM tips ORDER BY id').all();
+      db.close();
+      return { study, again, open, rows };
+    });
+    const { study, again, open, rows } = out;
+    t.assert(study.skipped === true && study.studyOnly === true && !study.tipId, JSON.stringify(study));
+    t.assert(again.skipped === true && again.studyOnly === true && !again.tipId, JSON.stringify(again));
+    t.assert(open.tipId && open.isShadow === 1 && open.odds === 1.9 && Math.abs(open.ev - 4.5) < 1e-6, JSON.stringify(open));
+    t.assert(rows.length === 2 && rows[0].odds === 2 && rows[0].archived === 1 && rows[1].odds === 1.9, JSON.stringify(rows));
+  });
+
   await t.test('auge pricing: recorded at the auge odd with the re-priced EV and the flat stake', async () => {
     const kick = new Date(Date.now() + 3 * 3600e3).toISOString();
     const r = await withEnvServer({ AUGE_PRICED_TIPS: 'true', TIP_FLAT_STAKE_UNITS: '1' }, async (p, dbPath) => {

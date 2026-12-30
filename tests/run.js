@@ -9,6 +9,9 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 
+// Test DBs hold no auge odds: with the auge pricing on, every tip would be study only. Its own tests turn it on.
+process.env.AUGE_PRICED_TIPS = 'false';
+
 const WORKERS = 4;
 // These two take most of the time (one boots a real server): each gets a process from the start.
 const SLOW_FIRST = ['test-record-tip-integration.js', 'test-auto-bet.js'];

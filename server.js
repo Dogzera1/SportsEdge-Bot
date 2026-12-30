@@ -10961,6 +10961,7 @@ setInterval(load, 10000);
       : null;
     try {
       const conds = [`created_at >= datetime('now', '-${days} days')`, `COALESCE(archived, 0) = 0`];
+      if (parsed.query.pickable === '1') conds.push(require('./lib/auge-tip-gate').pickableSql('meta_json'));
       const params = [];
       if (sport) { conds.push('sport = ?'); params.push(sport); }
       if (leagueFilter) { conds.push('lower(league) = lower(?)'); params.push(leagueFilter); }
@@ -22327,7 +22328,8 @@ load();
          WHERE sport IN (${ph})
            AND (archived IS NULL OR archived = 0)
            AND sent_at >= datetime('now', '-' || ? || ' hours')
-           AND match_id IS NOT NULL`
+           AND match_id IS NOT NULL
+           AND ${require('./lib/auge-tip-gate').pickableSql('tip_context_json')}`
       ).all(...sportSet, hours);
       sendJson(res, { ok: true, sport, hours, match_ids: rows.map(r => r.match_id) });
     } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
@@ -23742,12 +23744,14 @@ load();
         // auge is the user's book (2026-12-21): a real pre-match tip is recorded at the auge price, with the EV the
         // sender's probability gives at that price. No auge price, or not enough EV there → shadow (not bettable).
         // Live tips keep the fair minimum odd; the bettor checks auge against it when placing.
+        // A shadow tip follows the same rule since 2026-12-30: without the price it is kept for study only, not sent.
+        // The `::mt::` copy of a market tip was already judged when it entered market_tips_shadow.
         let _augePrice = null;
-        if (!_isShadowTip && !t.isLive && !/^(0|false|no)$/i.test(String(process.env.AUGE_PRICED_TIPS ?? 'true'))) {
+        let _studyOnly = null;
+        const { augePricingOn, augeMinEvPct, pickableSql } = require('./lib/auge-tip-gate');
+        if (!t.isLive && augePricingOn() && !(_isShadowTip && String(matchId).includes('::mt::'))) {
           try {
-            const _sportEnv = String(sport).toUpperCase();
-            const _augeMinEv = parseFiniteNumber(process.env[`${_sportEnv}_AUGE_MIN_EV_PCT`])
-              ?? parseFiniteNumber(process.env.AUGE_MIN_EV_PCT) ?? 0;
+            const _augeMinEv = augeMinEvPct(sport);
             const aq = require('./lib/auge-quote').priceTipAtAuge(db, {
               sport, p1, p2, tipParticipant, odds: oddsN, ev: evNFinal, marketType: t.market_type,
               matchStartAt: toIsoTimestamp(t.matchStartAt), mtSourceMarket: t.mtSourceMarket,
@@ -23764,7 +23768,8 @@ load();
             if (_augeShadowReason) {
               log('INFO', 'AUGE-PRICE', `${sport} ${p1} vs ${p2} ${tipParticipant}: ${_augeShadowReason}`
                 + `${aq.odd ? ` (auge ${aq.odd} EV ${aq.ev.toFixed(1)}% vs Pinnacle ${oddsN})` : ''}`);
-              if (!_autoRouteToShadow(_augeShadowReason)) { _emitSkip(_augeShadowReason); return; }
+              if (!_isShadowTip && !_autoRouteToShadow(_augeShadowReason)) { _emitSkip(_augeShadowReason); return; }
+              _studyOnly = { pickable: false, reason: _augeShadowReason, odd: aq.odd, ev: aq.ev };
             } else {
               if (!(parseFiniteNumber(t.pinnacleOdd) > 1)) t.pinnacleOdd = oddsN;
               _augePrice = { odd: aq.odd, ev: +aq.ev.toFixed(2), min_odd: +aq.minOdd.toFixed(3), sent_odd: oddsN,
@@ -23829,11 +23834,12 @@ load();
         // settle and a live tip after a pre-match one still pass.
         const _dedupKind = !String(matchId).includes('::') ? 'plain'
           : String(matchId).includes('::softvssharp::') ? 'svs' : null;
+        let _supersededStudyId = null;
         if (_isShadowTip && _dedupKind) {
           const _sqlNorm = (col) => `REPLACE(REPLACE(lower(${col}),' ',''),'-','')`;
           const _n = (s) => String(s || '').toLowerCase().replace(/[ -]/g, '');
           const _existShadow = db.prepare(
-            `SELECT id FROM tips
+            `SELECT id, ${pickableSql('tip_context_json')} AS pickable FROM tips
              WHERE sport IN (${dupePlaceholders})
                AND COALESCE(is_shadow, 0) = 1
                AND (archived IS NULL OR archived = 0)
@@ -23845,13 +23851,15 @@ load();
                AND ${_sqlNorm('tip_participant')} = ?
                AND ((${_sqlNorm('participant1')} = ? AND ${_sqlNorm('participant2')} = ?)
                  OR (${_sqlNorm('participant1')} = ? AND ${_sqlNorm('participant2')} = ?))
-             LIMIT 1`
+             ORDER BY pickable DESC LIMIT 1`
           ).get(...dupeSportSet, String(t.market_type || 'ML').toUpperCase(), t.isLive ? 1 : 0,
             _n(tipParticipant), _n(p1), _n(p2), _n(p2), _n(p1));
-          if (_existShadow) {
-            _emitSkip('shadow_dedup_same_pick', { existing_id: _existShadow.id });
+          if (_existShadow && (_existShadow.pickable || _studyOnly)) {
+            _emitSkip('shadow_dedup_same_pick', { existing_id: _existShadow.id,
+              ...(_existShadow.pickable ? {} : { studyOnly: true }) });
             return;
           }
+          _supersededStudyId = _existShadow?.id ?? null; // auge opened the price of a study tip
         }
         // `::mt::` is the /record-tip copy of a tip already in market_tips_shadow: it would be refused by itself.
         if (_isShadowTip && !t.isLive && !String(matchId).includes('::mt::')) {
@@ -24463,7 +24471,7 @@ load();
           if (t.pickSide) ctx.pick_side = t.pickSide;
           if (t.liveFair && typeof t.liveFair === 'object') ctx.live_fair = t.liveFair;
           if (_autoShadowReason) ctx.auto_shadow_reason = _autoShadowReason;
-          if (_augePrice) ctx.auge = _augePrice;
+          if (_augePrice || _studyOnly) ctx.auge = _augePrice || _studyOnly;
           // 2026-05-13: emission_source — discrimina path que gerou a tip (ml_only / ml_only_fallback /
           // lol_ai_shadow / hybrid_trained / etc). Habilita A/B analysis cross-path mesmo dentro
           // do mesmo sport+market. Caller bot.js passa string curta; aqui só persistimos.
@@ -24543,6 +24551,7 @@ load();
         // erros locais não abortam tx (apenas erro não-capturado faz rollback).
         let result;
         db.transaction(() => {
+        if (_supersededStudyId) db.prepare('UPDATE tips SET archived = 1 WHERE id = ?').run(_supersededStudyId);
         result = stmts.insertTip.run({
           sport, matchId: String(matchId), eventName,
           p1, p2,
@@ -24657,6 +24666,12 @@ load();
             shadow: _isShadowTip ? '1' : '0',
           });
         } catch (_) {}
+        // To the bot a study tip is a skip: no DM, and it tries again (studyOnly) in case auge opens the price.
+        if (_studyOnly) {
+          _emitSkip(_studyOnly.reason, { studyOnly: true, studyTipId: result?.lastInsertRowid || null, isShadow: 1,
+            autoShadowed: t.isShadow ? 0 : 1 });
+          return;
+        }
         // 2026-05-06: expor isShadow + autoShadowed pra caller bot.js distinguir
         // tip real vs shadow-rota-automática (ML_DISABLED gate). Antes caller só
         // checava !rec?.tipId e dispatch DM mesmo em tips que viraram shadow.
@@ -27799,6 +27814,7 @@ ROI realizado usa <code>profit_reais</code> se presente, senão <code>stake × (
       AND ${dedupSql}
       ${sqlGameFilter('t', sport, effectiveGame)}
       ${includeShadow ? '' : 'AND COALESCE(t.is_shadow, 0) = 0'}
+      ${parsed.query.pickable === '1' ? `AND ${require('./lib/auge-tip-gate').pickableSql('t.tip_context_json')}` : ''}
     `;
     const params = [...sportSet, ...sportSet];
 

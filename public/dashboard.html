@@ -235,7 +235,7 @@ async function getJson(url) {
 
 async function loadTips() {
   const results = await Promise.allSettled(SPORTS.map((s) =>
-    getJson(`/tips-history?sport=${s}&include_shadow=1&include_markets=1&limit=5000`)));
+    getJson(`/tips-history?sport=${s}&include_shadow=1&include_markets=1&pickable=1&limit=5000`)));
   const rows = [];
   const failed = [];
   results.forEach((r, i) => {
@@ -254,7 +254,7 @@ const mtDaysFor = (win) => (win === 'all' ? 180 : Number(win));
 // Full paging on first load / window change; refresh reloads the first page and merges by id.
 async function loadMt(full) {
   const days = mtDaysFor(state.win);
-  const url = (offset) => `/market-tips-recent?days=${days}&limit=${MT_PAGE}&dedup=1&includeVoid=1&offset=${offset}`;
+  const url = (offset) => `/market-tips-recent?days=${days}&limit=${MT_PAGE}&dedup=1&includeVoid=1&pickable=1&offset=${offset}`;
   if (full || data.mtDays !== days) {
     const all = [];
     for (let offset = 0; ; offset += MT_PAGE) {

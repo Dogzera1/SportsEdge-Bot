@@ -29,7 +29,7 @@ function seedDb() {
     CREATE TABLE oracleselixir_games (date TEXT, teamname TEXT);
     CREATE TABLE tips (id INTEGER PRIMARY KEY, sport TEXT, match_id TEXT, participant1 TEXT, participant2 TEXT,
       market_type TEXT, tip_participant TEXT, match_start_at TEXT, sent_at TEXT, result TEXT, is_live INTEGER,
-      is_shadow INTEGER, archived INTEGER);
+      is_shadow INTEGER, archived INTEGER, tip_context_json TEXT);
     CREATE TABLE betby_events (brand TEXT, event_id TEXT, sport_id TEXT, sport TEXT, category TEXT, tournament TEXT,
       type TEXT, scheduled_at TEXT, home TEXT, away TEXT, first_seen_at TEXT, last_seen_at TEXT);
     CREATE TABLE betby_odds (brand TEXT, event_id TEXT, market_id TEXT, specifier TEXT, outcome_id TEXT, odd REAL,

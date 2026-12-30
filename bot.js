@@ -4030,7 +4030,7 @@ async function runAutoAnalysis() {
               : '';
             const lvl = rec?.skipped ? 'INFO' : 'WARN';
             log(lvl, 'AUTO', `record-tip falhou para ${tipTeam} @ ${tipOdd} (${match.team1} vs ${match.team2})${why} — tip abortada`);
-            if (rec?.skipped) analyzedMatches.set(matchKey, { ts: now, tipSent: true });
+            if (rec?.skipped) analyzedMatches.set(matchKey, { ts: now, tipSent: !rec.studyOnly });
             continue;
           }
 
@@ -18036,7 +18036,7 @@ Máximo 200 palavras.`;
         }, 'dota2');
         if (rec?.skipped) {
           log('INFO', 'AUTO-DOTA', `record-tip skip (${rec.reason || 'n/a'}): ${tipTeam} @ ${tipOdd}`);
-          setDotaAnalyzed({ ts: now, tipSent: true, noEdge: false });
+          setDotaAnalyzed({ ts: now, tipSent: !rec.studyOnly, noEdge: false });
           await _sleep(2000); continue;
         }
         // Not recorded (HTTP/DB error, null response) → no DM, like the other sports: a DM without
@@ -19132,7 +19132,7 @@ Máximo 220 palavras. Seja direto e fundamentado.`;
             : '';
           const lvl = rec?.skipped ? 'INFO' : 'WARN';
           log(lvl, 'AUTO-MMA', `record-tip falhou para ${tipTeam} @ ${tipOdd} (${fight.team1} vs ${fight.team2})${why} — tip abortada`);
-          if (rec?.skipped) analyzedMma.set(key, { ts: now, tipSent: true });
+          if (rec?.skipped) analyzedMma.set(key, { ts: now, tipSent: !rec.studyOnly });
           await new Promise(r => setTimeout(r, 3000)); continue;
         }
 
@@ -20926,7 +20926,7 @@ Máximo 200 palavras. Raciocínio breve antes da decisão. NUNCA omita SEM_EDGE 
             : '';
           const lvl = rec?.skipped ? 'INFO' : 'WARN';
           log(lvl, 'AUTO-TENNIS', `record-tip falhou para ${tipPlayer} @ ${tipOdd} (${match.team1} vs ${match.team2})${why} — tip abortada`);
-          if (rec?.skipped) analyzedTennis.set(key, Object.assign({}, analyzedTennis.get(key) || {}, { ts: now, [isLivePhase ? 'tipSentLive' : 'tipSentPre']: true, [isLivePhase ? 'tsLive' : 'tsPre']: now }));
+          if (rec?.skipped) analyzedTennis.set(key, Object.assign({}, analyzedTennis.get(key) || {}, { ts: now, [isLivePhase ? 'tipSentLive' : 'tipSentPre']: !rec.studyOnly, [isLivePhase ? 'tsLive' : 'tsPre']: now }));
           await new Promise(r => setTimeout(r, 3000)); continue;
         }
 
@@ -22553,7 +22553,7 @@ Máximo 200 palavras.`;
             : '';
           const lvl = recFb?.skipped ? 'INFO' : 'WARN';
           log(lvl, 'AUTO-FOOTBALL', `record-tip falhou para ${tipTeam} @ ${tipOdd} (${match.team1} vs ${match.team2})${why} — tip abortada`);
-          if (recFb?.skipped) analyzedFootball.set(key, { ts: now, tipSent: true });
+          if (recFb?.skipped) analyzedFootball.set(key, { ts: now, tipSent: !recFb.studyOnly });
           await new Promise(r => setTimeout(r, 2000)); continue;
         }
 
@@ -23903,8 +23903,8 @@ Máximo 200 palavras.`;
         // rec.autoShadowed (server retorna desde 2026-05-06). Mirror LoL/Dota.
         if (_isShadowDispatch(rec, 'cs', match.league)) {
           log('INFO', 'AUTO-CS', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${stakeAdj}u | ${conf} | ${tipReason}${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
-          _sendShadowTipDM('cs', token, `🎯 *CS*\n*${match.team1} x ${match.team2}*${match.league ? `\n_${match.league}_` : ''}\n\n`
-            + `*Tip*: ${pickTeam} @ ${pickOdd}\nEV: +${evPct.toFixed(1)}% | Stake: ${rec?.stakeAdjustedFrom ? parseFloat(rec.stake) : stakeAdj}u | ${conf}`);
+          _sendShadowTipDM('cs', token, _dmStake(`🎯 *CS*\n*${match.team1} x ${match.team2}*${match.league ? `\n_${match.league}_` : ''}\n\n`
+            + `*Tip*: ${pickTeam} @ ${pickOdd}\nEV: +${evPct.toFixed(1)}% | Stake: ${rec?.stakeAdjustedFrom ? parseFloat(rec.stake) : stakeAdj}u | ${conf}`, rec, 'cs'));
           continue;
         }
 
@@ -24832,8 +24832,8 @@ Máximo 180 palavras.`;
         // disparava. Helper checa rec.isShadow + rec.autoShadowed. Mirror LoL/Dota.
         if (_isShadowDispatch(rec, 'valorant', match.league)) {
           log('INFO', 'AUTO-VAL', `[SHADOW] ${pickTeam} @ ${pickOdd} | EV:${evPct.toFixed(1)}% | ${stakeAdj}u | ${conf} | ${tipReason}${rec?.autoShadowed ? ' (auto-shadow)' : ''}`);
-          _sendShadowTipDM('valorant', token, `🎯 *VALORANT*\n*${match.team1} x ${match.team2}*${match.league ? `\n_${match.league}_` : ''}\n\n`
-            + `*Tip*: ${pickTeam} @ ${pickOdd}\nEV: +${evPct.toFixed(1)}% | Stake: ${rec?.stakeAdjustedFrom ? parseFloat(rec.stake) : stakeAdj}u | ${conf}`);
+          _sendShadowTipDM('valorant', token, _dmStake(`🎯 *VALORANT*\n*${match.team1} x ${match.team2}*${match.league ? `\n_${match.league}_` : ''}\n\n`
+            + `*Tip*: ${pickTeam} @ ${pickOdd}\nEV: +${evPct.toFixed(1)}% | Stake: ${rec?.stakeAdjustedFrom ? parseFloat(rec.stake) : stakeAdj}u | ${conf}`, rec, 'valorant'));
           continue;
         }
 
