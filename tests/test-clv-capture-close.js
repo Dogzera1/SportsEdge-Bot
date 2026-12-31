@@ -135,4 +135,32 @@ module.exports = function (t) {
     await promoted(db, 1.5);
     assert.strictEqual(db.prepare('SELECT clv_odds FROM tips WHERE id=?').get(id).clv_odds, 1.9);
   });
+
+  const shadowSameOdd = async (o) => {
+    const db = mkDb();
+    const id = ins(db, { sport: 'football', market: 'handicap', line: 1.5, side: 'away', odd: 1.9, ...o });
+    await C.captureMarketTipsClv(db, async () => ({ handicaps: [H(1.5, 1.7, 1.9)] }));
+    return db.prepare('SELECT close_odd, clv_pct FROM market_tips_shadow WHERE id=?').get(id);
+  };
+
+  t.test('captureMarketTipsClv: an unmoved odd minutes before a known kickoff is a zero CLV', async () => {
+    assert.deepStrictEqual(await shadowSameOdd({ created_at: sql(-20 * 60e3), match_start_at: iso(15 * 60e3) }),
+      { close_odd: 1.9, clv_pct: 0 });
+  });
+
+  t.test('captureMarketTipsClv: without a kickoff an unmoved odd waits for the 2 h of age', async () => {
+    assert.strictEqual((await shadowSameOdd({ created_at: sql(-20 * 60e3), match_start_at: null })).close_odd, null);
+  });
+
+  t.test('captureMarketTipsClv: created_at is UTC when the age is measured', async () => {
+    assert.strictEqual((await shadowSameOdd({ created_at: sql(-2.5 * 3600e3), match_start_at: null })).clv_pct, 0);
+  });
+
+  t.test('capturePromotedMtTipsClv: an unmoved odd minutes before a known kickoff is a zero CLV', async () => {
+    const db = mkTipsDb();
+    const id = insTip(db, { sent_at: sql(-20 * 60e3), match_start_at: iso(15 * 60e3) });
+    await promoted(db, 1.8);
+    assert.deepStrictEqual(db.prepare('SELECT clv_odds, clv_pct FROM tips WHERE id=?').get(id),
+      { clv_odds: 1.8, clv_pct: 0 });
+  });
 };
