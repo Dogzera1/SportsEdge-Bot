@@ -109,7 +109,9 @@
     <select id="sportSel" title="Esporte"></select>
     <select id="sourceSel" title="Fonte"></select>
     <div class="spacer"></div>
+    <span class="meta" id="settleNote"></span>
     <span class="meta" id="loadNote"></span>
+    <button class="btn" id="settleBtn" title="Confere os resultados agora e fecha as tips dos jogos que já terminaram">Fechar tips</button>
     <button class="btn" id="refreshBtn" title="Atualizar">↻</button>
   </div>
 </header>
@@ -293,6 +295,36 @@ async function load(full) {
     note.className = 'meta warn';
   }
   render();
+}
+
+// The bot's own settle routines, now instead of at their next turn (lib/settle-now).
+async function settleNow() {
+  const btn = document.getElementById('settleBtn');
+  const note = document.getElementById('settleNote');
+  const say = (text, cls = 'meta') => { note.textContent = text; note.className = cls; };
+  btn.disabled = true;
+  say('conferindo resultados…');
+  try {
+    const res = await fetch('/settle-now', { method: 'POST' });
+    if (!res.ok) throw new Error(`${res.status}`);
+    let s;
+    do {
+      await new Promise((r) => setTimeout(r, 2000));
+      s = await getJson('/settle-now');
+    } while (s.running);
+    if (!s.done) throw new Error('o bot não respondeu');
+    const { win, loss, void: back } = s.closed;
+    const n = win + loss + back;
+    const count = (k, one, many) => (k ? `${k} ${k === 1 ? one : many}` : null);
+    const parts = [count(win, 'ganha', 'ganhas'), count(loss, 'perdida', 'perdidas'),
+      count(back, 'devolvida', 'devolvidas')].filter(Boolean).join(', ');
+    say(n ? `${count(n, 'tip fechada', 'tips fechadas')}: ${parts}` : 'nenhum resultado novo');
+    if (n) await load(true);
+  } catch (e) {
+    say(`não fechou (${e.message})`, 'meta warn');
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 // ── filtering ──────────────────────────────────────────────
@@ -484,6 +516,7 @@ document.getElementById('sourceSel').addEventListener('change', (e) => {
 });
 document.getElementById('search').addEventListener('input', (e) => { state.search = e.target.value; shown = PAGE; render(); });
 document.getElementById('moreBtn').addEventListener('click', () => { shown += PAGE; render(); });
+document.getElementById('settleBtn').addEventListener('click', settleNow);
 document.getElementById('refreshBtn').addEventListener('click', () => load(true));
 document.getElementById('groupTable').addEventListener('click', (e) => {
   const th = e.target.closest('th[data-k]');

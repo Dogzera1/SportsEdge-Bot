@@ -30912,8 +30912,28 @@ log('INFO', 'BOOT', 'SportsEdge Bot iniciando...');
       + 'e futebol de ligas pequenas ficam sem placar.\n\n'
       + `Motivo: ${reason}\n\nEntre em dashboard.api-football.com para reativar a conta.`, undefined, 'apisports-refused');
   };
-  setInterval(_wrapCron('apisports_results', () => require('./lib/apisports-results').tick(db,
-    { alert: onApisportsRefused })), 30 * 60 * 1000);
+  let apisportsRanAt = 0;
+  const _apisportsWrapped = _wrapCron('apisports_results', () => {
+    apisportsRanAt = Date.now();
+    return require('./lib/apisports-results').tick(db, { alert: onApisportsRefused });
+  });
+  setInterval(_apisportsWrapped, 30 * 60 * 1000);
+  // The dashboard's "Fechar tips" button: the settle crons above, now. API-Sports has 100 requests a day per sport, so
+  // clicks in a row do not ask it again.
+  const runSettleNow = async () => {
+    const settleNow = require('./lib/settle-now');
+    const asked = settleNow.pending(db);
+    if (!asked) return;
+    log('INFO', 'SETTLE-NOW', 'pedido do painel');
+    lastSettlementCheck = 0;
+    await _settleWrapped(); // first: it stores the basketball results the market tips read
+    lastSettlementCheck = 0; // the 10 min cron keeps its own turn
+    await Promise.all([_wrapCron('shadow_settle', runShadowSettle)(),
+      _wrapCron('nba_settle_now', () => require('./lib/nba-props').syncAndSettle(db))(),
+      Date.now() - apisportsRanAt > 10 * 60 * 1000 ? _apisportsWrapped() : null]);
+    settleNow.finish(db, asked);
+  };
+  setInterval(_wrapCron('settle_now', runSettleNow), 3000);
   // Claude's blind NBA forecasts, logged for the market-blend test (npm run nba-read). Feeds no tip, EV or stake.
   setInterval(_wrapCron('nba_read', () => new Promise((resolve, reject) => {
     require('child_process').execFile(process.execPath, ['scripts/nba-read.js', '--collect'],

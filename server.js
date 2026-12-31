@@ -23130,6 +23130,15 @@ load();
   }
 
   // Anula em lote todas as tips pendentes mais antigas que N dias (padrão: 60)
+  // The dashboard's "Fechar tips" button: POST asks the bot for a settle run, GET says how it went (lib/settle-now).
+  if (p === '/settle-now') {
+    if (!requireLoopbackOrAdmin(req, res)) return;
+    const settleNow = require('./lib/settle-now');
+    if (req.method === 'POST') settleNow.request(db);
+    sendJson(res, settleNow.status(db));
+    return;
+  }
+
   if (p === '/void-old-pending' && req.method === 'POST') {
     _readPostBody(req, res, (body) => {
       if (body == null) return;
