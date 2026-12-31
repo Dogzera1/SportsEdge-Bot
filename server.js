@@ -26179,17 +26179,20 @@ ROI realizado usa <code>profit_reais</code> se presente, senão <code>stake × (
       const daysRaw = parseInt(parsed.query.days);
       const daysBack = Number.isFinite(daysRaw) ? Math.max(1, Math.min(14, daysRaw)) : 3;
       const { getFinishedMatches, storeFinishedMatches, WOMEN_LEAGUES } = require('./lib/espn-soccer');
-      const matches = await getFinishedMatches({ daysBack, skipSettledDays: true });
+      const { voidCalledOff } = require('./lib/called-off');
+      const calledOff = { men: [], women: [] };
+      const matches = await getFinishedMatches({ daysBack, skipSettledDays: true,
+        onCalledOff: (g) => calledOff.men.push(g) });
       const { inserted, skipped, sample } = storeFinishedMatches(db, stmts, matches, 'football');
+      voidCalledOff(db, calledOff.men, 'football');
       const periodsFetched = await _fetchFootballHalvesForPending1H(matches);
       log('INFO', 'FOOTBALL-SYNC', `espn: ${inserted} matches upserted em ${daysBack}d (${skipped} skip, ${periodsFetched} halves)`);
       sendJson(res, { ok: true, source: 'espn', days_back: daysBack, inserted, skipped, periods_fetched: periodsFetched, total_fetched: matches.length, sample });
       // After the response: the bot waits on it to settle the men's tips.
-      const calledOff = [];
       getFinishedMatches({ daysBack, skipSettledDays: true, leagues: WOMEN_LEAGUES,
-        onCalledOff: (g) => calledOff.push(g) })
+        onCalledOff: (g) => calledOff.women.push(g) })
         .then((rows) => {
-          require('./lib/football-women').voidCalledOff(db, calledOff);
+          voidCalledOff(db, calledOff.women, 'football_women');
           return storeFinishedMatches(db, stmts, rows, 'football_women');
         })
         .then((w) => log('INFO', 'FOOTBALL-SYNC', `espn women: ${w.inserted} upserted (${w.skipped} skip)`))

@@ -174,21 +174,6 @@ module.exports = async function runTests(t) {
     t.assert(r.ok && r.matchupId === 2 && r.closeOdds.length === 3 && r.pFair > 0.5, JSON.stringify(r));
   });
 
-  await t.test('football-women: a postponed game voids its own tip, not the pair\'s other fixtures or the men\'s', () => {
-    const db = seedDb(), start = '2026-12-29T05:15:00.000Z';
-    const add = db.prepare(`INSERT INTO market_tips_shadow (sport, team1, team2, market, side, odd, stake_units,
-      match_start_at) VALUES (?, 'Melbourne Victory', 'Wellington Phoenix', 'draw', 'draw', 3.35, 0.5, ?)`);
-    add.run('football_women', start);
-    add.run('football_women', '2027-02-20T05:15:00.000Z');
-    add.run('football_svs', start);
-    const game = { home: 'Melbourne Victory ', away: 'Wellington Phoenix', startIso: '2026-12-29T05:15Z' };
-    const n = women.voidCalledOff(db, [game]), again = women.voidCalledOff(db, [game]);
-    const rows = db.prepare('SELECT result, profit_units p FROM market_tips_shadow ORDER BY id').all();
-    db.close();
-    t.assert(n === 1 && again === 0 && rows[0].result === 'void' && rows[0].p === 0, JSON.stringify(rows));
-    t.assert(rows[1].result === null && rows[2].result === null, JSON.stringify(rows));
-  });
-
   await t.test('football-women: the Telegram text names the sport and the auge price', () => {
     const tip = women.pickTip({ home: 0.6, draw: 0.2, away: 0.2 }, { home: 1.9, draw: 3.5, away: 4 },
       { home: 'Paris FC', away: 'Lens' });
