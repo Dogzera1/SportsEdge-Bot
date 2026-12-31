@@ -26185,8 +26185,13 @@ ROI realizado usa <code>profit_reais</code> se presente, senão <code>stake × (
       log('INFO', 'FOOTBALL-SYNC', `espn: ${inserted} matches upserted em ${daysBack}d (${skipped} skip, ${periodsFetched} halves)`);
       sendJson(res, { ok: true, source: 'espn', days_back: daysBack, inserted, skipped, periods_fetched: periodsFetched, total_fetched: matches.length, sample });
       // After the response: the bot waits on it to settle the men's tips.
-      getFinishedMatches({ daysBack, skipSettledDays: true, leagues: WOMEN_LEAGUES })
-        .then((rows) => storeFinishedMatches(db, stmts, rows, 'football_women'))
+      const calledOff = [];
+      getFinishedMatches({ daysBack, skipSettledDays: true, leagues: WOMEN_LEAGUES,
+        onCalledOff: (g) => calledOff.push(g) })
+        .then((rows) => {
+          require('./lib/football-women').voidCalledOff(db, calledOff);
+          return storeFinishedMatches(db, stmts, rows, 'football_women');
+        })
         .then((w) => log('INFO', 'FOOTBALL-SYNC', `espn women: ${w.inserted} upserted (${w.skipped} skip)`))
         .catch((err) => log('ERROR', 'FOOTBALL-SYNC', `espn women: ${err.message}`));
     } catch (e) {

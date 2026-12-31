@@ -30,6 +30,16 @@ module.exports = function (t) {
     t.assert(!fetched(3) && !fetched(5) && fetched(4) && fetched(0) && fetched(1), c2.join(','));
   });
 
+  t.test('postponed and canceled games go to onCalledOff, never to the results', async () => {
+    const off = [];
+    const events = [game('1'), game('2', 'STATUS_POSTPONED'), game('3', 'STATUS_CANCELED'),
+      game('4', 'STATUS_DELAYED', 'in')];
+    const rows = await getFinishedMatches({ daysBack: 1, leagues: ['xx.sync3'], onCalledOff: (g) => off.push(g),
+      get: async (path) => ({ status: 200, body: { events: path.includes(ymd(0)) ? events : [] } }) });
+    t.assert(rows.length === 1 && rows[0].home === 'H1', JSON.stringify(rows));
+    t.assert(off.map((g) => g.home).join() === 'H2,H3' && off[0].startIso === '2026-12-10T20:00Z', JSON.stringify(off));
+  });
+
   t.test('without skipSettledDays every day is fetched every time', async () => {
     const opts = { daysBack: 5, leagues: ['xx.sync2'] };
     const c2 = [];
