@@ -1967,10 +1967,6 @@ const _HEAP_WARN_RAW = parseInt(
 // confirmados em prod com baac4c2 deployed — env override (e.g. =440) estava
 // permitindo SIGKILL antes de defer kick in. Agora CRIT clamp em [200, 380]
 // e default baixou pra 340 (mais margem vs Railway hobby 512MB cap).
-// V8 aborts at its own limit (start.js BOT_HEAP_MB). Heap thresholds above it never fire, so cap them below it; the
-// process RSS runs ~150 MB over the heap, so its ceiling follows the limit (180 → 380, as before; 400 → ~600).
-const _HEAP_LIMIT_MB = require('v8').getHeapStatistics().heap_size_limit / 1048576;
-const _RSS_CRIT_CEILING_MB = Math.max(380, Math.round(_HEAP_LIMIT_MB + 150));
 const _BOT_MEM_RSS_CRIT_RAW = parseInt(process.env.BOT_MEM_RSS_CRIT_MB || String(_RSS_CRIT_CEILING_MB - 40), 10);
 const _BOT_MEM_HEAP_CRIT_RAW = parseInt(process.env.BOT_MEM_HEAP_CRIT_MB || '260', 10);
 const _BOT_MEM_RSS_CRIT_MB = Math.min(_RSS_CRIT_CEILING_MB,
