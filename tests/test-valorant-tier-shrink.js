@@ -37,7 +37,13 @@ module.exports = function (t) {
     V.invalidateEloCache();
     const ch = V.getValorantModel(db, 'Alpha', 'Beta', 0.6, 0.4, { league: 'Challengers 2026: Brazil', bo: 3 });
     t.assert(ch.tierShrink.target === 'coin', JSON.stringify(ch.tierShrink));
-    t.assert(Math.abs(eloOnly(ch) - (raw * 0.5 + 0.25)) < 1e-9, `eloOnly ${eloOnly(ch)}`);
+    t.assert(Math.abs(eloOnly(ch) - (raw * 0.75 + 0.125)) < 1e-9, `eloOnly ${eloOnly(ch)}`);
+  });
+  t.test('calibrateEloP: new teams are pushed out, veterans pulled in, symmetric around 0.5', () => {
+    t.assert(V.calibrateEloP(0.7, 4) > 0.7, `new ${V.calibrateEloP(0.7, 4)}`);
+    t.assert(V.calibrateEloP(0.7, 80) < 0.65, `veteran ${V.calibrateEloP(0.7, 80)}`);
+    t.assert(V.calibrateEloP(0.5, 40) === 0.5, 'even match stays even');
+    t.assert(Math.abs(V.calibrateEloP(0.7, 40) + V.calibrateEloP(0.3, 40) - 1) < 1e-12, 'sides sum to 1');
   });
   t.test('classifyTier: Masters / Champions events are tier1_intl, franchised leagues tier2', () => {
     for (const l of ['Champions Tour 2026: Masters Toronto', 'Valorant Champions 2026', 'Valorant - Masters Toronto']) {
