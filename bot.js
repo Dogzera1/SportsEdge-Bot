@@ -18176,9 +18176,7 @@ async function analyzeDotaMapTip(match, token) {
   // Baseline: de-juice das odds do mapa
   const o1 = parseFloat(match.mapOdds.t1), o2 = parseFloat(match.mapOdds.t2);
   if (!o1 || !o2 || o1 <= 1 || o2 <= 1) return;
-  const r1 = 1 / o1, r2 = 1 / o2;
-  const vig = r1 + r2;
-  const baselineP1 = r1 / vig;
+  const baselineP1 = require('./lib/edge-shrink').devigTwoWay(o1, o2);
 
   const pred = predictMapWinner({
     liveStats: od,
@@ -22695,10 +22693,8 @@ async function pollTableTennis(runOnce = false) {
         }
 
         // Implied + Elo
-        const r1 = 1 / o1, r2 = 1 / o2;
-        const vig = r1 + r2;
-        const impliedP1 = r1 / vig;
-        const impliedP2 = r2 / vig;
+        const impliedP1 = require('./lib/edge-shrink').devigTwoWay(o1, o2);
+        const impliedP2 = 1 - impliedP1;
         const elo = getTableTennisElo(db, match.team1, match.team2, impliedP1, impliedP2);
 
         // Enrich Sofascore (form + H2H)
@@ -23008,10 +23004,8 @@ async function pollCs(runOnce = false) {
           continue;
         }
 
-        const r1 = 1 / o1, r2 = 1 / o2;
-        const vig = r1 + r2;
-        const impliedP1 = r1 / vig;
-        const impliedP2 = r2 / vig;
+        const impliedP1 = require('./lib/edge-shrink').devigTwoWay(o1, o2);
+        const impliedP2 = 1 - impliedP1;
         const elo = getCsElo(db, match.team1, match.team2, impliedP1, impliedP2);
 
         const hltvData = await hltv.enrichMatch(match.team1, match.team2, match.time).catch(() => null);
@@ -24095,10 +24089,8 @@ async function pollValorant(runOnce = false) {
           continue;
         }
 
-        const r1 = 1 / o1, r2 = 1 / o2;
-        const vig = r1 + r2;
-        const impliedP1 = r1 / vig;
-        const impliedP2 = r2 / vig;
+        const impliedP1 = require('./lib/edge-shrink').devigTwoWay(o1, o2);
+        const impliedP2 = 1 - impliedP1;
 
         const boMatch = String(match.format || '').match(/Bo(\d+)/i);
         const bo = boMatch ? parseInt(boMatch[1], 10) : 3;
