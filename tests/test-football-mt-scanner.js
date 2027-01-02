@@ -138,7 +138,7 @@ module.exports = function runTests(t) {
       minEv: 0, minPmodel: 0.1, minOdd: 1.01, maxOdd: 99,
     });
     process.env.FOOTBALL_MT_EDGE_SHRINK = '1';
-    const fair = 0.5 / (0.5 + 1 / 1.9);
+    const fair = require('../lib/edge-shrink').devigTwoWay(2.0, 1.9);
     const want = fair + 0.3 * (0.68 - fair);
     const home = tips.find((x) => x.market === 'handicap' && x.side === 'home');
     t.assert(home && Math.abs(home.pModel - want) < 1e-4, JSON.stringify(home));

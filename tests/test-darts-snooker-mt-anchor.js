@@ -10,7 +10,7 @@ module.exports = function (t) {
       const tips = scan({ pinMarkets: pin, pModelT1: 0.9, bestOf: 7, minEv: 0, maxEv: 999, minPmodel: 0 });
       const t1 = tips.find((x) => x.side === 'team1');
       t.assert(t1, 'team1 tip expected');
-      const fair = (1 / 2.6) / (1 / 2.6 + 1 / 1.5);
+      const fair = require('../lib/edge-shrink').devigTwoWay(2.6, 1.5);
       t.assert(Math.abs(t1.pModel - (fair + 0.3 * (t1.pModelRaw - fair))) < 0.002, JSON.stringify(t1));
       t.assert(t1.pModelRaw > t1.pModel, 'raw model probability kept in pModelRaw');
     });

@@ -13,7 +13,7 @@ module.exports = function runTests(t) {
     });
     if (prev !== undefined) process.env.FOOTBALL_MT_EDGE_SHRINK = prev;
     const raw = compute1HProbs(1.8, 1.4).totals['0.5'].over;
-    const fair = (1 / 1.40) / (1 / 1.40 + 1 / 2.90);
+    const fair = require('../lib/edge-shrink').devigTwoWay(1.40, 2.90);
     const over = tips.find((x) => x.market === '1h_totals' && x.side === 'over');
     t.assert(over && Math.abs(over.pModel - (fair + 0.3 * (raw - fair))) < 1e-4, JSON.stringify(over));
   });

@@ -42,7 +42,7 @@ module.exports = function (t) {
       minEv: -100, maxEv: 999, minPmodel: 0, minOdd: 1.01, maxOdd: 99,
     });
     const over = tips.find(x => x.side === 'over');
-    assert.ok(near(over.pImplied, (1 / 1.9) / (1 / 1.9 + 1 / 1.95)), `pImplied ${over.pImplied}`);
+    assert.ok(near(over.pImplied, require('../lib/edge-shrink').devigTwoWay(1.9, 1.95)), `pImplied ${over.pImplied}`);
   });
 
   t.test('basket MT p_implied is the devigged price, not 1/odd', () => {
@@ -53,7 +53,7 @@ module.exports = function (t) {
     });
     const over = tips.find(x => x.side === 'over');
     assert.ok(over, 'over tip emitted');
-    assert.ok(near(over.pImplied, (1 / 1.8) / (1 / 1.8 + 1 / 2.02)), `pImplied ${over.pImplied}`);
+    assert.ok(near(over.pImplied, require('../lib/edge-shrink').devigTwoWay(1.8, 2.02)), `pImplied ${over.pImplied}`);
   });
 
   t.test('away AH tip shows the away line, not the stored home line', () => {

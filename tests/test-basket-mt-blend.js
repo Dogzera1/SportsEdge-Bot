@@ -14,7 +14,7 @@ module.exports = function runTests(t) {
     });
     if (prev !== undefined) process.env.BASKET_MT_EDGE_SHRINK = prev;
     const raw = 1 - _normalCdf((220.5 - 228) / 12);
-    const fair = (1 / 1.95) / (1 / 1.95 + 1 / 1.87);
+    const fair = require('../lib/edge-shrink').devigTwoWay(1.95, 1.87);
     const over = tips.find((x) => x.market === 'total' && x.side === 'over');
     t.assert(over && Math.abs(over.pModel - (fair + 0.3 * (raw - fair))) < 1e-4, JSON.stringify(over));
     t.assert(Math.abs(over.pModelRaw - raw) < 1e-4, 'raw kept');

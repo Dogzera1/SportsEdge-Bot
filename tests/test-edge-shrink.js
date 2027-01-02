@@ -38,8 +38,18 @@ module.exports = function (t) {
   // ── resolveShrink ────────────────────────────────────────────────
   t.test('devigTwoWay removes the margin from a two-way price', () => {
     const { devigTwoWay } = require('../lib/edge-shrink');
-    t.assert(Math.abs(devigTwoWay(2.0, 1.9) - (0.5 / (0.5 + 1 / 1.9))) < 1e-9, 'fair');
+    t.assert(Math.abs(devigTwoWay(1.95, 1.95) - 0.5) < 1e-9, 'even prices');
+    t.assert(Math.abs(devigTwoWay(2.0, 1.9) + devigTwoWay(1.9, 2.0) - 1) < 1e-9, 'both sides sum to 1');
     t.assert(devigTwoWay(2.0, null) === null && devigTwoWay(1, 2) === null, 'invalid → null');
+  });
+  t.test('the fair price is the one CLV is measured against: no extra value on underdogs', () => {
+    const { devigTwoWay, anchorThreeWay } = require('../lib/edge-shrink');
+    const { devigEnsemble } = require('../lib/devig');
+    t.assert(Math.abs(devigTwoWay(4.28, 1.25) - devigEnsemble([4.28, 1.25]).probs[0]) < 1e-9, 'two-way');
+    t.assert(devigTwoWay(4.28, 1.25) < (1 / 4.28) / (1 / 4.28 + 1 / 1.25) - 0.005, 'below the proportional split');
+    const fair = devigEnsemble([1.3, 5.5, 11]).probs;
+    const got = anchorThreeWay('football', 'ml', [0.5, 0.3, 0.2], [1.3, 5.5, 11], { FOOTBALL_ML_EDGE_SHRINK: '0' });
+    got.forEach((p, i) => t.assert(Math.abs(p - fair[i]) < 1e-9, `1X2 leg ${i}: ${p}`));
   });
   t.test('resolveShrink football defaults to 0.3', () => {
     t.assert(resolveShrink('handicap', {}, 'football') === 0.3);
@@ -50,7 +60,7 @@ module.exports = function (t) {
   });
   t.test('anchorTwoWay keeps 30% of the basket model gap to the devigged line', () => {
     const { anchorTwoWay } = require('../lib/edge-shrink');
-    const fair = (1 / 3.71) / (1 / 3.71 + 1 / 1.33);
+    const fair = require('../lib/devig').devigEnsemble([3.71, 1.33]).probs[0];
     const got = anchorTwoWay('basket', 'ml', 0.422, 3.71, 1.33, {});
     t.assert(Math.abs(got - (fair + 0.3 * (0.422 - fair))) < 1e-9, String(got));
     t.assert(anchorTwoWay('basket', 'ml', 0.422, 3.71, null, {}) === 0.422, 'no other price → model');
@@ -63,8 +73,7 @@ module.exports = function (t) {
   t.test('anchorThreeWay keeps 30% of the football 1X2 gap to the devigged line and sums to 1', () => {
     const { anchorThreeWay } = require('../lib/edge-shrink');
     const odds = [2.0, 3.5, 4.0];
-    const inv = odds.map((o) => 1 / o);
-    const fair = inv.map((x) => x / inv.reduce((a, b) => a + b, 0));
+    const fair = require('../lib/devig').devigEnsemble(odds).probs;
     const got = anchorThreeWay('football', 'ml', [0.7, 0.2, 0.1], odds, {});
     got.forEach((p, i) => t.assert(Math.abs(p - (fair[i] + 0.3 * ([0.7, 0.2, 0.1][i] - fair[i]))) < 1e-9, String(got)));
     t.assert(Math.abs(got.reduce((a, b) => a + b, 0) - 1) < 1e-9);
