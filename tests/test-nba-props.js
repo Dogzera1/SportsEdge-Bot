@@ -38,7 +38,7 @@ function freshDb() {
     CREATE TABLE tips (id INTEGER PRIMARY KEY, sport TEXT, match_id TEXT, participant1 TEXT, participant2 TEXT,
       market_type TEXT, tip_participant TEXT, match_start_at TEXT, sent_at TEXT, result TEXT, is_live INTEGER,
       is_shadow INTEGER, archived INTEGER, tip_context_json TEXT);
-    CREATE TABLE bookmaker_odds_current (bookmaker TEXT, event_id TEXT, event_name TEXT, league TEXT, start_at TEXT,
+    CREATE TABLE bookmaker_odds_current (bookmaker TEXT, event_id TEXT, event_name TEXT, sport TEXT, league TEXT, start_at TEXT,
       is_live INTEGER, market_type_id TEXT, odd_id TEXT, outcome TEXT, line TEXT, price REAL, odd_status INTEGER,
       last_seen_at TEXT);`);
   return db;
@@ -87,7 +87,7 @@ function snapshot(db, list, markets, nowMs = NOW) {
 // SuperBT (lib/altenar-odds): one row per side, "Name (TEAM) mais 27,5".
 function superbt(db, over, under, { line = 27.5, seenMs = NOW - 60e3, status = 0, live = 0, name = 'Nikola Jokic' } = {}) {
   const ins = db.prepare(`INSERT INTO bookmaker_odds_current VALUES ('SuperBT', 'e1', 'Denver Nuggets vs. LA Clippers',
-    'NBA', ?, ?, '768', ?, ?, ?, ?, ?, ?)`);
+    'Basquete', 'NBA', ?, ?, '768', ?, ?, ?, ?, ?, ?)`);
   for (const [word, price] of [['mais', over], ['menos', under]]) {
     ins.run(START, live, word + line + name, `${name} (DEN) ${word} ${String(line).replace('.', ',')}`, String(line),
       price, status, iso(seenMs));

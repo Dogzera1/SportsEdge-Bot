@@ -1944,8 +1944,12 @@ setTimeout(() => {
 // 2026-05-11: env name typo fix — antes era BOOT_MEM_*_WARN_MB (typo), agora
 // aceita o nome correto BOT_MEM_*_WARN_MB. Fallback p/ legacy BOOT_* pra não
 // quebrar prod com env antigo. Invariante warn<crit aplicado no final.
+// V8 aborts at its own limit (start.js BOT_HEAP_MB). Heap thresholds above it never fire, so cap them below it; the
+// process RSS runs ~150 MB over the heap, so its ceiling follows the limit (180 → 380, as before; 400 → ~600).
+const _HEAP_LIMIT_MB = require('v8').getHeapStatistics().heap_size_limit / 1048576;
+const _RSS_CRIT_CEILING_MB = Math.max(380, Math.round(_HEAP_LIMIT_MB + 150));
 const _RSS_WARN_RAW = parseInt(
-  process.env.BOT_MEM_RSS_WARN_MB || process.env.BOOT_MEM_RSS_WARN_MB || '300', 10
+  process.env.BOT_MEM_RSS_WARN_MB || process.env.BOOT_MEM_RSS_WARN_MB || String(_RSS_CRIT_CEILING_MB - 80), 10
 );
 const _HEAP_WARN_RAW = parseInt(
   process.env.BOT_MEM_HEAP_WARN_MB || process.env.BOOT_MEM_HEAP_WARN_MB || '230', 10
@@ -2002,7 +2006,7 @@ setInterval(() => {
     const isCrit = heapMb >= _BOT_MEM_HEAP_CRIT_MB || rssMb >= _BOT_MEM_RSS_CRIT_MB;
     
     // 2026-05-10: Proactive GC when approaching warn threshold (not just at crit)
-    const RSS_PROACTIVE_GC_MB = Math.max(250, parseInt(process.env.BOT_MEM_RSS_PROACTIVE_GC_MB || '300', 10));
+    const RSS_PROACTIVE_GC_MB = Math.max(250, parseInt(process.env.BOT_MEM_RSS_PROACTIVE_GC_MB || String(_RSS_CRIT_CEILING_MB - 80), 10));
     if (rssMb >= RSS_PROACTIVE_GC_MB && rssMb < _BOT_MEM_RSS_CRIT_MB) {
       try { if (global.gc) global.gc(); } catch (_) {}
     }
