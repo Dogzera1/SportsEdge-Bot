@@ -270,9 +270,11 @@ function _writeChildExit(name, code, signal, uptimeMs) {
 // 2026-05-16: SERVER_HEAP_MB 150→200 (server.js OOM SIGABRT 14:49:57 UTC
 // estourou cap 150 em JSON parse cumulative — heap 149/151 MB no crash).
 // Pode ter causado corrupção SQLite WAL via SIGABRT mid-write.
-const BOT_HEAP_MB = parseInt(process.env.BOT_HEAP_MB || '180', 10);
+// 2027-01-02: bot 180→400. Runtime is a local 32 GB machine; overlapping crons peaked over 180 and aborted twice in a
+// day (floor stays ~90 MB, no leak). Back on Railway: BOT_HEAP_MB=180.
+const BOT_HEAP_MB = parseInt(process.env.BOT_HEAP_MB || '400', 10);
 const SERVER_HEAP_MB = parseInt(process.env.SERVER_HEAP_MB || '200', 10);
-console.log(`[LAUNCHER] heap caps: bot=${BOT_HEAP_MB}MB server=${SERVER_HEAP_MB}MB (Railway 512 cap)`);
+console.log(`[LAUNCHER] heap caps: bot=${BOT_HEAP_MB}MB server=${SERVER_HEAP_MB}MB`);
 
 // Echoes child lines to the console, the daily log file and (bot only) the
 // server's /logs/ingest buffer — server.js already buffers its own log lines.
