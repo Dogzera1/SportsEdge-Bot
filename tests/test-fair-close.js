@@ -97,6 +97,23 @@ module.exports = function (t) {
       is_live: 0, match_start_at: START, sent_at: '2026-12-20 17:59:00' });
     t.assert(mt.isLive === true && tip.isLive === false, `${mt.isLive} ${tip.isLive}`);
   });
+  t.test('tennis games handicap closes on the "(Games)" listing, never on the sets line of the match', () => {
+    const db = makeDb();
+    db.exec('ALTER TABLE pinnacle_events ADD COLUMN parent_id INTEGER');
+    const ev = db.prepare(`INSERT INTO pinnacle_events (matchup_id, sport, home, away, start_at, parent_id)
+      VALUES (?, 'tennis', ?, ?, ?, ?)`);
+    ev.run(300, 'Ann', 'Bea', START, null);
+    const odd = db.prepare("INSERT INTO pinnacle_odds VALUES (?, 0, 'spread', ?, ?, ?, '2026-12-20T17:00:00Z')");
+    odd.run(300, -2.5, 'home', 5.0); odd.run(300, 2.5, 'away', 1.15);
+    const tip = { sport: 'tennis', market: 'handicapGames', match_id_ref: 'tennis_pin_300', team1: 'Ann', team2: 'Bea',
+      side: 'away', line: 2.5, match_start_at: START, created_at: '2026-12-20 10:00:00' };
+    t.assert(fairClose(db, pickFromMarketTip(tip)).reason === 'no_close', 'without the games listing');
+    ev.run(301, 'Ann (Games)', 'Bea (Games)', START, 300);
+    odd.run(301, -2.5, 'home', 2.10); odd.run(301, 2.5, 'away', 1.75);
+    const r = fairClose(db, pickFromMarketTip(tip));
+    t.assert(r.ok && r.closeOdds.join('/') === '2.1/1.75' && r.pFair > 0.5, JSON.stringify(r));
+    t.assert(pickFromMarketTip({ ...tip, market: 'handicapSets' }) === null, 'sets stay unmapped');
+  });
   t.test('a match found by name is never its corners listing', () => {
     const db = new Database(':memory:');
     db.exec('CREATE TABLE pinnacle_events (matchup_id INTEGER, sport TEXT, league TEXT, home TEXT, away TEXT, start_at TEXT)');

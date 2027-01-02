@@ -8,7 +8,8 @@ const START = '2026-12-13T18:00:00Z';
 
 function freshDb() {
   const db = new Database(':memory:');
-  for (const id of ['141_pinnacle_snapshot', '150_pinnacle_odds_max_stake']) migrations.find((m) => m.id === id).up(db);
+  const ids = ['141_pinnacle_snapshot', '150_pinnacle_odds_max_stake', '152_nba_player_props'];
+  for (const id of ids) migrations.find((m) => m.id === id).up(db);
   return db;
 }
 function freshStore() {
@@ -99,6 +100,18 @@ module.exports = async function (t) {
       participants: [{ alignment: 'home', name: names[0] }, { alignment: 'away', name: names[1] }] });
     return [];
   };
+  await t.test('pinnacle-store: the tennis games listing is stored with its match as parent', async () => {
+    const db = freshDb();
+    const names = (a, b) => [{ alignment: 'home', name: a }, { alignment: 'away', name: b }];
+    const list = [matchup(1, { participants: names('Ann', 'Bea') }),
+      matchup(2, { parentId: 1, participants: names('Ann (Games)', 'Bea (Games)') }),
+      matchup(3, { parentId: 1, participants: names('Ann (Aces)', 'Bea (Aces)') })];
+    const fetchJson = async (path) => (path.startsWith('/0.1/sports/33/markets') ? [market({ matchupId: 2 })]
+      : path.startsWith('/0.1/sports/33/matchups') ? list : []);
+    const r = await freshStore().collectPinnacleSnapshot(db, { nowMs: NOW, fetchJson });
+    const got = db.prepare('SELECT matchup_id id, parent_id p FROM pinnacle_events ORDER BY 1').all();
+    t.assert(r.inserted === 2 && JSON.stringify(got) === '[{"id":1,"p":null},{"id":2,"p":1}]', JSON.stringify({ r, got }));
+  });
   await t.test('pinnacle-store: soccer corners matchups are stored with their lines (corners research)', async () => {
     const db = freshDb();
     const r = await freshStore().collectPinnacleSnapshot(db, { nowMs: NOW,
