@@ -12242,8 +12242,9 @@ function buildEsportsPrompt(match, game, gamesContext, o, enrichSection, mlResul
     const raw1 = 1 / parseFloat(o.t1);
     const raw2 = 1 / parseFloat(o.t2);
     const overround = raw1 + raw2;
-    const djP1 = (raw1 / overround * 100).toFixed(1);
-    const djP2 = (raw2 / overround * 100).toFixed(1);
+    const djFair1 = require('./lib/edge-shrink').devigTwoWay(o.t1, o.t2) ?? NaN;
+    const djP1 = (djFair1 * 100).toFixed(1);
+    const djP2 = ((1 - djFair1) * 100).toFixed(1);
     const marginPct = ((overround - 1) * 100).toFixed(1);
     const bookName = o.bookmaker || '1xBet';
     const modelNote = hasModelData ? 'forma+H2H incorporados' : 'de-juice apenas, sem dados adicionais';
@@ -15632,11 +15633,8 @@ async function handleFairOdds(token, chatId, sport) {
         const oH = parseFloat(m.odds?.h), oD = parseFloat(m.odds?.d), oA = parseFloat(m.odds?.a);
         if (!oH || !oD || !oA || oH <= 1 || oD <= 1 || oA <= 1) continue;
 
-        const rawH = 1/oH, rawD = 1/oD, rawA = 1/oA;
-        const totalVig = rawH + rawD + rawA;
-        const margin = ((totalVig - 1) * 100).toFixed(1);
-        const mktH = (rawH/totalVig*100).toFixed(1);
-        const mktA = (rawA/totalVig*100).toFixed(1);
+        const margin = ((1/oH + 1/oD + 1/oA - 1) * 100).toFixed(1);
+        const [mktH, , mktA] = _devigLib.devigEnsemble([oH, oD, oA]).probs.map(p => (p * 100).toFixed(1));
 
         const fb = predictFootballTrained({ teamHome: m.team1, teamAway: m.team2, league: m.league || '', db });
         if (!fb) { fbSkipped++; continue; }
@@ -17567,8 +17565,9 @@ async function _pollDotaInner(runOnce = false) {
       // ── Dados para o prompt ──
       const r1 = 1 / parseFloat(o.t1), r2 = 1 / parseFloat(o.t2);
       const overround = r1 + r2;
-      const djP1 = (r1 / overround * 100).toFixed(1);
-      const djP2 = (r2 / overround * 100).toFixed(1);
+      const djFair1 = require('./lib/edge-shrink').devigTwoWay(o.t1, o.t2);
+      const djP1 = (djFair1 * 100).toFixed(1);
+      const djP2 = ((1 - djFair1) * 100).toFixed(1);
       const marginPct = ((overround - 1) * 100).toFixed(1);
       const modelP1 = (mlResult.modelP1 * 100).toFixed(1);
       const modelP2 = (mlResult.modelP2 * 100).toFixed(1);
@@ -21128,12 +21127,8 @@ async function pollFootball(runOnce = false) {
         if (!oH || !oD || !oA || oH <= 1 || oD <= 1 || oA <= 1) continue;
         if (Math.min(oH, oA) > 5.0) continue;
 
-        const rawH = 1/oH, rawD = 1/oD, rawA = 1/oA;
-        const overround = rawH + rawD + rawA;
-        const mktH = (rawH/overround*100).toFixed(1);
-        const mktD = (rawD/overround*100).toFixed(1);
-        const mktA = (rawA/overround*100).toFixed(1);
-        const marginPct = ((overround - 1) * 100).toFixed(1);
+        const [mktH, mktD, mktA] = _devigLib.devigEnsemble([oH, oD, oA]).probs.map(p => (p * 100).toFixed(1));
+        const marginPct = ((1/oH + 1/oD + 1/oA - 1) * 100).toFixed(1);
 
         const matchTime = match.time ? new Date(match.time).toLocaleString('pt-BR', {
           timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit',
@@ -22207,8 +22202,8 @@ Máximo 200 palavras.`;
           else if (/OVER|UNDER/i.test(tipMarket) && o.ou25) {
             const oOver = parseFloat(o.ou25.over), oUnder = parseFloat(o.ou25.under);
             if (oOver > 1 && oUnder > 1) {
-              const rO = 1/oOver, rU = 1/oUnder, vigOu = rO + rU;
-              _impPFb = /OVER/i.test(tipMarket) ? rO/vigOu : rU/vigOu;
+              const fairOver = require('./lib/edge-shrink').devigTwoWay(oOver, oUnder);
+              _impPFb = /OVER/i.test(tipMarket) ? fairOver : 1 - fairOver;
               // 2026-05-03 FIX: antes _modelPFb = 1/tipOdd (raw vig). Diff vs _impPFb
               // (de-vigged) era só o vig do book → gate inerte. Agora usa over25Prob
               // do modelo (corrigido pelo trained-Poisson via override em 16595+).
@@ -22223,8 +22218,8 @@ Máximo 200 palavras.`;
           else if (/BTTS/i.test(tipMarket) && o.btts && Number.isFinite(mlScore.bttsProb)) {
             const oYes = parseFloat(o.btts.yes), oNo = parseFloat(o.btts.no);
             if (oYes > 1 && oNo > 1) {
-              const rY = 1/oYes, rN = 1/oNo, vigBt = rY + rN;
-              _impPFb = /YES/i.test(tipMarket) ? rY/vigBt : rN/vigBt;
+              const fairYes = require('./lib/edge-shrink').devigTwoWay(oYes, oNo);
+              _impPFb = /YES/i.test(tipMarket) ? fairYes : 1 - fairYes;
               const pBt = mlScore.bttsProb / 100;
               _modelPFb = /YES/i.test(tipMarket) ? pBt : (1 - pBt);
             }
