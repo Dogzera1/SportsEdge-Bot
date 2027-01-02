@@ -6,25 +6,28 @@
  *   node scripts/svs-lines-report.js
  *
  * `npm run eval` only sees tips with a result, and most of these leagues have none. This counts every tip whose game
- * started: CLV against Pinnacle's fair close, and for the lines Pinnacle dropped before kickoff (no close, the source
- * of the bias) auge's own last price.
+ * started: CLV against Pinnacle's fair close. Pinnacle drops lines the market moved away from, so those get a close
+ * estimated from the lines still up (lib/implied-close), and auge's own last price.
  *
  * It opens with the rule on trial (lib/svs-lines RULE): its CLV stays hidden until the counts fixed beforehand, so that
  * nobody stops at a lucky moment.
  */
 const path = require('path');
 const Database = require('better-sqlite3');
-const { fairClose, clvFairPct, pickFromMarketTip } = require('../lib/fair-close');
+const { fairClose, impliedClose, clvFairPct, pickFromMarketTip } = require('../lib/fair-close');
 const { bootstrapMean } = require('../lib/perf-eval');
 const { SOURCES, RULE, ruleVerdict } = require('../lib/svs-lines');
 
 const db = new Database(path.join(__dirname, '..', process.env.DB_PATH || 'sportsedge.db'), { readonly: true });
 const rows = db.prepare(`SELECT * FROM market_tips_shadow WHERE sport LIKE '%\\_svs' ESCAPE '\\'
   AND COALESCE(archived, 0) = 0 AND julianday(match_start_at) <= julianday('now')`).all().map((r) => {
-  const close = fairClose(db, pickFromMarketTip(r));
+  const pick = pickFromMarketTip(r), close = fairClose(db, pick);
+  const pFair = close.ok ? close.pFair : impliedClose(db, pick);
   const meta = JSON.parse(r.meta_json || '{}');
   const rule = meta.rule?.v === RULE.v ? meta.rule : null;
-  return { ...r, rule, ruleClv: rule?.odd && close.ok ? clvFairPct(rule.odd, close.pFair) : null,
+  return { ...r, rule, estimated: !close.ok && pFair != null,
+    ruleClv: rule?.odd && pFair ? clvFairPct(rule.odd, pFair) : null,
+    clvAll: pFair ? clvFairPct(r.odd, pFair) : null,
     loose: meta.loose_pair === true, clvFair: close.ok ? clvFairPct(r.odd, close.pFair) : null,
     away: meta.pin_move_30m_pp < -1,
     lineup: meta.mins_to_start >= 40 && meta.mins_to_start <= 90 };
@@ -48,8 +51,8 @@ const trial = (last) => {
     .sort((a, b) => a.rule.checked_at.localeCompare(b.rule.checked_at))
     .map((r) => ({ game: [r.match_start_at, r.team1, r.team2].join('|'), clv: r.ruleClv }));
   const v = ruleVerdict(signals);
-  return `${STATUS[v.status]}: ${v.n}/${RULE.decideAt} sinais com fechamento, ${v.games}/${RULE.minGames} jogos, `
-    + `${marked.length - v.n} sem fechamento`
+  return `${STATUS[v.status]}: ${v.n}/${RULE.decideAt} sinais, ${v.games}/${RULE.minGames} jogos, `
+    + `${marked.filter((r) => r.estimated).length} com fechamento estimado, ${marked.length - v.n} sem como estimar`
     + (v.clv ? `, CLV ${v.clv.mean.toFixed(1)}% [${v.clv.lo.toFixed(1)}, ${v.clv.hi.toFixed(1)}]` : '');
 };
 console.log(`Regra em teste (v${RULE.v}), Pinnacle mexeu por último: ${trial('pinnacle')}`);
@@ -61,7 +64,8 @@ for (const [name, keep, sport] of SOURCES.flatMap((s) => Object.entries(groups).
   if (!g.length) continue;
   const settled = g.filter((r) => r.result === 'win' || r.result === 'loss');
   const dropped = g.filter((r) => r.clvFair == null);
-  console.log(`${sport} ${name}: n=${g.length}\n  CLV justo (linha ainda na Pinnacle): ${ci(g.flatMap((r) => r.clvFair ?? []))}`
+  console.log(`${sport} ${name}: n=${g.length}\n  CLV justo, com as retiradas estimadas: ${ci(g.flatMap((r) => r.clvAll ?? []))}`
+    + `\n  CLV justo (linha ainda na Pinnacle): ${ci(g.flatMap((r) => r.clvFair ?? []))}`
     + `\n  linha retirada pela Pinnacle: ${dropped.length}, odd vs última da casa: `
     + `${ci(dropped.flatMap((r) => r.clv_pct ?? []))}`
     + `\n  ROI 1u (com placar): ${ci(settled.map((r) => (r.result === 'win' ? r.odd - 1 : -1) * 100))}`);

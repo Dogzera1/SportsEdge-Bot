@@ -328,7 +328,7 @@ module.exports = async function runTests(t) {
       return JSON.parse(r.meta_json).rule;
     };
     const ok = await run();
-    t.assert(ok.ok === true && ok.v === 1 && ok.last === 'pinnacle' && ok.odd === 2.12 && ok.ev > 5, JSON.stringify(ok));
+    t.assert(ok.ok === true && ok.v === svs.RULE.v && ok.last === 'pinnacle' && ok.odd === 2.12 && ok.ev > 5, JSON.stringify(ok));
     const book = await run({ augeAgo: 1 });
     t.assert(book.ok === false && book.last === 'book' && book.holds, JSON.stringify(book));
     const early = await run({ start: 400 });
