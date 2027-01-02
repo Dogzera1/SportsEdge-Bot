@@ -1139,6 +1139,19 @@ async function _pinnacleSnapshotTick() {
 setInterval(_wrapCron('pinnacle_snapshot', _pinnacleSnapshotTick), 15 * 60 * 1000).unref();
 setTimeout(_wrapCron('pinnacle_snapshot', _pinnacleSnapshotTick), 3 * 60 * 1000).unref();
 
+// SuperBT public Altenar feed: broad market capture, including NBA player props and football player markets.
+async function _superbtOddsCaptureTick() {
+  if (isMemCritical()) return;
+  try {
+    const r = await require('./lib/altenar-odds').tick(db);
+    log('INFO', 'SUPERBT-ODDS', `events=${r.eventsRead}/${r.eventsListed} quotes=${r.quotesSeen} changed=${r.quoteChanges} errors=${r.eventErrors}`);
+  } catch (e) {
+    log('WARN', 'SUPERBT-ODDS', `capture failed: ${e.message}`);
+  }
+}
+setInterval(_wrapCron('superbt_odds_capture', _superbtOddsCaptureTick), 15 * 60 * 1000).unref();
+setTimeout(_wrapCron('superbt_odds_capture', _superbtOddsCaptureTick), 5 * 60 * 1000).unref();
+
 // ── Metrics bridge bot.js → server.js ──
 // Counters/gauges/timings registrados no bot.js (pollers, sweep, etc) ficam
 // em processo SEPARADO do server.js. Sem este bridge, /health/metrics no

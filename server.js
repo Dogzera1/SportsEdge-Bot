@@ -17241,6 +17241,39 @@ load();
     return;
   }
 
+  // GET /admin/superbt-odds-status — health/counts for the SuperBT Altenar capture.
+  if (p === '/admin/superbt-odds-status') {
+    if (!requireAdmin(req, res)) return;
+    try {
+      sendJson(res, { ok: true, status: require('./lib/altenar-odds').getStatus(db) });
+    } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
+    return;
+  }
+
+  // GET /admin/bookmaker-odds?sport=NBA&market=pontos&player=Tatum[&history=1]
+  // Reads current quote state or price changes for the public SuperBT market feed.
+  if (p === '/admin/bookmaker-odds') {
+    if (!requireAdmin(req, res)) return;
+    try {
+      const capture = require('./lib/altenar-odds');
+      const filters = {
+        bookmaker: parsed.query.bookmaker || 'SuperBT',
+        sport: parsed.query.sport,
+        league: parsed.query.league,
+        market: parsed.query.market,
+        player: parsed.query.player,
+        event: parsed.query.event,
+        eventId: parsed.query.event_id,
+        limit: parsed.query.limit,
+      };
+      const rows = parsed.query.history === '1'
+        ? capture.getHistory(db, filters)
+        : capture.getLatest(db, filters);
+      sendJson(res, { ok: true, count: rows.length, rows });
+    } catch (e) { sendJson(res, { ok: false, error: e.message }, 500); }
+    return;
+  }
+
   // ── football-data.co.uk: CSV histórico ──
   // GET /admin/football-data-test?league=EPL&season=2425
   // POST /admin/sync-football-data?leagues=EPL,La%20Liga&season=2425

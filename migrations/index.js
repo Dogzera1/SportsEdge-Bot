@@ -4014,6 +4014,65 @@ const migrations = [
       `);
     },
   },
+  {
+    id: '153_bookmaker_odds_capture',
+    up(db) {
+      // Broad public bookmaker feed snapshots (including low-liquidity and player markets).
+      // Current state is upserted by quote; history keeps only price/status/line changes.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS bookmaker_odds_current (
+          bookmaker TEXT NOT NULL,
+          event_id TEXT NOT NULL,
+          event_name TEXT NOT NULL DEFAULT '',
+          sport_id INTEGER,
+          sport TEXT NOT NULL DEFAULT '',
+          league TEXT NOT NULL DEFAULT '',
+          start_at TEXT,
+          is_live INTEGER NOT NULL DEFAULT 0,
+          market_group TEXT NOT NULL DEFAULT '',
+          market_id TEXT NOT NULL DEFAULT '',
+          market_name TEXT NOT NULL DEFAULT '',
+          market_type_id TEXT,
+          odd_id TEXT NOT NULL,
+          outcome TEXT NOT NULL DEFAULT '',
+          line TEXT,
+          price REAL NOT NULL,
+          odd_status INTEGER NOT NULL DEFAULT 0,
+          last_seen_at TEXT NOT NULL,
+          PRIMARY KEY (bookmaker, event_id, odd_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_bookmaker_odds_current_event
+          ON bookmaker_odds_current(bookmaker, event_id, last_seen_at);
+        CREATE INDEX IF NOT EXISTS idx_bookmaker_odds_current_market
+          ON bookmaker_odds_current(bookmaker, sport, market_name, last_seen_at);
+        CREATE TABLE IF NOT EXISTS bookmaker_odds_changes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          bookmaker TEXT NOT NULL,
+          event_id TEXT NOT NULL,
+          event_name TEXT NOT NULL DEFAULT '',
+          sport_id INTEGER,
+          sport TEXT NOT NULL DEFAULT '',
+          league TEXT NOT NULL DEFAULT '',
+          start_at TEXT,
+          is_live INTEGER NOT NULL DEFAULT 0,
+          market_group TEXT NOT NULL DEFAULT '',
+          market_id TEXT NOT NULL DEFAULT '',
+          market_name TEXT NOT NULL DEFAULT '',
+          market_type_id TEXT,
+          odd_id TEXT NOT NULL,
+          outcome TEXT NOT NULL DEFAULT '',
+          line TEXT,
+          price REAL NOT NULL,
+          odd_status INTEGER NOT NULL DEFAULT 0,
+          captured_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_bookmaker_odds_changes_lookup
+          ON bookmaker_odds_changes(bookmaker, event_id, market_id, odd_id, captured_at);
+        CREATE INDEX IF NOT EXISTS idx_bookmaker_odds_changes_time
+          ON bookmaker_odds_changes(bookmaker, captured_at);
+      `);
+    },
+  },
 ];
 
 // Migrations run in DECLARATION order, not ID order: on a DB with pending migrations an out-of-order
